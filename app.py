@@ -10,7 +10,9 @@ Then open http://127.0.0.1:7504 in a browser.
 
 import json
 import os
+import subprocess
 import threading
+import webbrowser
 
 from flask import Flask, jsonify, render_template, request, Response
 
@@ -264,6 +266,38 @@ def api_clear():
     return jsonify({"success": True})
 
 
+def open_browser():
+    """Open the app tab, the same way Amazon Tube Pro does it.
+
+    The old run.bat/run.sh way (a background shell waiter polling the
+    URL) proved unreliable on Windows, so the app opens the tab itself
+    1.2 s after starting: first try a known Chrome install path, then
+    fall back to the default browser in a new tab. Set
+    ASIN_SCRAPER_NO_BROWSER=1 to disable.
+    """
+    url = f"http://127.0.0.1:{PORT}"
+    chrome_paths = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%PROGRAMFILES%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%PROGRAMFILES(X86)%\Google\Chrome\Application\chrome.exe"),
+    ]
+    for cp in chrome_paths:
+        if cp and os.path.exists(cp):
+            try:
+                subprocess.Popen([cp, url])
+                return
+            except Exception:
+                pass
+    try:
+        webbrowser.open(url, new=2)
+    except Exception as e:
+        print(f"Could not open browser automatically: {e}")
+
+
 if __name__ == "__main__":
+    if not os.environ.get("ASIN_SCRAPER_NO_BROWSER"):
+        threading.Timer(1.2, open_browser).start()
     print(f"Amazon ASIN Scraper Software running at http://127.0.0.1:{PORT}")
     app.run(host="127.0.0.1", port=PORT, debug=False)

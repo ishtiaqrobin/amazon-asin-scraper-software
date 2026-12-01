@@ -76,11 +76,10 @@ if "%CHROMIUM_FOUND%"=="1" (
   )
 )
 
-REM --- Open the app tab in the default browser once the server is ready -----
-REM A background PowerShell waiter polls the URL and opens it as soon as it
-REM answers, then exits on its own. The terminal below stays open with the
-REM server in the foreground.
-start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$url='http://127.0.0.1:%ASIN_SCRAPER_PORT%'; for ($i=0; $i -lt 60; $i++) { try { $r = Invoke-WebRequest -Uri $url -TimeoutSec 2; if ($r.StatusCode -eq 200) { Start-Process $url; break } } catch {} Start-Sleep -Seconds 1 }"
+REM --- Browser tab -----------------------------------------------------------
+REM The app itself opens the tab (Chrome first, then the default browser),
+REM the same way Amazon Tube Pro does it -- no separate waiter is needed here.
+REM Set ASIN_SCRAPER_NO_BROWSER=1 to stop the app opening the tab.
 
 echo Starting Amazon ASIN Scraper Software at http://127.0.0.1:%ASIN_SCRAPER_PORT%
 echo Keep this window open while you use the app. Press Ctrl+C to stop it.

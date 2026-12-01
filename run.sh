@@ -46,22 +46,10 @@ else
   venv/bin/python -m playwright install chromium
 fi
 
-# --- Open the app tab in the default browser once the server is ready --------
-# A background subshell polls the URL and opens it as soon as it answers,
-# then exits on its own. The terminal below keeps the server in the foreground.
-(
-  for i in $(seq 1 60); do
-    if curl -fs -o /dev/null "http://127.0.0.1:$PORT/"; then
-      if command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "http://127.0.0.1:$PORT/"
-      elif command -v open >/dev/null 2>&1; then
-        open "http://127.0.0.1:$PORT/"
-      fi
-      break
-    fi
-    sleep 1
-  done
-) &
+# --- Browser tab ---------------------------------------------------------------
+# The app itself opens the tab (Chrome first, then the default browser),
+# the same way Amazon Tube Pro does it -- no separate waiter is needed here.
+# Set ASIN_SCRAPER_NO_BROWSER=1 to stop the app opening the tab.
 
 echo "Starting Amazon ASIN Scraper Software at http://127.0.0.1:$PORT"
 exec venv/bin/python app.py
