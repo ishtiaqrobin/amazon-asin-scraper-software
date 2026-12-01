@@ -95,9 +95,9 @@ rejected for an attribute the keyword does not mention:
 1. **Material match** — stainless steel, cast iron, ceramic,
    silicone, glass, copper, aluminium/aluminum, nonstick, wood,
    bamboo, marble, plastic. If the keyword names a material and the
-   title names a *different* one, the product is rejected. If the
+   title names a _different_ one, the product is rejected. If the
    title names no material, it passes. A conflicting material only
-   counts when it appears *before* the product-type word in the
+   counts when it appears _before_ the product-type word in the
    title — so "Cast Iron Skillet with Silicone Handle" passes
    (the skillet is cast iron; silicone is just the handle), while
    "Stainless Steel Frying Pan" is rejected for a "cast iron
@@ -117,7 +117,7 @@ rejected for an attribute the keyword does not mention:
    they are legitimate standalone products.
 4. **Capacity / size** — quart, oz, inch, cup, liter, gallon,
    piece, pack and "set of N". Compared only when both keyword
-   and title state a value for the *same* unit and the values
+   and title state a value for the _same_ unit and the values
    differ (e.g. "12 inch skillet" vs a "10 Inch" title). No value
    on either side means no rejection.
 
@@ -259,8 +259,8 @@ collected.
   limitation of the software, and it is not something the software
   can fix — it is Amazon's side refusing the connection.
   - **Honest test result (1 December 2026):** on the Linux VM where
-    this software was built, a live test with *Sourdough Starter
-    Kit*, *Salsa Bowl Set* and *Turkey Baster* (5 ASINs each,
+    this software was built, a live test with _Sourdough Starter
+    Kit_, _Salsa Bowl Set_ and _Turkey Baster_ (5 ASINs each,
     defaults) collected **0 ASINs**. Playwright Chromium could not
     reach Amazon at all: `net::ERR_TUNNEL_CONNECTION_FAILED`, and
     `curl` to amazon.com returned **503** through that VM's egress
@@ -305,7 +305,7 @@ change is live.
 
 ## Version history
 
-- **v1.3** — Standalone port of the Chrome extension v1.3:
+- **v1.3** — Standalone port of the Chrome extension v1.4:
   background-thread scraping, relevance engine with gender /
   accessory / negative-keyword rules, sponsored filtering, sales-based
   ranking, CSV + combo-row export, dark UI, saved settings.
@@ -317,5 +317,5 @@ change is live.
 
 ---
 
-*Built for affiliate research — collect ASINs, verify them before
-publishing, and let the content pipeline do the rest.*
+_Built for affiliate research — collect ASINs, verify them before
+publishing, and let the content pipeline do the rest._

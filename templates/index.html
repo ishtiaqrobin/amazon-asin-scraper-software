@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Amazon ASIN Scraper v1.3 Pro</title>
+  <title>Amazon ASIN Scraper Software v1.4 Pro</title>
   <script>
     // Apply the saved theme before first paint (standalone: localStorage).
     try {
@@ -16,8 +16,8 @@
   </script>
   <style>
     /* ======================================================================
-       Amazon ASIN Scraper — Standalone UI
-       Design tokens ported from the v1.3 extension (style.css):
+       Amazon ASIN Scraper Software — Standalone UI
+       Design tokens ported from the v1.4 extension (style.css):
        light theme + dark theme (bg #393939, card #1a1a1a, accents #616161).
        Layout is the extension's TAB MODE: the popup as a permanent,
        horizontally centred browser tab (640px), not the narrow 380px popup.
@@ -877,8 +877,8 @@
         </div>
         <div class="brand-text">
           <div class="brand-title-row">
-            <h1 class="brand-title">Amazon ASIN Scraper</h1>
-            <span class="version-badge">v1.3 Pro</span>
+            <h1 class="brand-title">Amazon ASIN Scraper Software</h1>
+            <span class="version-badge">v1.4 Pro</span>
           </div>
           <span class="brand-subtitle">Smart Keyword &amp; ASIN Harvester</span>
         </div>
@@ -1003,7 +1003,8 @@
             <input type="checkbox" id="excludeSponsored" {{ 'checked' if settings.excludeSponsored }}>
             <span><strong>Exclude Sponsored Ads</strong></span>
           </label>
-          <label class="toggle-row" title="Kitchen material / type / size matching: rejects wrong-material, wrong-type, wrong-size and part-only results for kitchen keywords">
+          <label class="toggle-row"
+            title="Kitchen material / type / size matching: rejects wrong-material, wrong-type, wrong-size and part-only results for kitchen keywords">
             <input type="checkbox" id="kitchenRelevance" {{ 'checked' if settings.kitchenRelevance }}>
             <span><strong>Kitchen Relevance</strong> (material / type / size)</span>
           </label>
@@ -1130,8 +1131,8 @@
   </div>
 
   <script>
-    // Amazon ASIN Scraper v1.3 Pro — Standalone UI controller.
-    // Mirrors popup.js of the v1.3 extension, wired to the Flask API instead
+    // Amazon ASIN Scraper Software v1.4 Pro — Standalone UI controller.
+    // Mirrors popup.js of the v1.4 extension, wired to the Flask API instead
     // of chrome.* APIs: GET /api/state, POST /api/start, POST /api/stop,
     // POST /api/settings (debounced auto-save of every settings field),
     // GET /api/csv, GET /api/copy, POST /api/delete-asin,

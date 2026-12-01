@@ -1,5 +1,5 @@
 @echo off
-REM Start the Amazon ASIN Scraper (standalone) on http://127.0.0.1:7504
+REM Start the Amazon ASIN Scraper Software (standalone) on http://127.0.0.1:7504
 REM First run creates the virtual environment, installs dependencies and
 REM downloads Playwright Chromium. Later runs reuse them.
 setlocal
@@ -44,7 +44,7 @@ if %errorlevel% neq 0 (
   exit /b 1
 )
 
-echo Starting Amazon ASIN Scraper at http://127.0.0.1:7504
+echo Starting Amazon ASIN Scraper Software at http://127.0.0.1:7504
 echo Keep this window open while you use the app. Press Ctrl+C to stop it.
 venv\Scripts\python.exe app.py
 pause

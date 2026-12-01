@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the Amazon ASIN Scraper (standalone) on http://127.0.0.1:7504
+# Start the Amazon ASIN Scraper Software (standalone) on http://127.0.0.1:7504
 # First run creates the virtual environment, installs dependencies and
 # downloads Playwright Chromium. Later runs reuse them.
 set -e
@@ -17,5 +17,5 @@ venv/bin/pip install -r requirements.txt
 echo "Ensuring Playwright Chromium is installed..."
 venv/bin/python -m playwright install chromium
 
-echo "Starting Amazon ASIN Scraper at http://127.0.0.1:7504"
+echo "Starting Amazon ASIN Scraper Software at http://127.0.0.1:7504"
 exec venv/bin/python app.py

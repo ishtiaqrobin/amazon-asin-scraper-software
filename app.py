@@ -259,5 +259,5 @@ def api_clear():
 
 
 if __name__ == "__main__":
-    print(f"Amazon ASIN Scraper running at http://127.0.0.1:{PORT}")
+    print(f"Amazon ASIN Scraper Software running at http://127.0.0.1:{PORT}")
     app.run(host="127.0.0.1", port=PORT, debug=False)
