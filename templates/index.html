@@ -79,10 +79,22 @@
     }
 
     /* Base */
-    * { box-sizing: border-box; border-color: var(--border); }
-    html { width: 100%; min-height: 100%; margin: 0; padding: 0; background-color: var(--background); }
+    * {
+      box-sizing: border-box;
+      border-color: var(--border);
+    }
+
+    html {
+      width: 100%;
+      min-height: 100%;
+      margin: 0;
+      padding: 0;
+      background-color: var(--background);
+    }
+
     body {
-      margin: 0; padding: 0;
+      margin: 0;
+      padding: 0;
       font-family: var(--font-sans);
       background-color: var(--background);
       color: var(--foreground);
@@ -116,303 +128,737 @@
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
-    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
     .brand-icon {
-      width: 32px; height: 32px; border-radius: 8px;
-      background-color: var(--primary); color: var(--primary-foreground);
-      display: flex; align-items: center; justify-content: center;
-      flex-shrink: 0; box-shadow: var(--shadow-sm); overflow: hidden;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
     }
-    .brand-text { display: flex; flex-direction: column; min-width: 0; }
-    .brand-title-row { display: flex; align-items: center; gap: 6px; }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
     .brand-title {
-      font-size: 13.5px; font-weight: 700; letter-spacing: -0.02em;
-      color: var(--foreground); margin: 0; white-space: nowrap;
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--foreground);
+      margin: 0;
+      white-space: nowrap;
     }
+
     .version-badge {
-      font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px;
-      background-color: var(--secondary); color: var(--secondary-foreground);
-      border: 1px solid var(--border); line-height: 1.3;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background-color: var(--secondary);
+      color: var(--secondary-foreground);
+      border: 1px solid var(--border);
+      line-height: 1.3;
     }
-    .brand-subtitle { font-size: 10.5px; color: var(--muted-foreground); margin-top: 1px; }
-    .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+    .brand-subtitle {
+      font-size: 10.5px;
+      color: var(--muted-foreground);
+      margin-top: 1px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
     .icon-btn {
-      width: 26px; height: 26px; border-radius: 6px;
-      border: 1px solid var(--border); background-color: var(--card);
-      color: var(--foreground); display: flex; align-items: center; justify-content: center;
-      cursor: pointer; transition: all 0.15s ease; padding: 0;
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background-color: var(--card);
+      color: var(--foreground);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      padding: 0;
     }
-    .icon-btn:hover { background-color: var(--muted); border-color: var(--muted-foreground); }
-    .icon-btn svg { width: 14px; height: 14px; }
-    .theme-icon.hidden { display: none !important; }
+
+    .icon-btn:hover {
+      background-color: var(--muted);
+      border-color: var(--muted-foreground);
+    }
+
+    .icon-btn svg {
+      width: 14px;
+      height: 14px;
+    }
+
+    .theme-icon.hidden {
+      display: none !important;
+    }
 
     /* Scrollable body & content sections */
     .scroll-content {
-      flex: 1; overflow-y: auto; overflow-x: hidden;
-      display: flex; flex-direction: column; gap: 10px; min-height: 0;
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
     }
-    .scroll-content::-webkit-scrollbar, .results-container::-webkit-scrollbar { width: 4px; }
-    .scroll-content::-webkit-scrollbar-track, .results-container::-webkit-scrollbar-track { background: transparent; }
-    .scroll-content::-webkit-scrollbar-thumb, .results-container::-webkit-scrollbar-thumb {
-      background-color: var(--border); border-radius: 4px;
+
+    .scroll-content::-webkit-scrollbar,
+    .results-container::-webkit-scrollbar {
+      width: 4px;
     }
-    .scroll-content::-webkit-scrollbar-thumb:hover, .results-container::-webkit-scrollbar-thumb:hover {
+
+    .scroll-content::-webkit-scrollbar-track,
+    .results-container::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .scroll-content::-webkit-scrollbar-thumb,
+    .results-container::-webkit-scrollbar-thumb {
+      background-color: var(--border);
+      border-radius: 4px;
+    }
+
+    .scroll-content::-webkit-scrollbar-thumb:hover,
+    .results-container::-webkit-scrollbar-thumb:hover {
       background-color: var(--muted-foreground);
     }
 
     /* Notice banner */
     .bg-notice {
-      background-color: var(--card); border: 1px solid var(--border);
-      border-left: 3px solid var(--primary); border-radius: 6px;
-      padding: 7px 10px; font-size: 11px; color: var(--muted-foreground);
-      line-height: 1.35; display: flex; align-items: flex-start; gap: 8px;
-      box-shadow: var(--shadow-sm); flex-shrink: 0;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--primary);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 11px;
+      color: var(--muted-foreground);
+      line-height: 1.35;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      box-shadow: var(--shadow-sm);
+      flex-shrink: 0;
     }
-    .bg-notice svg { flex-shrink: 0; color: var(--primary); margin-top: 1px; }
-    .bg-notice strong { color: var(--foreground); }
+
+    .bg-notice svg {
+      flex-shrink: 0;
+      color: var(--primary);
+      margin-top: 1px;
+    }
+
+    .bg-notice strong {
+      color: var(--foreground);
+    }
 
     /* Cards */
     .card {
-      background-color: var(--card); border-radius: var(--radius);
-      padding: 10px 12px; border: 1px solid var(--border);
-      box-shadow: var(--shadow-sm); display: flex; flex-direction: column;
-      gap: 8px; flex-shrink: 0;
+      background-color: var(--card);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
     }
+
     .section-title {
-      font-size: 11px; font-weight: 700; color: var(--foreground); margin: 0;
-      letter-spacing: 0.02em; display: flex; align-items: center; gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--foreground);
+      margin: 0;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
-    .section-title svg { color: var(--muted-foreground); flex-shrink: 0; }
+
+    .section-title svg {
+      color: var(--muted-foreground);
+      flex-shrink: 0;
+    }
 
     /* Form groups & inputs */
-    .input-group { display: flex; flex-direction: column; gap: 5px; flex-shrink: 0; }
+    .input-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
     .input-label-row {
-      display: flex; justify-content: space-between; align-items: center;
-      gap: 6px; flex-wrap: wrap;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
     }
-    .input-label-with-badge { display: flex; align-items: center; gap: 6px; }
+
+    .input-label-with-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
     .kw-count-badge {
-      font-size: 9.5px; font-weight: 600; color: var(--muted-foreground);
-      background-color: var(--muted); border: 1px solid var(--border);
-      padding: 1px 6px; border-radius: 12px; line-height: 1.25;
-      transition: all 0.15s ease; user-select: none;
+      font-size: 9.5px;
+      font-weight: 600;
+      color: var(--muted-foreground);
+      background-color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 12px;
+      line-height: 1.25;
+      transition: all 0.15s ease;
+      user-select: none;
     }
+
     .kw-count-badge.has-keywords {
       color: var(--primary);
       background-color: rgba(37, 99, 235, 0.1);
       border-color: rgba(37, 99, 235, 0.28);
     }
-    .kw-toolbar-actions { display: flex; align-items: center; gap: 4px; }
-    .kw-action-btn {
-      display: inline-flex; align-items: center; gap: 3.5px;
-      font-size: 10px; font-weight: 500; padding: 2px 7px; height: 21px;
-      border-radius: 4px; border: 1px solid var(--border);
-      background-color: var(--card); color: var(--muted-foreground);
-      cursor: pointer; user-select: none; transition: all 0.15s ease;
-      font-family: inherit; line-height: 1;
+
+    .kw-toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
     }
+
+    .kw-action-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3.5px;
+      font-size: 10px;
+      font-weight: 500;
+      padding: 2px 7px;
+      height: 21px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background-color: var(--card);
+      color: var(--muted-foreground);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s ease;
+      font-family: inherit;
+      line-height: 1;
+    }
+
     .kw-action-btn:hover {
-      color: var(--foreground); background-color: var(--muted);
+      color: var(--foreground);
+      background-color: var(--muted);
       border-color: var(--muted-foreground);
     }
-    .kw-action-btn svg { flex-shrink: 0; }
+
+    .kw-action-btn svg {
+      flex-shrink: 0;
+    }
+
     .kw-action-btn.kw-clear-btn:hover {
       color: var(--destructive);
       background-color: rgba(239, 68, 68, 0.12);
       border-color: rgba(239, 68, 68, 0.35);
     }
-    label { font-size: 11.5px; font-weight: 600; color: var(--foreground); }
-    .label-sub { font-size: 10px; font-weight: 500; color: var(--muted-foreground); }
-    textarea, input[type="text"], input[type="number"] {
-      width: 100%; padding: 7px 10px; background-color: var(--background);
-      border: 1px solid var(--input); border-radius: 6px;
-      color: var(--foreground); font-size: 12px; font-family: inherit;
-      outline: none; box-sizing: border-box;
+
+    label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+
+    .label-sub {
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--muted-foreground);
+    }
+
+    textarea,
+    input[type="text"],
+    input[type="number"] {
+      width: 100%;
+      padding: 7px 10px;
+      background-color: var(--background);
+      border: 1px solid var(--input);
+      border-radius: 6px;
+      color: var(--foreground);
+      font-size: 12px;
+      font-family: inherit;
+      outline: none;
+      box-sizing: border-box;
       transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    textarea { resize: vertical; min-height: 58px; max-height: 200px; line-height: 1.4; }
-    textarea:focus, input[type="text"]:focus, input[type="number"]:focus {
-      border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring);
+
+    textarea {
+      resize: vertical;
+      min-height: 58px;
+      max-height: 200px;
+      line-height: 1.4;
     }
-    textarea::placeholder, input::placeholder { color: var(--muted-foreground); opacity: 0.7; }
+
+    textarea:focus,
+    input[type="text"]:focus,
+    input[type="number"]:focus {
+      border-color: var(--ring);
+      box-shadow: 0 0 0 1px var(--ring);
+    }
+
+    textarea::placeholder,
+    input::placeholder {
+      color: var(--muted-foreground);
+      opacity: 0.7;
+    }
 
     /* Filters grid */
-    .filters-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .filters-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
 
     /* Checkbox toggles */
-    .accuracy-toggles { display: flex; flex-direction: column; gap: 5px; }
+    .accuracy-toggles {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
     .toggle-row {
-      display: flex; align-items: center; gap: 8px; cursor: pointer;
-      user-select: none; font-size: 11.5px; color: var(--muted-foreground);
-      padding: 3px 0; transition: color 0.15s ease;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+      padding: 3px 0;
+      transition: color 0.15s ease;
     }
-    .toggle-row:hover { color: var(--foreground); }
+
+    .toggle-row:hover {
+      color: var(--foreground);
+    }
+
     .toggle-row input[type="checkbox"] {
-      width: 14px; height: 14px; cursor: pointer;
-      accent-color: var(--primary); border-radius: 3px; margin: 0; flex-shrink: 0;
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+      accent-color: var(--primary);
+      border-radius: 3px;
+      margin: 0;
+      flex-shrink: 0;
     }
-    .toggle-row strong { color: var(--foreground); font-weight: 600; }
+
+    .toggle-row strong {
+      color: var(--foreground);
+      font-weight: 600;
+    }
 
     /* Action buttons & footer area */
     .actions-group {
-      display: flex; flex-direction: column; gap: 7px;
-      margin-top: auto; padding-top: 10px;
-      border-top: 1px solid var(--border); flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
     }
-    .btn-container { display: flex; gap: 8px; }
+
+    .btn-container {
+      display: flex;
+      gap: 8px;
+    }
+
     .btn {
-      height: 34px; border-radius: 6px; font-size: 12px; font-weight: 600;
-      font-family: inherit; cursor: pointer;
+      height: 34px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
       transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-      display: inline-flex; align-items: center; justify-content: center;
-      gap: 6px; border: 1px solid transparent; user-select: none;
-      outline: none; padding: 0 12px; flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid transparent;
+      user-select: none;
+      outline: none;
+      padding: 0 12px;
+      flex: 1;
     }
-    .btn svg { flex-shrink: 0; }
+
+    .btn svg {
+      flex-shrink: 0;
+    }
+
     .btn-primary {
-      background-color: var(--primary); color: var(--primary-foreground);
+      background-color: var(--primary);
+      color: var(--primary-foreground);
       box-shadow: var(--shadow-sm);
     }
-    .btn-primary:hover:not(:disabled) { opacity: 0.9; }
-    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
     .btn-destructive {
-      background-color: var(--destructive); color: var(--destructive-foreground);
-      box-shadow: var(--shadow-sm); max-width: 90px; display: none;
+      background-color: var(--destructive);
+      color: var(--destructive-foreground);
+      box-shadow: var(--shadow-sm);
+      max-width: 90px;
+      display: none;
     }
-    .btn-destructive:hover { opacity: 0.9; }
+
+    .btn-destructive:hover {
+      opacity: 0.9;
+    }
+
     .btn-outline {
-      background-color: var(--card); border: 1px solid var(--border);
-      color: var(--foreground); box-shadow: var(--shadow-sm); padding: 8px 0;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      color: var(--foreground);
+      box-shadow: var(--shadow-sm);
+      padding: 8px 0;
     }
-    .btn-outline:hover { background-color: var(--muted); border-color: var(--muted-foreground); }
+
+    .btn-outline:hover {
+      background-color: var(--muted);
+      border-color: var(--muted-foreground);
+    }
+
     .btn-destructive-outline {
-      background-color: var(--card); border: 1px solid rgba(239, 68, 68, 0.35);
-      color: var(--destructive); box-shadow: var(--shadow-sm); padding: 8px 0;
+      background-color: var(--card);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: var(--destructive);
+      box-shadow: var(--shadow-sm);
+      padding: 8px 0;
     }
+
     .btn-destructive-outline:hover {
-      background-color: var(--destructive); color: var(--destructive-foreground);
+      background-color: var(--destructive);
+      color: var(--destructive-foreground);
       border-color: var(--destructive);
     }
-    #resultsActions { display: flex; gap: 6px; }
-    #resultsActions .btn { padding: 0 6px; font-size: 11px; }
+
+    #resultsActions {
+      display: flex;
+      gap: 6px;
+    }
+
+    #resultsActions .btn {
+      padding: 0 6px;
+      font-size: 11px;
+    }
 
     /* Status bar & glowing pulse dot */
     #status {
-      font-size: 11px; color: var(--muted-foreground); text-align: center;
-      min-height: 18px; word-break: break-word; font-weight: 500;
-      display: flex; align-items: center; justify-content: center; gap: 6px;
+      font-size: 11px;
+      color: var(--muted-foreground);
+      text-align: center;
+      min-height: 18px;
+      word-break: break-word;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
     }
+
     .pulse-dot {
-      display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-      background: #10b981; flex-shrink: 0; animation: pulseGlow 1.5s infinite;
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10b981;
+      flex-shrink: 0;
+      animation: pulseGlow 1.5s infinite;
     }
+
     @keyframes pulseGlow {
-      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-      70% { transform: scale(1.1); box-shadow: 0 0 0 5px rgba(16, 185, 129, 0); }
-      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+      0% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      }
+
+      70% {
+        transform: scale(1.1);
+        box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+      }
+
+      100% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+      }
     }
 
     /* Results live view */
     .results-container {
-      background-color: var(--card); border-radius: var(--radius);
-      border: 1px solid var(--border); padding: 8px 10px;
-      max-height: 350px; overflow-y: auto; font-size: 11px; line-height: 1.4;
-      display: none; flex-shrink: 0;
+      background-color: var(--card);
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      max-height: 350px;
+      overflow-y: auto;
+      font-size: 11px;
+      line-height: 1.4;
+      display: none;
+      flex-shrink: 0;
     }
+
     .result-keyword-header {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 5px; padding-bottom: 3px; border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 5px;
+      padding-bottom: 3px;
+      border-bottom: 1px solid var(--border);
     }
-    .result-keyword-title { font-weight: 600; color: var(--foreground); font-size: 11.5px; }
-    .copy-keyword-btn, .remove-keyword-btn {
-      width: 22px; height: 22px; border-radius: 4px;
-      border: 1px solid var(--border); background-color: var(--card);
-      color: var(--muted-foreground); display: inline-flex; align-items: center;
-      justify-content: center; cursor: pointer; padding: 0;
-      transition: all 0.15s ease; flex-shrink: 0;
+
+    .result-keyword-title {
+      font-weight: 600;
+      color: var(--foreground);
+      font-size: 11.5px;
     }
+
+    .copy-keyword-btn,
+    .remove-keyword-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background-color: var(--card);
+      color: var(--muted-foreground);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: all 0.15s ease;
+      flex-shrink: 0;
+    }
+
     .copy-keyword-btn:hover {
-      color: var(--foreground); background-color: var(--muted);
+      color: var(--foreground);
+      background-color: var(--muted);
       border-color: var(--muted-foreground);
     }
+
     .remove-keyword-btn:hover {
-      color: var(--destructive); background-color: rgba(239, 68, 68, 0.12);
+      color: var(--destructive);
+      background-color: rgba(239, 68, 68, 0.12);
       border-color: rgba(239, 68, 68, 0.4);
     }
+
     .remove-asin-btn {
-      width: 17.6px; height: 17.6px; border-radius: 4px;
-      border: 1px solid var(--border); background-color: var(--muted);
-      color: var(--muted-foreground); display: inline-flex; align-items: center;
-      justify-content: center; cursor: pointer; padding: 0;
-      transition: all 0.15s ease; flex-shrink: 0;
+      width: 17.6px;
+      height: 17.6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background-color: var(--muted);
+      color: var(--muted-foreground);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: all 0.15s ease;
+      flex-shrink: 0;
     }
+
     .remove-asin-btn:hover {
-      color: var(--destructive); background-color: rgba(239, 68, 68, 0.12);
+      color: var(--destructive);
+      background-color: rgba(239, 68, 68, 0.12);
       border-color: rgba(239, 68, 68, 0.4);
     }
-    .result-item { padding: 6px 0; border-bottom: 1px dashed var(--border); }
-    .result-item:last-child { border-bottom: none; }
-    .asin-badge {
-      display: inline-block; font-family: monospace; font-weight: 700;
-      background-color: var(--secondary); border: 1px solid var(--border);
-      padding: 1px 5px; border-radius: 4px; color: var(--foreground); font-size: 10px;
+
+    .result-item {
+      padding: 6px 0;
+      border-bottom: 1px dashed var(--border);
     }
+
+    .result-item:last-child {
+      border-bottom: none;
+    }
+
+    .asin-badge {
+      display: inline-block;
+      font-family: monospace;
+      font-weight: 700;
+      background-color: var(--secondary);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--foreground);
+      font-size: 10px;
+    }
+
     .sales-badge {
-      display: inline-block; font-weight: 600; color: #f59e0b;
+      display: inline-block;
+      font-weight: 600;
+      color: #f59e0b;
       background-color: rgba(245, 158, 11, 0.12);
       border: 1px solid rgba(245, 158, 11, 0.3);
-      padding: 1px 5px; border-radius: 4px; font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 10px;
     }
-    .asin-badge-link { text-decoration: none; display: inline-flex; align-items: center; cursor: pointer; }
-    .asin-badge-link .asin-badge { transition: all 0.15s ease; }
+
+    .asin-badge-link {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    .asin-badge-link .asin-badge {
+      transition: all 0.15s ease;
+    }
+
     .asin-badge-link:hover .asin-badge {
-      border-color: var(--primary); color: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary);
       background-color: var(--muted);
     }
+
     .result-title-link {
-      font-size: 11px; font-weight: 500; color: var(--foreground);
-      line-height: 1.35; text-decoration: none; display: inline;
-      cursor: pointer; transition: color 0.15s ease;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--foreground);
+      line-height: 1.35;
+      text-decoration: none;
+      display: inline;
+      cursor: pointer;
+      transition: color 0.15s ease;
     }
-    .result-title-link:hover { color: var(--primary); text-decoration: underline; }
+
+    .result-title-link:hover {
+      color: var(--primary);
+      text-decoration: underline;
+    }
+
     .product-view-btn {
-      display: inline-flex; align-items: center; gap: 3px;
-      font-size: 10px; font-weight: 500; color: var(--primary);
-      background-color: var(--muted); border: 1px solid var(--border);
-      padding: 1px 6px; border-radius: 4px; text-decoration: none;
-      cursor: pointer; flex-shrink: 0; transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--primary);
+      background-color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 4px;
+      text-decoration: none;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
     }
+
     .product-view-btn:hover {
-      background-color: var(--primary); color: var(--primary-foreground);
+      background-color: var(--primary);
+      color: var(--primary-foreground);
       border-color: var(--primary);
     }
-    .product-view-btn svg { flex-shrink: 0; }
+
+    .product-view-btn svg {
+      flex-shrink: 0;
+    }
 
     /* Amazon block page box — an extension-style card below the results */
     #blockBox {
       display: none;
-      background-color: var(--card); border: 1px solid rgba(239, 68, 68, 0.45);
-      border-left: 3px solid var(--destructive); border-radius: var(--radius);
-      padding: 10px 12px; font-size: 11px; line-height: 1.45;
-      color: var(--muted-foreground); white-space: pre-wrap; word-break: break-word;
-      box-shadow: var(--shadow-sm); flex-shrink: 0;
+      background-color: var(--card);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      border-left: 3px solid var(--destructive);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--muted-foreground);
+      white-space: pre-wrap;
+      word-break: break-word;
+      box-shadow: var(--shadow-sm);
+      flex-shrink: 0;
     }
-    #blockBox strong { color: var(--destructive); }
+
+    #blockBox strong {
+      color: var(--destructive);
+    }
 
     /* Toast notification */
     .toast {
-      position: fixed; bottom: 52px; left: 50%;
+      position: fixed;
+      bottom: 52px;
+      left: 50%;
       transform: translateX(-50%) translateY(20px);
-      background-color: var(--card); color: var(--card-foreground);
-      border: 1px solid var(--border); padding: 7px 14px; border-radius: 8px;
-      font-size: 11.5px; font-weight: 500; opacity: 0; visibility: hidden;
+      background-color: var(--card);
+      color: var(--card-foreground);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 500;
+      opacity: 0;
+      visibility: hidden;
       transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-      z-index: 1000; box-shadow: var(--shadow-lg);
-      display: flex; align-items: center; gap: 8px; white-space: nowrap;
+      z-index: 1000;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
       pointer-events: none;
     }
-    .toast.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
-    .toast-icon { color: #10b981; flex-shrink: 0; }
+
+    .toast.show {
+      opacity: 1;
+      visibility: visible;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .toast-icon {
+      color: #10b981;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 
@@ -471,13 +917,14 @@
     <!-- Scrollable Configuration Area -->
     <div class="scroll-content">
       <!-- Background Status Notice -->
-      <div class="bg-notice">
+      <!-- <div class="bg-notice">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
         </svg>
-        <span><strong>Background Mode:</strong> Scraping runs in a background thread. You can safely switch tabs or close this page anytime.</span>
-      </div>
+        <span><strong>Background Mode:</strong> Scraping runs in a background thread. You can safely switch tabs or
+          close this page anytime.</span>
+      </div> -->
 
       <!-- Keywords Input -->
       <div class="input-group">
@@ -488,21 +935,24 @@
           </div>
           <div class="kw-toolbar-actions">
             <button type="button" class="kw-action-btn" id="copyKwBtn" title="Copy Keywords">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
               </svg>
               <span>Copy</span>
             </button>
             <button type="button" class="kw-action-btn" id="pasteKwBtn" title="Paste Keywords">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
                 <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
                 <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
               </svg>
               <span>Paste</span>
             </button>
             <button type="button" class="kw-action-btn kw-clear-btn" id="clearKwBtn" title="Clear Keywords">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="3 6 5 6 21 6"></polyline>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
               </svg>
@@ -510,7 +960,8 @@
             </button>
           </div>
         </div>
-        <textarea id="keyword" placeholder="e.g. walking shoes for men&#10;running shoes for women" rows="3">{{ settings.keyword }}</textarea>
+        <textarea id="keyword" placeholder="e.g. walking shoes for men&#10;running shoes for women"
+          rows="3">{{ settings.keyword }}</textarea>
         <span class="label-sub">One per line or comma-separated</span>
       </div>
 
@@ -555,8 +1006,10 @@
         </div>
 
         <div class="input-group" style="margin-top: 4px;">
-          <label for="negativeKeywords" style="font-size: 11px; color: var(--muted-foreground);">Custom Negative Words (comma-separated):</label>
-          <input type="text" id="negativeKeywords" value="{{ settings.negativeKeywords }}" placeholder="e.g. insole, lace, trekking, running">
+          <label for="negativeKeywords" style="font-size: 11px; color: var(--muted-foreground);">Custom Negative Words
+            (comma-separated):</label>
+          <input type="text" id="negativeKeywords" value="{{ settings.negativeKeywords }}"
+            placeholder="e.g. insole, lace, trekking, running">
         </div>
       </div>
 
@@ -665,171 +1118,171 @@
 
   <!-- Toast Notification -->
   <div class="toast" id="toast">
-    <svg class="toast-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-      stroke-linecap="round" stroke-linejoin="round">
+    <svg class="toast-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
       <polyline points="20 6 9 17 4 12"></polyline>
     </svg>
     <span id="toast-text"></span>
   </div>
 
-<script>
-// Amazon ASIN Scraper v1.3 Pro — Standalone UI controller.
-// Mirrors popup.js of the v1.3 extension, wired to the Flask API instead
-// of chrome.* APIs: GET /api/state, POST /api/start, POST /api/stop,
-// GET /api/csv, GET /api/copy, POST /api/delete-asin,
-// POST /api/delete-keyword, POST /api/clear.
-const $ = id => document.getElementById(id);
-let currentScrapeState = null;
-let pollInterval = null;
+  <script>
+    // Amazon ASIN Scraper v1.3 Pro — Standalone UI controller.
+    // Mirrors popup.js of the v1.3 extension, wired to the Flask API instead
+    // of chrome.* APIs: GET /api/state, POST /api/start, POST /api/stop,
+    // GET /api/csv, GET /api/copy, POST /api/delete-asin,
+    // POST /api/delete-keyword, POST /api/clear.
+    const $ = id => document.getElementById(id);
+    let currentScrapeState = null;
+    let pollInterval = null;
 
-function escapeHtml(str) {
-  if (!str) return "";
-  return String(str).replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;');
-}
+    function escapeHtml(str) {
+      if (!str) return "";
+      return String(str).replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
 
-function copyTextToClipboard(text, successMsg) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => showToast(successMsg))
-      .catch(() => fallbackCopy(text, successMsg));
-  } else {
-    fallbackCopy(text, successMsg);
-  }
-}
+    function copyTextToClipboard(text, successMsg) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(successMsg))
+          .catch(() => fallbackCopy(text, successMsg));
+      } else {
+        fallbackCopy(text, successMsg);
+      }
+    }
 
-function fallbackCopy(text, successMsg) {
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-    showToast(successMsg);
-  } catch (e) {
-    showToast("Copy failed");
-  }
-}
+    function fallbackCopy(text, successMsg) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(successMsg);
+      } catch (e) {
+        showToast("Copy failed");
+      }
+    }
 
-function showToast(message) {
-  const toast = $('toast');
-  const toastText = $('toast-text');
-  if (toastText) toastText.innerText = message;
-  else if (toast) toast.innerText = message;
-  if (!toast) return;
-  toast.classList.add('show');
-  if (window._toastTimer) clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
-}
+    function showToast(message) {
+      const toast = $('toast');
+      const toastText = $('toast-text');
+      if (toastText) toastText.innerText = message;
+      else if (toast) toast.innerText = message;
+      if (!toast) return;
+      toast.classList.add('show');
+      if (window._toastTimer) clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
 
-// Theme: dark default, persisted in localStorage (extension used chrome.storage).
-function initTheme() {
-  const toggleBtn = $('theme-toggle-btn');
-  const sunIcon = $('theme-sun-icon');
-  const moonIcon = $('theme-moon-icon');
-  function applyTheme(theme) {
-    const isLight = theme === 'light';
-    document.documentElement.classList.toggle('light', isLight);
-    document.documentElement.classList.toggle('dark', !isLight);
-    document.body.classList.toggle('light', isLight);
-    document.body.classList.toggle('dark', !isLight);
-    if (sunIcon) sunIcon.classList.toggle('hidden', isLight);
-    if (moonIcon) moonIcon.classList.toggle('hidden', !isLight);
-  }
-  let savedTheme = 'dark';
-  try { savedTheme = localStorage.getItem('scraper_theme') || 'dark'; } catch (e) {}
-  applyTheme(savedTheme);
-  if (toggleBtn) {
-    toggleBtn.addEventListener('click', () => {
-      const isCurrentlyDark = document.body.classList.contains('dark') || !document.body.classList.contains('light');
-      const newTheme = isCurrentlyDark ? 'light' : 'dark';
-      applyTheme(newTheme);
-      try { localStorage.setItem('scraper_theme', newTheme); } catch (e) {}
-    });
-  }
-}
+    // Theme: dark default, persisted in localStorage (extension used chrome.storage).
+    function initTheme() {
+      const toggleBtn = $('theme-toggle-btn');
+      const sunIcon = $('theme-sun-icon');
+      const moonIcon = $('theme-moon-icon');
+      function applyTheme(theme) {
+        const isLight = theme === 'light';
+        document.documentElement.classList.toggle('light', isLight);
+        document.documentElement.classList.toggle('dark', !isLight);
+        document.body.classList.toggle('light', isLight);
+        document.body.classList.toggle('dark', !isLight);
+        if (sunIcon) sunIcon.classList.toggle('hidden', isLight);
+        if (moonIcon) moonIcon.classList.toggle('hidden', !isLight);
+      }
+      let savedTheme = 'dark';
+      try { savedTheme = localStorage.getItem('scraper_theme') || 'dark'; } catch (e) { }
+      applyTheme(savedTheme);
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', () => {
+          const isCurrentlyDark = document.body.classList.contains('dark') || !document.body.classList.contains('light');
+          const newTheme = isCurrentlyDark ? 'light' : 'dark';
+          applyTheme(newTheme);
+          try { localStorage.setItem('scraper_theme', newTheme); } catch (e) { }
+        });
+      }
+    }
 
-function getParsedKeywords(text) {
-  if (!text) return [];
-  return text.split(/[\n,]+/).map(k => k.trim()).filter(Boolean);
-}
+    function getParsedKeywords(text) {
+      if (!text) return [];
+      return text.split(/[\n,]+/).map(k => k.trim()).filter(Boolean);
+    }
 
-function updateKeywordCount() {
-  const keywordInput = $('keyword');
-  const kwCountBadge = $('kwCountBadge');
-  if (!keywordInput || !kwCountBadge) return;
-  const count = getParsedKeywords(keywordInput.value).length;
-  kwCountBadge.textContent = `${count} ${count === 1 ? 'Keyword' : 'Keywords'}`;
-  kwCountBadge.classList.toggle('has-keywords', count > 0);
-}
+    function updateKeywordCount() {
+      const keywordInput = $('keyword');
+      const kwCountBadge = $('kwCountBadge');
+      if (!keywordInput || !kwCountBadge) return;
+      const count = getParsedKeywords(keywordInput.value).length;
+      kwCountBadge.textContent = `${count} ${count === 1 ? 'Keyword' : 'Keywords'}`;
+      kwCountBadge.classList.toggle('has-keywords', count > 0);
+    }
 
-function cfg() {
-  return {
-    keyword: $('keyword').value,
-    count: parseInt($('count').value) || 5,
-    minRating: parseFloat($('minRating').value) || 0,
-    minReviews: parseInt($('minReviews').value) || 0,
-    minSales: parseInt($('minSales').value) || 0,
-    minPrice: parseFloat($('minPrice').value) || 0,
-    maxPrice: parseFloat($('maxPrice').value) || 0,
-    strictRelevance: $('strictRelevance').checked,
-    strictGender: $('strictGender').checked,
-    excludeAccessories: $('excludeAccessories').checked,
-    excludeSponsored: $('excludeSponsored').checked,
-    negativeKeywords: $('negativeKeywords').value.trim()
-  };
-}
+    function cfg() {
+      return {
+        keyword: $('keyword').value,
+        count: parseInt($('count').value) || 5,
+        minRating: parseFloat($('minRating').value) || 0,
+        minReviews: parseInt($('minReviews').value) || 0,
+        minSales: parseInt($('minSales').value) || 0,
+        minPrice: parseFloat($('minPrice').value) || 0,
+        maxPrice: parseFloat($('maxPrice').value) || 0,
+        strictRelevance: $('strictRelevance').checked,
+        strictGender: $('strictGender').checked,
+        excludeAccessories: $('excludeAccessories').checked,
+        excludeSponsored: $('excludeSponsored').checked,
+        negativeKeywords: $('negativeKeywords').value.trim()
+      };
+    }
 
-async function fetchState() {
-  try {
-    const res = await fetch('/api/state');
-    const state = await res.json();
-    handleStateUpdate(state);
-  } catch (e) { /* server briefly unreachable; next poll retries */ }
-}
+    async function fetchState() {
+      try {
+        const res = await fetch('/api/state');
+        const state = await res.json();
+        handleStateUpdate(state);
+      } catch (e) { /* server briefly unreachable; next poll retries */ }
+    }
 
-function handleStateUpdate(state) {
-  currentScrapeState = state;
-  if (!state) return;
-  const collectBtn = $('collectBtn');
-  const stopBtn = $('stopBtn');
-  const resultsActions = $('resultsActions');
-  const statusDiv = $('status');
-  const resultsDiv = $('results');
-  const blockBox = $('blockBox');
+    function handleStateUpdate(state) {
+      currentScrapeState = state;
+      if (!state) return;
+      const collectBtn = $('collectBtn');
+      const stopBtn = $('stopBtn');
+      const resultsActions = $('resultsActions');
+      const statusDiv = $('status');
+      const resultsDiv = $('results');
+      const blockBox = $('blockBox');
 
-  if (state.isRunning) {
-    collectBtn.disabled = true;
-    stopBtn.style.display = "inline-flex";
-    if (resultsActions) resultsActions.style.display = "none";
-    statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status)}</span>`;
-    if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
-  } else {
-    collectBtn.disabled = false;
-    stopBtn.style.display = "none";
-    if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
-    statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || "Ready to scan...")}</span>`;
-    const hasResults = Array.isArray(state.results) && state.results.length > 0;
-    if (resultsActions) resultsActions.style.display = hasResults ? "flex" : "none";
-  }
+      if (state.isRunning) {
+        collectBtn.disabled = true;
+        stopBtn.style.display = "inline-flex";
+        if (resultsActions) resultsActions.style.display = "none";
+        statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status)}</span>`;
+        if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
+      } else {
+        collectBtn.disabled = false;
+        stopBtn.style.display = "none";
+        if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+        statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || "Ready to scan...")}</span>`;
+        const hasResults = Array.isArray(state.results) && state.results.length > 0;
+        if (resultsActions) resultsActions.style.display = hasResults ? "flex" : "none";
+      }
 
-  // Amazon block page, styled as an extension card below the results.
-  if (state.block_text) {
-    blockBox.style.display = "block";
-    blockBox.innerHTML = `<strong>AMAZON BLOCK PAGE${state.block_url ? ' (' + escapeHtml(state.block_url) + ')' : ''}:</strong>\n${escapeHtml(state.block_text)}`;
-  } else {
-    blockBox.style.display = "none";
-    blockBox.innerHTML = "";
-  }
+      // Amazon block page, styled as an extension card below the results.
+      if (state.block_text) {
+        blockBox.style.display = "block";
+        blockBox.innerHTML = `<strong>AMAZON BLOCK PAGE${state.block_url ? ' (' + escapeHtml(state.block_url) + ')' : ''}:</strong>\n${escapeHtml(state.block_text)}`;
+      } else {
+        blockBox.style.display = "none";
+        blockBox.innerHTML = "";
+      }
 
-  // Results preview, rendered exactly like the extension's popup.js.
-  if (Array.isArray(state.results) && state.results.length > 0) {
-    resultsDiv.style.display = "block";
-    resultsDiv.innerHTML = state.results.map((group, gIdx) => `
+      // Results preview, rendered exactly like the extension's popup.js.
+      if (Array.isArray(state.results) && state.results.length > 0) {
+        resultsDiv.style.display = "block";
+        resultsDiv.innerHTML = state.results.map((group, gIdx) => `
       <div style="margin-bottom: 10px;">
         <div class="result-keyword-header">
           <span class="result-keyword-title">${escapeHtml(group.keyword)}</span>
@@ -895,257 +1348,263 @@ function handleStateUpdate(state) {
       </div>
     `).join('');
 
-    // Per-group copy buttons.
-    resultsDiv.querySelectorAll('.copy-keyword-btn').forEach(btn => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const idx = parseInt(btn.getAttribute('data-group-index'));
-        const grp = currentScrapeState.results[idx];
-        if (grp) {
-          const asins = grp.items.map(it => it.asin).join(', ');
-          const text = asins ? `${grp.keyword}, ${asins}` : `${grp.keyword}`;
-          copyTextToClipboard(text, `Copied "${grp.keyword}" ASINs!`);
+        // Per-group copy buttons.
+        resultsDiv.querySelectorAll('.copy-keyword-btn').forEach(btn => {
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            const idx = parseInt(btn.getAttribute('data-group-index'));
+            const grp = currentScrapeState.results[idx];
+            if (grp) {
+              const asins = grp.items.map(it => it.asin).join(', ');
+              const text = asins ? `${grp.keyword}, ${asins}` : `${grp.keyword}`;
+              copyTextToClipboard(text, `Copied "${grp.keyword}" ASINs!`);
+            }
+          };
+        });
+      } else {
+        resultsDiv.style.display = "none";
+        resultsDiv.innerHTML = "";
+      }
+    }
+
+    async function deleteAsin(asin, keyword) {
+      await fetch('/api/delete-asin', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asin, keyword })
+      });
+      showToast(`Removed ASIN: ${asin}`);
+      fetchState();
+    }
+
+    async function deleteKeywordGroup(keyword) {
+      await fetch('/api/delete-keyword', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keyword })
+      });
+      showToast(`Removed keyword "${keyword}"`);
+      fetchState();
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      initTheme();
+
+      const collectBtn = $('collectBtn');
+      const stopBtn = $('stopBtn');
+      const resultsActions = $('resultsActions');
+      const copyAsinsBtn = $('copyAsinsBtn');
+      const downloadCsvBtn = $('downloadCsvBtn');
+      const clearAllBtn = $('clearAllBtn');
+      const statusDiv = $('status');
+      const resultsDiv = $('results');
+      const openTabBtn = $('openTabBtn');
+      const keywordInput = $('keyword');
+      const kwCountBadge = $('kwCountBadge');
+      const copyKwBtn = $('copyKwBtn');
+      const pasteKwBtn = $('pasteKwBtn');
+      const clearKwBtn = $('clearKwBtn');
+      if (!collectBtn) return;
+
+      // Open in a new tab — the standalone UI already IS a tab, so it opens itself.
+      if (openTabBtn) {
+        openTabBtn.onclick = () => window.open(location.href, '_blank');
+      }
+
+      // Keyword counter + live updates.
+      if (keywordInput) {
+        keywordInput.addEventListener('input', updateKeywordCount);
+        keywordInput.addEventListener('change', updateKeywordCount);
+      }
+      updateKeywordCount();
+
+      // Copy keywords.
+      if (copyKwBtn) {
+        copyKwBtn.onclick = () => {
+          const text = keywordInput ? keywordInput.value.trim() : '';
+          if (!text) { showToast("No keywords to copy!"); return; }
+          const count = getParsedKeywords(text).length;
+          copyTextToClipboard(text, `Copied ${count} ${count === 1 ? 'keyword' : 'keywords'}!`);
+        };
+      }
+
+      // Paste keywords (clipboard API, with Ctrl+V fallback like the extension).
+      if (pasteKwBtn) {
+        pasteKwBtn.onclick = async () => {
+          try {
+            if (navigator.clipboard && navigator.clipboard.readText) {
+              const clipText = await navigator.clipboard.readText();
+              if (clipText && clipText.trim()) {
+                if (keywordInput.value.trim()) keywordInput.value = keywordInput.value.trim() + '\n' + clipText.trim();
+                else keywordInput.value = clipText.trim();
+                updateKeywordCount();
+                showToast(`Pasted! Total: ${getParsedKeywords(keywordInput.value).length} ${getParsedKeywords(keywordInput.value).length === 1 ? 'keyword' : 'keywords'}`);
+                return;
+              } else if (clipText !== undefined && clipText.trim() === '') {
+                showToast("Clipboard is empty!");
+                return;
+              }
+            }
+          } catch (e) { console.warn("Clipboard read error:", e); }
+          if (keywordInput) {
+            keywordInput.focus();
+            try {
+              if (document.execCommand('paste')) { updateKeywordCount(); showToast("Keywords pasted!"); return; }
+            } catch (err) { }
+            showToast("Please press Ctrl+V to paste");
+          }
+        };
+      }
+
+      // Clear keywords.
+      if (clearKwBtn) {
+        clearKwBtn.onclick = () => {
+          if (!keywordInput || !keywordInput.value.trim()) { showToast("Keywords field is already empty!"); return; }
+          keywordInput.value = '';
+          updateKeywordCount();
+          showToast("Keywords cleared!");
+          keywordInput.focus();
+        };
+      }
+
+      // Start collecting.
+      collectBtn.onclick = async (e) => {
+        e.preventDefault();
+        const keywords = getParsedKeywords($('keyword').value);
+        if (keywords.length === 0) {
+          statusDiv.innerHTML = `<span style="color: var(--destructive);">Please enter at least one keyword.</span>`;
+          return;
         }
-      };
-    });
-  } else {
-    resultsDiv.style.display = "none";
-    resultsDiv.innerHTML = "";
-  }
-}
-
-async function deleteAsin(asin, keyword) {
-  await fetch('/api/delete-asin', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ asin, keyword }) });
-  showToast(`Removed ASIN: ${asin}`);
-  fetchState();
-}
-
-async function deleteKeywordGroup(keyword) {
-  await fetch('/api/delete-keyword', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keyword }) });
-  showToast(`Removed keyword "${keyword}"`);
-  fetchState();
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  initTheme();
-
-  const collectBtn = $('collectBtn');
-  const stopBtn = $('stopBtn');
-  const resultsActions = $('resultsActions');
-  const copyAsinsBtn = $('copyAsinsBtn');
-  const downloadCsvBtn = $('downloadCsvBtn');
-  const clearAllBtn = $('clearAllBtn');
-  const statusDiv = $('status');
-  const resultsDiv = $('results');
-  const openTabBtn = $('openTabBtn');
-  const keywordInput = $('keyword');
-  const kwCountBadge = $('kwCountBadge');
-  const copyKwBtn = $('copyKwBtn');
-  const pasteKwBtn = $('pasteKwBtn');
-  const clearKwBtn = $('clearKwBtn');
-  if (!collectBtn) return;
-
-  // Open in a new tab — the standalone UI already IS a tab, so it opens itself.
-  if (openTabBtn) {
-    openTabBtn.onclick = () => window.open(location.href, '_blank');
-  }
-
-  // Keyword counter + live updates.
-  if (keywordInput) {
-    keywordInput.addEventListener('input', updateKeywordCount);
-    keywordInput.addEventListener('change', updateKeywordCount);
-  }
-  updateKeywordCount();
-
-  // Copy keywords.
-  if (copyKwBtn) {
-    copyKwBtn.onclick = () => {
-      const text = keywordInput ? keywordInput.value.trim() : '';
-      if (!text) { showToast("No keywords to copy!"); return; }
-      const count = getParsedKeywords(text).length;
-      copyTextToClipboard(text, `Copied ${count} ${count === 1 ? 'keyword' : 'keywords'}!`);
-    };
-  }
-
-  // Paste keywords (clipboard API, with Ctrl+V fallback like the extension).
-  if (pasteKwBtn) {
-    pasteKwBtn.onclick = async () => {
-      try {
-        if (navigator.clipboard && navigator.clipboard.readText) {
-          const clipText = await navigator.clipboard.readText();
-          if (clipText && clipText.trim()) {
-            if (keywordInput.value.trim()) keywordInput.value = keywordInput.value.trim() + '\n' + clipText.trim();
-            else keywordInput.value = clipText.trim();
-            updateKeywordCount();
-            showToast(`Pasted! Total: ${getParsedKeywords(keywordInput.value).length} ${getParsedKeywords(keywordInput.value).length === 1 ? 'keyword' : 'keywords'}`);
-            return;
-          } else if (clipText !== undefined && clipText.trim() === '') {
-            showToast("Clipboard is empty!");
+        collectBtn.disabled = true;
+        stopBtn.style.display = "inline-flex";
+        if (resultsActions) resultsActions.style.display = "none";
+        statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Starting background scrape...</span>`;
+        resultsDiv.style.display = "none";
+        resultsDiv.innerHTML = "";
+        try {
+          const res = await fetch('/api/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg())
+          });
+          const data = await res.json();
+          if (!res.ok || (data && data.error)) {
+            statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml((data && data.error) || res.statusText)}</span>`;
+            collectBtn.disabled = false;
+            stopBtn.style.display = "none";
             return;
           }
+          if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
+        } catch (err) {
+          statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml(err.message)}</span>`;
+          collectBtn.disabled = false;
+          stopBtn.style.display = "none";
         }
-      } catch (e) { console.warn("Clipboard read error:", e); }
-      if (keywordInput) {
-        keywordInput.focus();
-        try {
-          if (document.execCommand('paste')) { updateKeywordCount(); showToast("Keywords pasted!"); return; }
-        } catch (err) {}
-        showToast("Please press Ctrl+V to paste");
+      };
+
+      // Stop.
+      stopBtn.onclick = async () => {
+        await fetch('/api/stop', { method: 'POST' });
+        statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Stopping scraper...</span>`;
+      };
+
+      // Copy all keywords & ASINs (comma-separated, one keyword per line).
+      if (copyAsinsBtn) {
+        copyAsinsBtn.onclick = async () => {
+          if (!currentScrapeState || !Array.isArray(currentScrapeState.results) || currentScrapeState.results.length === 0) {
+            showToast("No ASINs to copy!");
+            return;
+          }
+          try {
+            const d = await (await fetch('/api/copy')).json();
+            copyTextToClipboard(d.text, "Keywords & ASINs copied to clipboard!");
+          } catch (e) { showToast("Copy failed"); }
+        };
       }
-    };
-  }
 
-  // Clear keywords.
-  if (clearKwBtn) {
-    clearKwBtn.onclick = () => {
-      if (!keywordInput || !keywordInput.value.trim()) { showToast("Keywords field is already empty!"); return; }
-      keywordInput.value = '';
-      updateKeywordCount();
-      showToast("Keywords cleared!");
-      keywordInput.focus();
-    };
-  }
-
-  // Start collecting.
-  collectBtn.onclick = async (e) => {
-    e.preventDefault();
-    const keywords = getParsedKeywords($('keyword').value);
-    if (keywords.length === 0) {
-      statusDiv.innerHTML = `<span style="color: var(--destructive);">Please enter at least one keyword.</span>`;
-      return;
-    }
-    collectBtn.disabled = true;
-    stopBtn.style.display = "inline-flex";
-    if (resultsActions) resultsActions.style.display = "none";
-    statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Starting background scrape...</span>`;
-    resultsDiv.style.display = "none";
-    resultsDiv.innerHTML = "";
-    try {
-      const res = await fetch('/api/start', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg()) });
-      const data = await res.json();
-      if (!res.ok || (data && data.error)) {
-        statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml((data && data.error) || res.statusText)}</span>`;
-        collectBtn.disabled = false;
-        stopBtn.style.display = "none";
-        return;
+      // Download CSV.
+      if (downloadCsvBtn) {
+        downloadCsvBtn.onclick = async () => {
+          try {
+            const res = await fetch('/api/csv');
+            if (!res.ok) { showToast("No CSV available to download."); return; }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = "amazon_products_data.csv";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } catch (e) { showToast("No CSV available to download."); }
+        };
       }
-      if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
-    } catch (err) {
-      statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml(err.message)}</span>`;
-      collectBtn.disabled = false;
-      stopBtn.style.display = "none";
-    }
-  };
 
-  // Stop.
-  stopBtn.onclick = async () => {
-    await fetch('/api/stop', { method: 'POST' });
-    statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Stopping scraper...</span>`;
-  };
-
-  // Copy all keywords & ASINs (comma-separated, one keyword per line).
-  if (copyAsinsBtn) {
-    copyAsinsBtn.onclick = async () => {
-      if (!currentScrapeState || !Array.isArray(currentScrapeState.results) || currentScrapeState.results.length === 0) {
-        showToast("No ASINs to copy!");
-        return;
-      }
-      try {
-        const d = await (await fetch('/api/copy')).json();
-        copyTextToClipboard(d.text, "Keywords & ASINs copied to clipboard!");
-      } catch (e) { showToast("Copy failed"); }
-    };
-  }
-
-  // Download CSV.
-  if (downloadCsvBtn) {
-    downloadCsvBtn.onclick = async () => {
-      try {
-        const res = await fetch('/api/csv');
-        if (!res.ok) { showToast("No CSV available to download."); return; }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = "amazon_products_data.csv";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } catch (e) { showToast("No CSV available to download."); }
-    };
-  }
-
-  // Clear All — two-stage inline confirm (no browser confirm() dialog).
-  if (clearAllBtn) {
-    let confirmClearTimer = null;
-    const clearSvg = `
+      // Clear All — two-stage inline confirm (no browser confirm() dialog).
+      if (clearAllBtn) {
+        let confirmClearTimer = null;
+        const clearSvg = `
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="3 6 5 6 21 6"></polyline>
         <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
       </svg>`;
-    const setClearLabel = (label) => { clearAllBtn.innerHTML = clearSvg + `<span>${label}</span>`; };
-    clearAllBtn.onclick = async () => {
-      if (!currentScrapeState || !Array.isArray(currentScrapeState.results) || currentScrapeState.results.length === 0) {
-        showToast("No ASINs to clear!");
-        return;
+        const setClearLabel = (label) => { clearAllBtn.innerHTML = clearSvg + `<span>${label}</span>`; };
+        clearAllBtn.onclick = async () => {
+          if (!currentScrapeState || !Array.isArray(currentScrapeState.results) || currentScrapeState.results.length === 0) {
+            showToast("No ASINs to clear!");
+            return;
+          }
+          if (clearAllBtn.dataset.confirming === "true") {
+            clearAllBtn.dataset.confirming = "false";
+            setClearLabel("Clear All");
+            if (confirmClearTimer) clearTimeout(confirmClearTimer);
+            await fetch('/api/clear', { method: 'POST' });
+            showToast("All collected ASINs removed!");
+            fetchState();
+          } else {
+            clearAllBtn.dataset.confirming = "true";
+            setClearLabel("Sure?");
+            if (confirmClearTimer) clearTimeout(confirmClearTimer);
+            confirmClearTimer = setTimeout(() => {
+              clearAllBtn.dataset.confirming = "false";
+              setClearLabel("Clear All");
+            }, 3000);
+          }
+        };
       }
-      if (clearAllBtn.dataset.confirming === "true") {
-        clearAllBtn.dataset.confirming = "false";
-        setClearLabel("Clear All");
-        if (confirmClearTimer) clearTimeout(confirmClearTimer);
-        await fetch('/api/clear', { method: 'POST' });
-        showToast("All collected ASINs removed!");
-        fetchState();
-      } else {
-        clearAllBtn.dataset.confirming = "true";
-        setClearLabel("Sure?");
-        if (confirmClearTimer) clearTimeout(confirmClearTimer);
-        confirmClearTimer = setTimeout(() => {
-          clearAllBtn.dataset.confirming = "false";
-          setClearLabel("Clear All");
-        }, 3000);
-      }
-    };
-  }
 
-  // Results clicks: remove ASIN / remove keyword / open product link.
-  if (resultsDiv) {
-    resultsDiv.addEventListener('click', (e) => {
-      const removeAsinBtn = e.target.closest('.remove-asin-btn');
-      if (removeAsinBtn) {
-        e.preventDefault(); e.stopPropagation();
-        const asin = removeAsinBtn.getAttribute('data-asin');
-        const keyword = removeAsinBtn.getAttribute('data-keyword');
-        if (asin) deleteAsin(asin, keyword);
-        return;
+      // Results clicks: remove ASIN / remove keyword / open product link.
+      if (resultsDiv) {
+        resultsDiv.addEventListener('click', (e) => {
+          const removeAsinBtn = e.target.closest('.remove-asin-btn');
+          if (removeAsinBtn) {
+            e.preventDefault(); e.stopPropagation();
+            const asin = removeAsinBtn.getAttribute('data-asin');
+            const keyword = removeAsinBtn.getAttribute('data-keyword');
+            if (asin) deleteAsin(asin, keyword);
+            return;
+          }
+          const removeKeywordBtn = e.target.closest('.remove-keyword-btn');
+          if (removeKeywordBtn) {
+            e.preventDefault(); e.stopPropagation();
+            const keyword = removeKeywordBtn.getAttribute('data-keyword');
+            if (keyword) deleteKeywordGroup(keyword);
+            return;
+          }
+          const link = e.target.closest('.result-product-link');
+          if (link) {
+            e.preventDefault(); e.stopPropagation();
+            const url = link.getAttribute('href');
+            if (url && url !== '#' && !url.startsWith('javascript:')) window.open(url, '_blank');
+          }
+        });
       }
-      const removeKeywordBtn = e.target.closest('.remove-keyword-btn');
-      if (removeKeywordBtn) {
-        e.preventDefault(); e.stopPropagation();
-        const keyword = removeKeywordBtn.getAttribute('data-keyword');
-        if (keyword) deleteKeywordGroup(keyword);
-        return;
-      }
-      const link = e.target.closest('.result-product-link');
-      if (link) {
-        e.preventDefault(); e.stopPropagation();
-        const url = link.getAttribute('href');
-        if (url && url !== '#' && !url.startsWith('javascript:')) window.open(url, '_blank');
-      }
+
+      // Load the current state on page load, then poll every 1s while running.
+      fetchState();
+      window.addEventListener('beforeunload', () => {
+        if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+      });
     });
-  }
-
-  // Load the current state on page load, then poll every 1s while running.
-  fetchState();
-  window.addEventListener('beforeunload', () => {
-    if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
-  });
-});
-</script>
+  </script>
 </body>
 
 </html>
