@@ -152,6 +152,12 @@ def index():
     return render_template("index.html", settings=load_settings())
 
 
+@app.route("/favicon.ico")
+def favicon():
+    """Browsers still request /favicon.ico directly; serve the PNG icon."""
+    return app.send_static_file("favicon.png")
+
+
 @app.route("/api/state")
 def api_state():
     with lock:
