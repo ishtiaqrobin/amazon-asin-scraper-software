@@ -150,7 +150,6 @@
     .scroll-content {
       flex: 1; overflow-y: auto; overflow-x: hidden;
       display: flex; flex-direction: column; gap: 10px; min-height: 0;
-      scrollbar-gutter: stable;
     }
     .scroll-content::-webkit-scrollbar, .results-container::-webkit-scrollbar { width: 4px; }
     .scroll-content::-webkit-scrollbar-track, .results-container::-webkit-scrollbar-track { background: transparent; }
@@ -318,7 +317,7 @@
       background-color: var(--card); border-radius: var(--radius);
       border: 1px solid var(--border); padding: 8px 10px;
       max-height: 350px; overflow-y: auto; font-size: 11px; line-height: 1.4;
-      display: none; scrollbar-gutter: stable; flex-shrink: 0;
+      display: none; flex-shrink: 0;
     }
     .result-keyword-header {
       display: flex; align-items: center; justify-content: space-between;
