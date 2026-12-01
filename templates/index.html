@@ -266,6 +266,38 @@
       scrollbar-color: var(--border) transparent;
     }
 
+    /* Thin scrollbars on the keyword textarea and the collected ASIN
+       list, spelled out per element (not only via the global rule):
+       Chrome on Windows otherwise falls back to its thick classic
+       scrollbar for these two scroll areas. */
+    textarea,
+    .results-container {
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+    }
+
+    textarea::-webkit-scrollbar,
+    .results-container::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+
+    textarea::-webkit-scrollbar-track,
+    .results-container::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    textarea::-webkit-scrollbar-thumb,
+    .results-container::-webkit-scrollbar-thumb {
+      background-color: var(--border);
+      border-radius: 4px;
+    }
+
+    textarea::-webkit-scrollbar-thumb:hover,
+    .results-container::-webkit-scrollbar-thumb:hover {
+      background-color: var(--muted-foreground);
+    }
+
     ::-webkit-scrollbar {
       width: 4px;
       height: 4px;
