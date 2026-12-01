@@ -157,13 +157,256 @@ _ACCESSORY_WORDS = ["insole", "insoles", "insert", "inserts", "lace", "laces",
                     "socks", "tree", "rack", "bag", "box", "crease", "shield"]
 
 
+# ---------------------------------------------------------------------------
+# Kitchen Relevance Engine (standalone addition, Dec 2026)
+# Title-based only: it reads the product title, never the detail page.
+# Every rule only fires when the KEYWORD actually specifies the attribute
+# (material / type / size) — a product is never rejected for an attribute
+# the keyword does not mention. Rules are deliberately narrow so good
+# matches survive (see the comments on each rule).
+# ---------------------------------------------------------------------------
+
+# Material groups: (canonical name, patterns that detect it in a title/keyword)
+_MATERIALS = [
+    ("stainless steel", [r"\bstainless(?:\s+steel)?\b"]),
+    ("cast iron", [r"\bcast\s+iron\b"]),
+    ("ceramic", [r"\bceramic\b"]),
+    ("silicone", [r"\bsilicone\b"]),
+    ("glass", [r"\bglass\b"]),
+    ("copper", [r"\bcopper\b"]),
+    ("aluminum", [r"\balumini?um\b"]),
+    ("nonstick", [r"\bnon[- ]?stick\b"]),
+    ("wood", [r"\bwood(?:en)?\b"]),
+    ("bamboo", [r"\bbamboo\b"]),
+    ("marble", [r"\bmarble\b"]),
+    ("plastic", [r"\bplastic\b"]),
+]
+
+# Words that mark a keyword as kitchen-related. The kitchen rules only run
+# for such keywords, so shoe / electronics / other keywords keep the exact
+# old behaviour. (Material words above also count as kitchen-related.)
+_KITCHEN_WORDS = {
+    "kitchen", "skillet", "saucepan", "stockpot", "wok", "griddle", "kettle",
+    "teapot", "knife", "knives", "pitcher", "mug", "bowl", "plate", "dish",
+    "tray", "spatula", "ladle", "tongs", "peeler", "grater", "colander",
+    "strainer", "baking", "cookie", "muffin", "loaf", "cake", "container",
+    "bottle", "thermos", "flask", "bento", "canister", "jar", "spice",
+    "apron", "mitt", "trivet", "coaster", "placemat", "napkin", "cookware",
+    "bakeware", "chef", "culinary", "dining", "tableware", "flatware",
+    "silverware", "utensil", "gadget", "thermometer", "slicer", "chopper",
+    "dicer", "mandoline", "juicer", "mortar", "pestle", "whisk", "sieve",
+    "funnel", "opener", "corkscrew", "corer", "zester", "pastry", "dough",
+    "bread", "pizza", "pasta", "cooker", "fryer", "oven", "toaster", "grill",
+    "blender", "mixer", "espresso", "coffee", "tea", "wine", "cocktail",
+    "freezer", "fridge", "pantry", "cabinet", "sink", "faucet", "trash",
+    "compost", "soup", "salad", "serving", "platter", "gravy", "butter",
+    "salt", "pepper", "vinegar", "honey", "sugar", "food", "dinner",
+    "breakfast", "snack", "pan", "pot", "cup", "glass", "board", "storage",
+    "organizer", "holder", "rack", "maker", "machine", "cutting", "chopping",
+    "frying", "roasting", "steamer", "brewer", "grinder", "press", "scale",
+    "timer", "scoop", "carafe", "decanter", "tumbler", "goblet", "cutlery",
+    "crockery", "meal", "prep", "waffle", "crepe", "tortilla", "omelet",
+    "egg", "pancake",
+}
+
+# Product-type words, used to find where the main product is named in a
+# title (for the material position rule below).
+_KITCHEN_TYPE_WORDS = [
+    "skillet", "frying pan", "fry pan", "saucepan", "sauce pan", "stockpot",
+    "stock pot", "dutch oven", "wok", "griddle", "kettle", "teapot", "knife",
+    "cutting board", "chopping board", "pitcher", "mug", "cup", "bowl",
+    "plate", "dish", "tray", "pot", "pan", "board", "thermos", "bottle",
+    "blender", "mixer", "cooker", "fryer", "oven", "toaster", "grill",
+    "container", "jar", "canister", "spatula", "ladle", "colander",
+    "strainer", "grater", "peeler", "slicer", "chopper", "whisk", "scale",
+    "timer", "thermometer", "juicer", "mortar", "pestle", "funnel", "sieve",
+    "grinder", "press",
+]
+
+# Type conflicts: (keyword patterns, conflicting title patterns, label).
+# A conflict only rejects when the keyword's own type is NOT in the title,
+# so "Skillet and Saucepan Set" still passes for a "skillet" keyword.
+# The knife rule is special: its guard is the phrase "knife set" (a
+# "Chef Knife Sharpener" must still be rejected even though it contains
+# the words "chef knife").
+_KITCHEN_TYPE_RULES = [
+    ([r"\bskillet\b", r"\bfrying\s+pan\b"], [r"\bsauce\s*pan\b"],
+     "saucepan, not a skillet/frying pan", None),
+    ([r"\bsauce\s*pan\b"], [r"\bskillet\b", r"\bfrying\s+pan\b"],
+     "skillet/frying pan, not a saucepan", None),
+    ([r"\bknife\s+set\b", r"\bchef\s+knife\b", r"\bknife\b"],
+     [r"\bsharpener\b", r"\bhoning\s+steel\b", r"\bknife\s+block\b"],
+     "sharpener / honing steel / knife block, not a knife set",
+     r"\bknife\s+set\b"),
+    ([r"\bpitcher\b"], [r"\bmug\b", r"\bcup\b"],
+     "mug/cup, not a pitcher", None),
+    ([r"\bmug\b"], [r"\bpitcher\b"], "pitcher, not a mug", None),
+    ([r"\bcutting\s+board\b", r"\bchopping\s+board\b"], [r"\bknife\b"],
+     "knife, not a cutting board", None),
+    ([r"\bbowl\b"], [r"\bplate\b"], "plate, not a bowl", None),
+    ([r"\bplate\b"], [r"\bbowl\b"], "bowl, not a plate", None),
+]
+
+# Kitchen accessory / part patterns: (pattern, label, keyword guard word).
+# A pattern is skipped when its guard word is in the keyword itself
+# (e.g. "filter" is fine when the keyword is "coffee filter").
+# Deliberately NOT in this list: "holder" and "organizer" — those are
+# legitimate standalone products in this pipeline. Bare "seal" is also
+# excluded: "airtight seal" describes a feature, not a part — only
+# seal-as-a-part ("replacement seal", "seal ring") is rejected.
+_KITCHEN_ACCESSORY_PATTERNS = [
+    (r"\breplacement\b", "replacement part", "replacement"),
+    (r"\bspare\b", "spare part", "spare"),
+    (r"\bparts?\s+(?:only|for)\b", "parts", "part"),
+    (r"\blid\s+(?:for|only)\b", "lid (for/only)", "lid"),
+    (r"\bhandle\s+(?:for|only)\b", "handle (for/only)", "handle"),
+    (r"\bknob\b", "knob", "knob"),
+    (r"\bgasket\b", "gasket", "gasket"),
+    (r"\b(?:replacement\s+seal|seal\s+ring|sealing\s+ring|o[-\s]?ring)\b",
+     "seal/gasket part", "seal"),
+    (r"\bfilter\b", "filter", "filter"),
+    (r"\bbrush(?:es)?\b", "brush", "brush"),
+    (r"\bscrubber\b", "scrubber", "scrubber"),
+    (r"\bcleaning\s+kit\b", "cleaning kit", "cleaning"),
+]
+
+# Capacity / size units: (canonical unit, value pattern). Compared only
+# when BOTH keyword and title state a value for the SAME unit.
+_SIZE_UNITS = [
+    ("quart", r"(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:quart|quarts|qt)\b"),
+    ("oz", r"(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:fl\s*oz|oz|ounces?)\b"),
+    ("inch", r"(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:inch|inches|in)\b"),
+    ("cup", r"(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:cups?)\b"),
+    ("liter", r"(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:liters?|litres?|l)\b"),
+    ("gallon", r"(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:gallons?|gal)\b"),
+    ("piece", r"(\d+)\s*(?:-|\s)?(?:pieces?|pcs?)\b"),
+    ("pack", r"(\d+)\s*(?:-|\s)?pack\b"),
+    ("set", r"\bset\s+of\s+(\d+)\b"),
+]
+
+# Synonym groups for the strict token check: (keyword tokens, title phrases
+# that satisfy them). Lets "skillet" accept a "frying pan" title and
+# vice versa, instead of rejecting a good match for a missing token.
+_TYPE_SYNONYMS = [
+    (["skillet"], ["frying pan", "fry pan"]),
+    (["frying", "pan"], ["skillet"]),
+    (["saucepan"], ["sauce pan"]),
+    (["sauce", "pan"], ["saucepan"]),
+]
+
+
+def _find_materials(text):
+    """Set of canonical material names found in text (lowercase)."""
+    found = set()
+    for name, patterns in _MATERIALS:
+        if any(re.search(p, text, re.I) for p in patterns):
+            found.add(name)
+    return found
+
+
+def _is_kitchen_keyword(lower_kw):
+    if _find_materials(lower_kw):
+        return True
+    words = set(re.sub(r"[^a-z0-9\s]", " ", lower_kw).split())
+    return bool(words & _KITCHEN_WORDS)
+
+
+def _first_type_pos(lower_title):
+    """Character offset of the first kitchen product-type word in the
+    title, or None when the title names no known type."""
+    best = None
+    for word in _KITCHEN_TYPE_WORDS:
+        m = re.search(r"\b" + re.escape(word) + r"\b", lower_title, re.I)
+        if m and (best is None or m.start() < best):
+            best = m.start()
+    return best
+
+
+def _find_size(lower_text):
+    """{unit: value} for the first occurrence of each size unit."""
+    sizes = {}
+    for unit, pattern in _SIZE_UNITS:
+        m = re.search(pattern, lower_text, re.I)
+        if m:
+            try:
+                sizes[unit] = float(m.group(1))
+            except ValueError:
+                pass
+    return sizes
+
+
+def _kitchen_check(keyword, lower_title):
+    """Kitchen-only checks. keyword is the raw keyword, lower_title the
+    lowercased product title. Returns (valid, reason)."""
+    lower_kw = keyword.lower().strip()
+
+    # 1. Material match — only when the keyword names a material.
+    # A conflicting material counts only if it appears BEFORE the product
+    # type word in the title ("Stainless Steel Frying Pan" = the pan is
+    # steel; "Cast Iron Skillet with Silicone Handle" = the skillet is
+    # cast iron, silicone is just the handle). If the title names no
+    # material at all, or no type word, the check is skipped / any
+    # conflicting material counts.
+    kw_materials = _find_materials(lower_kw)
+    if kw_materials:
+        title_materials = _find_materials(lower_title)
+        conflicts = title_materials - kw_materials
+        if conflicts:
+            type_pos = _first_type_pos(lower_title)
+            for name, patterns in _MATERIALS:
+                if name not in conflicts:
+                    continue
+                for pattern in patterns:
+                    m = re.search(pattern, lower_title, re.I)
+                    if m and (type_pos is None or m.start() < type_pos):
+                        return False, (f"Material mismatch: keyword wants "
+                                       f"{sorted(kw_materials)[0]}, title is "
+                                       f"{name}")
+
+    # 2. Product-type conflicts (wrong type of product, not just wrong word).
+    # Capacity words ("8 cup") are stripped first so "cup" as a size does
+    # not look like a mug/cup product.
+    title_no_size = re.sub(r"\b\d+(?:\.\d+)?\s*(?:cup|cups|oz|quart|quarts|qt)\b",
+                           " ", lower_title, flags=re.I)
+    for kw_patterns, bad_patterns, label, guard in _KITCHEN_TYPE_RULES:
+        if not any(re.search(p, lower_kw, re.I) for p in kw_patterns):
+            continue
+        guard_re = guard or "|".join(f"(?:{p})" for p in kw_patterns)
+        if re.search(guard_re, title_no_size, re.I):
+            continue  # keyword's own type is in the title (a set/combo)
+        if any(re.search(p, title_no_size, re.I) for p in bad_patterns):
+            return False, f"Wrong product type: {label}"
+
+    # 3. Kitchen accessory / part exclusion (same flag as Exclude Accessories).
+    # Only when the keyword is a main product — the guard word check below
+    # lets keywords that ARE the accessory through ("coffee filter").
+    for pattern, name, guard_word in _KITCHEN_ACCESSORY_PATTERNS:
+        if guard_word in lower_kw:
+            continue
+        if re.search(pattern, lower_title, re.I):
+            return False, f"Kitchen accessory/part detected: {name}"
+
+    # 4. Capacity / size — same unit on both sides, different values.
+    kw_sizes = _find_size(lower_kw)
+    if kw_sizes:
+        title_sizes = _find_size(lower_title)
+        for unit, kw_val in kw_sizes.items():
+            if unit in title_sizes and abs(title_sizes[unit] - kw_val) > 0.001:
+                return False, (f"Size mismatch: keyword wants {kw_val:g} "
+                               f"{unit}, title is {title_sizes[unit]:g} {unit}")
+
+    return True, ""
+
+
 def _word_in(text, token):
     return re.search(r"\b" + re.escape(token) + r"\b", text, re.I) is not None
 
 
 def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
-                    exclude_accessories=True, negative_keywords=None):
-    """Mirror of background.js checkRelevance(). Returns (valid, reason)."""
+                    exclude_accessories=True, negative_keywords=None,
+                    kitchen_relevance=True):
+    """Mirror of background.js checkRelevance(), plus the standalone
+    Kitchen Relevance Engine. Returns (valid, reason)."""
     if not title or title == "N/A":
         return False, "No title available"
     lower_title = title.lower()
@@ -182,6 +425,14 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
             if name not in lower_kw and re.search(pattern, lower_title, re.I):
                 if condition is None or condition(lower_title):
                     return False, f"Accessory/Part detected: {name}"
+
+    # 2b. Kitchen Relevance Engine — only for kitchen keywords, and only
+    # when the toggle is on. Non-kitchen keywords skip it entirely, so
+    # the old shoe/generic behaviour is untouched for them.
+    if kitchen_relevance and _is_kitchen_keyword(lower_kw):
+        valid, reason = _kitchen_check(keyword, lower_title)
+        if not valid:
+            return False, reason
 
     # 3. Strict gender match
     if strict_gender:
@@ -211,7 +462,19 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
         has_accessory_in_kw = any(w in lower_kw for w in _ACCESSORY_WORDS)
         raw_tokens = [t for t in re.sub(r"[^a-z0-9\s]", " ", lower_kw).split()
                       if len(t) > 1 and t not in _STOP_WORDS and t not in _GENDER_WORDS]
+        # Kitchen synonyms: a keyword token is satisfied when the title
+        # names the equivalent product type ("skillet" <-> "frying pan",
+        # "saucepan" <-> "sauce pan"), so a good match is not rejected
+        # for a missing token.
+        satisfied = set()
+        if kitchen_relevance and _is_kitchen_keyword(lower_kw):
+            for group_tokens, synonyms in _TYPE_SYNONYMS:
+                if all(t in raw_tokens for t in group_tokens) and any(
+                        s in lower_title for s in synonyms):
+                    satisfied.update(group_tokens)
         for token in raw_tokens:
+            if token in satisfied:
+                continue
             if token.endswith("ing"):
                 stem = token[:-3]
             elif token.endswith("ers"):
@@ -404,7 +667,8 @@ class Scraper:
                                         strict_relevance=config.get("strictRelevance", True),
                                         strict_gender=config.get("strictGender", True),
                                         exclude_accessories=config.get("excludeAccessories", True),
-                                        negative_keywords=config.get("negativeKeywords", []))
+                                        negative_keywords=config.get("negativeKeywords", []),
+                                        kitchen_relevance=config.get("kitchenRelevance", True))
                                     if not valid:
                                         skipped += 1
                                         continue

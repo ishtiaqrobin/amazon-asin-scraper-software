@@ -22,7 +22,7 @@ ranks them, and exports a CSV — exactly like the extension.
 - **ASINs per keyword** — default 5, adjustable from 1 to 100.
 - **Accuracy & Relevance Controls, all ON by default:**
   Strict Keyword Relevance, Strict Gender Match, Exclude Accessories,
-  Exclude Sponsored Ads — plus Custom Negative Words.
+  Exclude Sponsored Ads, **Kitchen Relevance** — plus Custom Negative Words.
 - **Minimum Metrics Filters** — Min Rating (0–5), Min Reviews,
   Min Sales (per month), Min Price, Max Price (0 = any).
 - **Ranking** — by past-month sales first, then review count, then
@@ -80,8 +80,54 @@ The extension's `checkRelevance()` logic, ported to Python
 
 Note: the accessory, gender and activity rules were written for
 footwear keywords, where they matter most. For other categories
-(kitchen, home, electronics…), those rules are mostly inactive and
-the generic token match does the work.
+(home, electronics…), those rules are mostly inactive and the
+generic token match does the work — except kitchen keywords, which
+get their own engine (below).
+
+### Kitchen Relevance (toggle: "Kitchen Relevance", ON by default)
+
+Runs only for kitchen keywords (a keyword naming a kitchen product
+or material). Non-kitchen keywords skip it entirely, so the old
+behaviour is untouched for them. Every rule fires only when the
+keyword actually specifies the attribute — a product is never
+rejected for an attribute the keyword does not mention:
+
+1. **Material match** — stainless steel, cast iron, ceramic,
+   silicone, glass, copper, aluminium/aluminum, nonstick, wood,
+   bamboo, marble, plastic. If the keyword names a material and the
+   title names a *different* one, the product is rejected. If the
+   title names no material, it passes. A conflicting material only
+   counts when it appears *before* the product-type word in the
+   title — so "Cast Iron Skillet with Silicone Handle" passes
+   (the skillet is cast iron; silicone is just the handle), while
+   "Stainless Steel Frying Pan" is rejected for a "cast iron
+   skillet" keyword.
+2. **Product-type match** — skillet ↔ frying pan and saucepan ↔
+   sauce pan are treated as synonyms (both ways), so a good match
+   is not rejected for a missing token. Conflicting types are
+   rejected when the keyword's own type is absent from the title:
+   skillet vs saucepan, knife set vs sharpener / honing steel /
+   knife block, pitcher vs mug/cup, cutting board vs knife,
+   bowl vs plate.
+3. **Kitchen accessory exclusion** (same flag as Exclude
+   Accessories) — replacement / spare parts, lid-only, handle-only,
+   knob, gasket, seal-as-a-part, filter, brush, scrubber and
+   cleaning kit are rejected when the keyword is a main product.
+   "Holder" and "organizer" are deliberately **not** excluded —
+   they are legitimate standalone products.
+4. **Capacity / size** — quart, oz, inch, cup, liter, gallon,
+   piece, pack and "set of N". Compared only when both keyword
+   and title state a value for the *same* unit and the values
+   differ (e.g. "12 inch skillet" vs a "10 Inch" title). No value
+   on either side means no rejection.
+
+Honest limit: this is **title-based matching, not a guarantee**.
+It catches the common wrong-material / wrong-type / wrong-size
+titles, but it cannot see the detail page, the real specs, or
+whether the item is in stock. Verify ASINs before publishing,
+as always. Unit tests: `venv/bin/python test_run.py
+--relevance-tests` (19 cases, material / type / size / accessory /
+flag-off / shoe regressions).
 
 ## Requirements
 
@@ -228,9 +274,11 @@ collected.
   markup (`div[data-component-type="s-search-result"]` and related
   selectors). If Amazon changes its page layout, parsing can break
   or return fewer fields until the selectors are updated.
-- **Relevance rules are footwear-first.** See "How the relevance
-  engine works" above — accessory and gender rules are tuned for
-  shoes; other categories rely mainly on token matching.
+- **Relevance rules are footwear-first, kitchen-second.** See "How
+  the relevance engine works" above — accessory and gender rules
+  are tuned for shoes, kitchen rules for kitchen keywords; other
+  categories rely mainly on token matching. All relevance rules are
+  title-based, not a guarantee — verify ASINs before publishing.
 - **Search pages only.** The scraper works from Amazon search result
   pages (`amazon.com` only). It does not scrape product detail pages,
   bestseller lists, or other marketplaces.
@@ -261,6 +309,11 @@ change is live.
   background-thread scraping, relevance engine with gender /
   accessory / negative-keyword rules, sponsored filtering, sales-based
   ranking, CSV + combo-row export, dark UI, saved settings.
+- **Kitchen Relevance (1 Dec 2026)** — new "Kitchen Relevance"
+  toggle (ON by default): material / product-type / size matching
+  for kitchen keywords, skillet ↔ frying pan synonyms, kitchen
+  accessory exclusion, 19 unit tests
+  (`test_run.py --relevance-tests`).
 
 ---
 

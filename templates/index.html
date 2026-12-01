@@ -1003,6 +1003,10 @@
             <input type="checkbox" id="excludeSponsored" {{ 'checked' if settings.excludeSponsored }}>
             <span><strong>Exclude Sponsored Ads</strong></span>
           </label>
+          <label class="toggle-row" title="Kitchen material / type / size matching: rejects wrong-material, wrong-type, wrong-size and part-only results for kitchen keywords">
+            <input type="checkbox" id="kitchenRelevance" {{ 'checked' if settings.kitchenRelevance }}>
+            <span><strong>Kitchen Relevance</strong> (material / type / size)</span>
+          </label>
         </div>
 
         <div class="input-group" style="margin-top: 4px;">
@@ -1233,6 +1237,7 @@
         strictGender: $('strictGender').checked,
         excludeAccessories: $('excludeAccessories').checked,
         excludeSponsored: $('excludeSponsored').checked,
+        kitchenRelevance: $('kitchenRelevance').checked,
         negativeKeywords: $('negativeKeywords').value.trim()
       };
     }

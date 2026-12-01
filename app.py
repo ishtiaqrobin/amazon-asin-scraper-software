@@ -25,7 +25,8 @@ app = Flask(__name__)
 DEFAULT_SETTINGS = {
     "keyword": "", "count": 5, "minRating": 0, "minReviews": 0, "minSales": 0,
     "minPrice": 0, "maxPrice": 0, "strictRelevance": True, "strictGender": True,
-    "excludeAccessories": True, "excludeSponsored": True, "negativeKeywords": "",
+    "excludeAccessories": True, "excludeSponsored": True, "kitchenRelevance": True,
+    "negativeKeywords": "",
 }
 
 state = {
@@ -71,6 +72,7 @@ def parse_config(data):
         "strictGender": bool(data.get("strictGender", True)),
         "excludeAccessories": bool(data.get("excludeAccessories", True)),
         "excludeSponsored": bool(data.get("excludeSponsored", True)),
+        "kitchenRelevance": bool(data.get("kitchenRelevance", True)),
         "negativeKeywords": [w.strip() for w in
                              __import__("re").split(r"[\n,]+", data.get("negativeKeywords", ""))
                              if w.strip()],
