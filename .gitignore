@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# Local run state (created on first run — never commit)
+settings.json
+test_result.json
+amazon_products_data.csv
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Amazon ASIN Scraper v1.3 — Standalone</title>
+<style>
+:root{--bg:#393939;--card:#1a1a1a;--fg:#fafafa;--muted:#a1a1aa;--border:#3f3f46;--primary:#fafafa;--primary-fg:#18181b;--danger:#ef4444;--accent:#f59e0b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font-family:Inter,system-ui,sans-serif}
+.container{max-width:760px;margin:0 auto;padding:20px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+h1{font-size:18px;margin:0}.badge{background:#f59e0b;color:#000;font-size:11px;padding:2px 8px;border-radius:999px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:12px}
+label{font-size:12px;font-weight:600;display:block;margin-bottom:4px}
+textarea,input[type=text],input[type=number]{width:100%;background:#27272a;color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px}
+textarea{resize:vertical}.sub{font-size:11px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.toggle{display:flex;gap:8px;align-items:center;font-size:13px;margin:6px 0}
+.btn{border:0;border-radius:8px;padding:10px 16px;font-size:14px;cursor:pointer}
+.btn-primary{background:var(--primary);color:var(--primary-fg);font-weight:700}
+.btn-danger{background:var(--danger);color:#fff;display:none}
+.btn-outline{background:transparent;color:var(--fg);border:1px solid var(--border)}
+#status{font-size:13px;margin:10px 0}.pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22c55e;margin-right:6px}
+.result-item{background:#27272a;border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0;font-size:13px}
+.result-item a{color:#93c5fd}.asin{font-family:monospace;background:#000;padding:2px 6px;border-radius:4px}
+.sales{color:#fbbf24}.muted{color:var(--muted);font-size:12px}
+#blockBox{display:none;background:#450a0a;border:1px solid #7f1d1d;border-radius:8px;padding:12px;font-size:12px;white-space:pre-wrap}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#fafafa;color:#111;padding:8px 14px;border-radius:8px;display:none;font-size:13px}
+</style>
+</head>
+<body>
+<div class="container">
+<header><div><h1>Amazon ASIN Scraper <span class="badge">v1.3 Standalone</span></h1><div class="sub">Smart Keyword &amp; ASIN Harvester — runs locally, Playwright Chromium</div></div></header>
+
+<div class="card">
+  <div class="sub" style="margin-bottom:10px"><strong>Background Mode:</strong> scraping runs in a background thread. You can safely switch tabs; use Stop to cancel.</div>
+  <label for="keyword">Search Keywords <span id="kwCount" class="sub">0 Keywords</span></label>
+  <textarea id="keyword" rows="3" placeholder="e.g. walking shoes for men&#10;running shoes for women">{{ settings.keyword }}</textarea>
+  <span class="sub">One per line or comma-separated</span>
+  <div style="margin-top:10px"><label for="count">ASINs to gather per keyword</label>
+  <input type="number" id="count" value="{{ settings.count }}" min="1" max="100"></div>
+</div>
+
+<div class="card"><strong style="font-size:13px">Accuracy &amp; Relevance Controls</strong>
+  <label class="toggle"><input type="checkbox" id="strictRelevance" {{ 'checked' if settings.strictRelevance }}> Strict Keyword Relevance</label>
+  <label class="toggle"><input type="checkbox" id="strictGender" {{ 'checked' if settings.strictGender }}> Strict Gender Match (Men vs Women)</label>
+  <label class="toggle"><input type="checkbox" id="excludeAccessories" {{ 'checked' if settings.excludeAccessories }}> Exclude Accessories (Insoles, Laces, etc.)</label>
+  <label class="toggle"><input type="checkbox" id="excludeSponsored" {{ 'checked' if settings.excludeSponsored }}> Exclude Sponsored Ads</label>
+  <label for="negativeKeywords" style="margin-top:8px">Custom Negative Words (comma-separated):</label>
+  <input type="text" id="negativeKeywords" value="{{ settings.negativeKeywords }}" placeholder="e.g. insole, lace, trekking, running">
+</div>
+
+<div class="card"><strong style="font-size:13px">Minimum Metrics Filters</strong><div class="grid" style="margin-top:8px">
+  <div><label>Min Rating (0-5)</label><input type="number" id="minRating" value="{{ settings.minRating }}" step="0.1" min="0" max="5"></div>
+  <div><label>Min Reviews</label><input type="number" id="minReviews" value="{{ settings.minReviews }}" min="0"></div>
+  <div><label>Min Sales (Mo)</label><input type="number" id="minSales" value="{{ settings.minSales }}" min="0"></div>
+  <div><label>Min Price ($)</label><input type="number" id="minPrice" value="{{ settings.minPrice }}" min="0" step="0.5"></div>
+  <div><label>Max Price ($ - 0 for any)</label><input type="number" id="maxPrice" value="{{ settings.maxPrice }}" min="0" step="0.5"></div>
+</div></div>
+
+<div id="blockBox"></div>
+<div id="results"></div>
+
+<div class="card">
+  <button id="collectBtn" class="btn btn-primary">▶ Start Collecting</button>
+  <button id="stopBtn" class="btn btn-danger">■ Stop</button>
+  <span id="resultsActions" style="display:none">
+    <button id="copyBtn" class="btn btn-outline">Copy ASINs</button>
+    <a href="/api/csv" class="btn btn-outline" style="text-decoration:none">Download CSV</a>
+    <button id="clearBtn" class="btn btn-outline">Clear All</button>
+  </span>
+  <div id="status"><span class="pulse"></span><span id="statusText">Ready to scan...</span></div>
+</div>
+</div>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2200)}
+function cfg(){return{keyword:$('keyword').value,count:+$('count').value,minRating:+$('minRating').value,minReviews:+$('minReviews').value,minSales:+$('minSales').value,minPrice:+$('minPrice').value,maxPrice:+$('maxPrice').value,strictRelevance:$('strictRelevance').checked,strictGender:$('strictGender').checked,excludeAccessories:$('excludeAccessories').checked,excludeSponsored:$('excludeSponsored').checked,negativeKeywords:$('negativeKeywords').value}}
+function updCount(){const n=$('keyword').value.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean).length;$('kwCount').textContent=`${n} ${n===1?'Keyword':'Keywords'}`}
+$('keyword').addEventListener('input',updCount);updCount();
+$('collectBtn').onclick=async()=>{const r=await fetch('/api/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg())});const d=await r.json();if(d.error)toast(d.error)};
+$('stopBtn').onclick=()=>fetch('/api/stop',{method:'POST'});
+$('copyBtn').onclick=async()=>{const d=await(await fetch('/api/copy')).json();await navigator.clipboard.writeText(d.text);toast('Keywords & ASINs copied!')};
+$('clearBtn').onclick=async()=>{if(!confirm('Clear all collected ASINs?'))return;await fetch('/api/clear',{method:'POST'})};
+async function poll(){const s=await(await fetch('/api/state')).json();
+$('statusText').textContent=s.status;$('collectBtn').disabled=s.isRunning;$('stopBtn').style.display=s.isRunning?'inline-block':'none';
+$('resultsActions').style.display=(s.results&&s.results.length)?'inline':'none';
+const bb=$('blockBox');if(s.block_text){bb.style.display='block';bb.textContent='AMAZON BLOCK PAGE ('+(s.block_url||'')+'):\n'+s.block_text}else bb.style.display='none';
+$('results').innerHTML=(s.results||[]).map(g=>`<div class="card"><strong>${esc(g.keyword)}</strong> <span class="muted">${g.items.length} ASINs · skipped ${g.skippedCount||0}</span>
+${g.items.map(it=>`<div class="result-item"><a href="${esc(it.link)}" target="_blank"><span class="asin">${esc(it.asin)}</span></a> <span class="sales">🔥 ${esc(it.salesString||'')}</span> <button onclick="delAsin('${esc(it.asin)}','${esc(g.keyword)}')" style="float:right">✕</button><br>${esc(it.title)}<br><span class="muted">⭐ ${it.rating} | 💬 ${Number(it.reviewCount).toLocaleString()} | 💲${esc(it.price)}</span></div>`).join('')}
+<button class="btn btn-outline" onclick="delKw('${esc(g.keyword)}')">Remove keyword</button></div>`).join('');
+setTimeout(poll,1000)}
+async function delAsin(a,k){await fetch('/api/delete-asin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({asin:a,keyword:k})})}
+async function delKw(k){await fetch('/api/delete-keyword',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keyword:k})})}
+poll();
+</script>
+</body>
+</html>

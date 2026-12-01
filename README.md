@@ -1,0 +1,268 @@
+# Amazon ASIN Scraper — Standalone Software
+
+A standalone port of the **Amazon ASIN Scraper v1.3 Chrome extension**
+([amazon-asin-scraper-v1.3](https://github.com/ishtiaqrobin/amazon-asin-scraper-v1.3))
+into a local Python application. No extension, no Chrome Web Store, no
+browser toolbar — it runs its own Playwright Chromium and serves a local
+web UI on your own computer.
+
+Give it keywords and quality thresholds; it opens Amazon search pages,
+parses the results, filters them with the extension's relevance engine,
+ranks them, and exports a CSV — exactly like the extension.
+
+- **Stack:** Python 3.10+, Flask, Playwright Chromium
+- **UI:** http://127.0.0.1:7504 (default port; override with the
+  `ASIN_SCRAPER_PORT` environment variable)
+- **No account, no API key, no server.** Everything runs locally.
+
+## What it does
+
+- **Bulk keywords** — paste keywords separated by commas or new lines,
+  with a live keyword counter and Copy / Paste support in the box.
+- **ASINs per keyword** — default 5, adjustable from 1 to 100.
+- **Accuracy & Relevance Controls, all ON by default:**
+  Strict Keyword Relevance, Strict Gender Match, Exclude Accessories,
+  Exclude Sponsored Ads — plus Custom Negative Words.
+- **Minimum Metrics Filters** — Min Rating (0–5), Min Reviews,
+  Min Sales (per month), Min Price, Max Price (0 = any).
+- **Ranking** — by past-month sales first, then review count, then
+  rating, with ASIN de-duplication across pages.
+- **Up to 15 search pages per keyword** — the page limit scales with
+  the target count (`min(15, max(3, ceil(count / 3)))`).
+- **Live progress and status**, Stop / cancel, per-item and
+  per-keyword delete, Clear All.
+- **Export** — Download CSV (UTF-8 with BOM,
+  `amazon_products_data.csv`) or Copy ASINs in
+  `keyword, ASIN, ASIN, ...` format, one keyword per line, ready to
+  paste into video metadata.
+- **Saved settings** — your keywords and filters are stored in
+  `settings.json` next to the app and restored on the next run.
+
+### CSV format
+
+Columns:
+
+```
+Keyword + ASINs, Individual ASIN, Product Title, Product Link,
+Rating, Customer Review Count, Last Month Order/Sales, Price
+```
+
+Each product is one row. Below the product rows, a blank separator row
+is followed by one **combo row per keyword**:
+
+```
+"Sourdough Starter Kit, B0XXXXXXX1, B0XXXXXXX2, B0XXXXXXX3, B0XXXXXXX4, B0XXXXXXX5"
+```
+
+### How the relevance engine works
+
+The extension's `checkRelevance()` logic, ported to Python
+(`scraper.py`):
+
+1. **Custom negative keywords** — any user-supplied word found in a
+   title (unless it is also in the keyword itself) rejects the product.
+2. **Accessory / part auto-exclusion** — titles matching laces,
+   insoles / inserts, socks, shoe horns, crease protectors, shoe
+   trees, cleaners, shoe racks / bags / boxes, screen protectors,
+   chargers / cables, carrying cases, or "replacement / cover / case /
+   strap only" patterns are rejected, unless the keyword itself asks
+   for that accessory.
+3. **Strict gender match** — if the keyword is male ("men", "mens",
+   "male", "boy"…) and the title is female-only (or vice versa), the
+   product is rejected.
+4. **Strict keyword relevance** — every meaningful token of the keyword
+   (stop words such as "for", "the", "best", "top" removed) must appear
+   in the title, with light stemming (`walking` → `walk`,
+   `runners` → `runner`, `shoes` → `shoe`). Activity words get
+   special handling: `walking`, `running`, `hiking` and `trekking`
+   must match their verb family, and `shoe(s)` accepts shoe / sneaker /
+   footwear / loafer / boot / clog.
+
+Note: the accessory, gender and activity rules were written for
+footwear keywords, where they matter most. For other categories
+(kitchen, home, electronics…), those rules are mostly inactive and
+the generic token match does the work.
+
+## Requirements
+
+- **Python 3.10 or newer** — check with `python --version`
+  (Windows) or `python3 --version` (Linux / Mac).
+  During Python setup on Windows, tick **"Add python.exe to PATH"**.
+- **Git** — only if you are cloning the repo (not needed for the zip).
+- **Internet access** — the first run downloads Python packages
+  (Flask, Playwright) and Playwright's Chromium (~150 MB).
+
+## Install & run — Windows
+
+In **Command Prompt (cmd)** — not PowerShell — run these commands
+one at a time:
+
+```bat
+git clone https://github.com/ishtiaqrobin/amazon-asin-scraper-software.git
+cd amazon-asin-scraper-software
+run.bat
+```
+
+Or, if you downloaded the zip instead of cloning:
+
+```bat
+cd amazon-asin-scraper-software
+run.bat
+```
+
+`run.bat` does the rest on first run: it creates a virtual environment
+(`venv`), installs the requirements, downloads Playwright Chromium,
+then starts the app. Later runs reuse all of that.
+
+Then open in your browser:
+
+```
+http://127.0.0.1:7504
+```
+
+Keep the black command window open while you use the app.
+Press **Ctrl+C** in that window (or close it) to stop the app.
+
+## Install & run — Linux / Mac
+
+In a terminal, run these commands one at a time:
+
+```bash
+git clone https://github.com/ishtiaqrobin/amazon-asin-scraper-software.git
+cd amazon-asin-scraper-software
+./run.sh
+```
+
+Or, from the downloaded zip:
+
+```bash
+cd amazon-asin-scraper-software
+./run.sh
+```
+
+`run.sh` does the same first-run setup as `run.bat`: virtual
+environment, requirements, Playwright Chromium, then starts the app.
+
+Then open in your browser:
+
+```
+http://127.0.0.1:7504
+```
+
+On a fresh Linux box, Playwright may also need system libraries:
+`venv/bin/playwright install-deps chromium` (requires sudo).
+If the app will not start, run that command and try again.
+
+To change the port: `ASIN_SCRAPER_PORT=8000 ./run.sh`
+(Windows: `set ASIN_SCRAPER_PORT=8000` before `run.bat`).
+
+## How to use
+
+1. Paste keywords into **Search Keywords** — one per line or
+   comma-separated. The counter shows how many were entered.
+2. Set **ASINs to gather per keyword** and the Accuracy / Metrics
+   filters. The defaults (5 ASINs, all relevance toggles on, no
+   minimums) are a good starting point.
+3. Click **Start Collecting**. Progress shows the current keyword,
+   page and candidate count. The run happens in a background thread;
+   you can keep the page open and use **Stop** to cancel.
+4. When it finishes, review the results in the page. Delete any
+   ASIN or keyword group you do not want.
+5. Click **Download CSV** or **Copy ASINs**.
+
+Tips:
+
+- Start with one keyword and the default settings to confirm the
+  output looks right before running a long batch.
+- If a keyword returns nothing, loosen the filters first (especially
+  Min Sales / Min Reviews) — strict relevance plus high minimums can
+  legitimately leave zero matches.
+- Results are stored in the running app only; download the CSV before
+  you stop the app.
+
+### Headless test (no UI)
+
+```bash
+# Linux / Mac
+venv/bin/python test_run.py "Sourdough Starter Kit" "Salsa Bowl Set" "Turkey Baster"
+
+# Windows
+venv\Scripts\python.exe test_run.py "Sourdough Starter Kit" "Salsa Bowl Set" "Turkey Baster"
+```
+
+This writes `test_result.json` (and `amazon_products_data.csv` on
+success) next to the app. Exit code 0 only if at least one ASIN was
+collected.
+
+## Privacy — what it does NOT do
+
+- **No Amazon login, no purchases.** The scraper never signs in to
+  Amazon and never touches cart or checkout.
+- **No captcha bypass.** It does not solve captchas, does not use
+  stealth / evasion plugins, proxies or rotation. If Amazon shows a
+  block page, the run **stops** and records the exact page text.
+- **No data leaves your computer.** Keywords, settings and results
+  stay local (settings in `settings.json`, results in memory until
+  you download the CSV). Nothing is sent to any server.
+
+## Limitations — read this first
+
+- **Amazon may block automated access.** Amazon repeatedly refuses
+  automated / AI-agent access from some networks ("Access restricted",
+  403, captchas, or no response at all). This is the biggest
+  limitation of the software, and it is not something the software
+  can fix — it is Amazon's side refusing the connection.
+  - **Honest test result (1 December 2026):** on the Linux VM where
+    this software was built, a live test with *Sourdough Starter
+    Kit*, *Salsa Bowl Set* and *Turkey Baster* (5 ASINs each,
+    defaults) collected **0 ASINs**. Playwright Chromium could not
+    reach Amazon at all: `net::ERR_TUNNEL_CONNECTION_FAILED`, and
+    `curl` to amazon.com returned **503** through that VM's egress
+    proxy while google.com returned **200**. The software never
+    received an Amazon page, block page or captcha to react to.
+  - On a normal home Windows PC — where Amazon sees an ordinary
+    household network — the same software has a much better chance.
+    That is how the companion Tube Pro tool is used. Try it there
+    before concluding it does not work.
+- **Amazon DOM dependency.** Parsing reads Amazon's search-results
+  markup (`div[data-component-type="s-search-result"]` and related
+  selectors). If Amazon changes its page layout, parsing can break
+  or return fewer fields until the selectors are updated.
+- **Relevance rules are footwear-first.** See "How the relevance
+  engine works" above — accessory and gender rules are tuned for
+  shoes; other categories rely mainly on token matching.
+- **Search pages only.** The scraper works from Amazon search result
+  pages (`amazon.com` only). It does not scrape product detail pages,
+  bestseller lists, or other marketplaces.
+
+## Project structure
+
+```
+amazon-asin-scraper-software/
+├── app.py             # Flask UI + API (start/stop/state/csv/copy/delete/clear)
+├── scraper.py         # Core: Playwright driver, relevance engine, ranking, CSV
+├── test_run.py        # Headless CLI test runner (writes test_result.json)
+├── templates/
+│   └── index.html     # Web UI (dark theme, mirrors the extension popup)
+├── requirements.txt   # flask, playwright
+├── run.bat            # Windows launcher: venv + deps + Chromium + start
+├── run.sh             # Linux/Mac launcher: venv + deps + Chromium + start
+├── .gitignore         # venv/, __pycache__/, settings.json, test outputs
+└── README.md
+```
+
+Total: ~2,000 lines of Python plus the single-page UI. No other
+dependencies, no build step — edit a file, restart the app, and the
+change is live.
+
+## Version history
+
+- **v1.3** — Standalone port of the Chrome extension v1.3:
+  background-thread scraping, relevance engine with gender /
+  accessory / negative-keyword rules, sponsored filtering, sales-based
+  ranking, CSV + combo-row export, dark UI, saved settings.
+
+---
+
+*Built for affiliate research — collect ASINs, verify them before
+publishing, and let the content pipeline do the rest.*
