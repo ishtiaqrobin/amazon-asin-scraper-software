@@ -576,14 +576,25 @@ def is_blocked_page(page_text):
 class Scraper:
     """Runs in a background thread. state is a plain dict the UI polls."""
 
-    def __init__(self, state, lock):
+    def __init__(self, state, lock, on_results_changed=None):
         self.state = state
         self.lock = lock
         self.cancelled = False
+        # Called with the current results list whenever it changes, so the
+        # app can persist it to disk (results.json) promptly — after each
+        # finished keyword group, not only at the end of the whole run.
+        self.on_results_changed = on_results_changed
 
     def _set(self, **kw):
         with self.lock:
             self.state.update(kw)
+
+    def _save_results(self, results):
+        if self.on_results_changed:
+            try:
+                self.on_results_changed(list(results))
+            except Exception:
+                pass
 
     def stop(self):
         self.cancelled = True
@@ -597,6 +608,7 @@ class Scraper:
         self._set(isRunning=True, isCancelled=False, results=[], totalCollected=0,
                   error=None, block_text=None, block_url=None,
                   status="Starting background search...")
+        self._save_results([])  # a new run replaces the previous results
         all_results = []
         total = 0
         try:
@@ -708,6 +720,7 @@ class Scraper:
                             all_results.append({"keyword": keyword, "items": top,
                                                 "skippedCount": skipped})
                             self._set(results=list(all_results), totalCollected=total)
+                            self._save_results(all_results)
                 finally:
                     browser.close()
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI, as in the extension

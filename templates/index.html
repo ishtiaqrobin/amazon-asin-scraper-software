@@ -1133,6 +1133,7 @@
     // Amazon ASIN Scraper v1.3 Pro — Standalone UI controller.
     // Mirrors popup.js of the v1.3 extension, wired to the Flask API instead
     // of chrome.* APIs: GET /api/state, POST /api/start, POST /api/stop,
+    // POST /api/settings (debounced auto-save of every settings field),
     // GET /api/csv, GET /api/copy, POST /api/delete-asin,
     // POST /api/delete-keyword, POST /api/clear.
     const $ = id => document.getElementById(id);
@@ -1240,6 +1241,23 @@
         kitchenRelevance: $('kitchenRelevance').checked,
         negativeKeywords: $('negativeKeywords').value.trim()
       };
+    }
+
+    // Settings auto-save: every field edit is persisted (debounced ~500ms)
+    // to POST /api/settings, so a reload never loses keywords, count,
+    // toggles or filters — no Start press needed.
+    let saveSettingsTimer = null;
+    function saveSettingsSoon() {
+      if (saveSettingsTimer) clearTimeout(saveSettingsTimer);
+      saveSettingsTimer = setTimeout(async () => {
+        try {
+          await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg())
+          });
+        } catch (e) { /* server briefly unreachable; next edit retries */ }
+      }, 500);
     }
 
     async function fetchState() {
@@ -1421,6 +1439,20 @@
       }
       updateKeywordCount();
 
+      // Auto-save every settings field as the user edits it: keywords,
+      // ASIN count, all Accuracy toggles (incl. Kitchen Relevance),
+      // metric filters and negative words.
+      const SETTING_FIELD_IDS = ['keyword', 'count', 'strictRelevance', 'strictGender',
+        'excludeAccessories', 'excludeSponsored', 'kitchenRelevance',
+        'negativeKeywords', 'minRating', 'minReviews', 'minSales',
+        'minPrice', 'maxPrice'];
+      SETTING_FIELD_IDS.forEach(id => {
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener('input', saveSettingsSoon);
+        el.addEventListener('change', saveSettingsSoon);
+      });
+
       // Copy keywords.
       if (copyKwBtn) {
         copyKwBtn.onclick = () => {
@@ -1441,6 +1473,7 @@
                 if (keywordInput.value.trim()) keywordInput.value = keywordInput.value.trim() + '\n' + clipText.trim();
                 else keywordInput.value = clipText.trim();
                 updateKeywordCount();
+                saveSettingsSoon();
                 showToast(`Pasted! Total: ${getParsedKeywords(keywordInput.value).length} ${getParsedKeywords(keywordInput.value).length === 1 ? 'keyword' : 'keywords'}`);
                 return;
               } else if (clipText !== undefined && clipText.trim() === '') {
@@ -1452,7 +1485,7 @@
           if (keywordInput) {
             keywordInput.focus();
             try {
-              if (document.execCommand('paste')) { updateKeywordCount(); showToast("Keywords pasted!"); return; }
+              if (document.execCommand('paste')) { updateKeywordCount(); saveSettingsSoon(); showToast("Keywords pasted!"); return; }
             } catch (err) { }
             showToast("Please press Ctrl+V to paste");
           }
@@ -1465,6 +1498,7 @@
           if (!keywordInput || !keywordInput.value.trim()) { showToast("Keywords field is already empty!"); return; }
           keywordInput.value = '';
           updateKeywordCount();
+          saveSettingsSoon();
           showToast("Keywords cleared!");
           keywordInput.focus();
         };

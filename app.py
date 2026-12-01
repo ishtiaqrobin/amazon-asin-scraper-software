@@ -18,6 +18,7 @@ from scraper import Scraper, build_csv, copy_text
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
+RESULTS_FILE = os.path.join(BASE_DIR, "results.json")
 PORT = int(os.environ.get("ASIN_SCRAPER_PORT", "7504"))
 
 app = Flask(__name__)
@@ -36,7 +37,6 @@ state = {
     "lastCsvFilename": None, "error": None, "block_text": None, "block_url": None,
 }
 lock = threading.Lock()
-scraper = Scraper(state, lock)
 worker = None
 
 
@@ -55,6 +55,74 @@ def save_settings(settings):
             json.dump(settings, f, indent=2)
     except OSError:
         pass
+
+
+_SETTINGS_NUMERIC = {
+    "count": int, "minRating": float, "minReviews": int, "minSales": int,
+    "minPrice": float, "maxPrice": float,
+}
+_SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
+                  "excludeSponsored", "kitchenRelevance")
+
+
+def sanitize_settings(data):
+    """Keep only known DEFAULT_SETTINGS keys, coerced to their types.
+    Unknown keys and unparseable values are dropped, never crash."""
+    out = {}
+    for key, value in (data or {}).items():
+        if key not in DEFAULT_SETTINGS:
+            continue
+        if key in _SETTINGS_NUMERIC:
+            try:
+                out[key] = _SETTINGS_NUMERIC[key](value)
+            except (TypeError, ValueError):
+                continue
+        elif key in _SETTINGS_BOOL:
+            out[key] = bool(value)
+        else:  # keyword, negativeKeywords: strings
+            out[key] = "" if value is None else str(value)
+    if "count" in out:
+        out["count"] = max(1, min(100, out["count"]))
+    return out
+
+
+def save_settings_merged(data):
+    """Merge posted settings onto the saved ones and write settings.json.
+    Used by both the auto-save endpoint and Start, so a partial post can
+    never reset the fields it did not mention back to defaults."""
+    merged = {**load_settings(), **sanitize_settings(data)}
+    save_settings(merged)
+    return merged
+
+
+def load_results():
+    """Last collected keyword groups from results.json. A missing or
+    corrupt file means empty results — startup must never crash on it."""
+    try:
+        with open(RESULTS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return [g for g in data
+                    if isinstance(g, dict) and isinstance(g.get("items"), list)]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def save_results(results):
+    """Persist the collected keyword groups to results.json."""
+    try:
+        with open(RESULTS_FILE, "w", encoding="utf-8") as f:
+            json.dump(results or [], f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+# Restore the last collected results from the previous session, if any.
+state["results"] = load_results()
+state["totalCollected"] = sum(len(g.get("items") or [])
+                              for g in state["results"])
+scraper = Scraper(state, lock, on_results_changed=save_results)
 
 
 def parse_config(data):
@@ -90,6 +158,16 @@ def api_state():
         return jsonify({k: v for k, v in state.items() if k != "lastCsvContent"})
 
 
+@app.route("/api/settings", methods=["POST"])
+def api_settings():
+    """Auto-save settings as the user edits them (the UI posts here,
+    debounced ~500ms). Merges posted keys onto the saved settings;
+    unknown keys are ignored. No Start press needed."""
+    data = request.get_json(force=True, silent=True) or {}
+    merged = save_settings_merged(data)
+    return jsonify({"success": True, "settings": merged})
+
+
 @app.route("/api/start", methods=["POST"])
 def api_start():
     global worker
@@ -97,7 +175,7 @@ def api_start():
         if state["isRunning"]:
             return jsonify({"error": "Scraping is already running."}), 400
     data = request.get_json(force=True) or {}
-    save_settings({k: data.get(k, v) for k, v in DEFAULT_SETTINGS.items()})
+    save_settings_merged(data)
     config = parse_config(data)
     if not config["keywords"]:
         return jsonify({"error": "Please enter at least one keyword."}), 400
@@ -149,6 +227,7 @@ def api_delete_asin():
         state["lastCsvContent"] = build_csv(state["results"])
         state["status"] = ("All ASINs removed." if total == 0
                            else f"Removed {asin} ({total} remaining).")
+    save_results(state["results"])
     return jsonify({"success": True, "total": total})
 
 
@@ -164,6 +243,7 @@ def api_delete_keyword():
         state["lastCsvContent"] = build_csv(state["results"])
         state["status"] = (f'Removed keyword "{keyword}" ({total} remaining).'
                            if total else "All ASINs removed.")
+    save_results(state["results"])
     return jsonify({"success": True, "total": total})
 
 
@@ -174,6 +254,7 @@ def api_clear():
         state["totalCollected"] = 0
         state["lastCsvContent"] = None
         state["status"] = "All collected ASINs cleared."
+    save_results([])
     return jsonify({"success": True})
 
 
