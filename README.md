@@ -164,13 +164,15 @@ run.bat
 
 `run.bat` does the rest on first run: it creates a virtual environment
 (`venv`), installs the requirements, downloads Playwright Chromium,
-then starts the app — and opens the app tab in your browser
-automatically as soon as the server is ready. Later runs reuse all of
-that and start fast: if Flask and Playwright already import from the
-venv, the `pip install` step is skipped, and Chromium is only
-downloaded when its folder is missing under
-`%LOCALAPPDATA%\ms-playwright`. To force a full reinstall:
-`run.bat --setup`.
+then starts the app. The app itself opens the app tab in your browser
+automatically about a second after starting — Chrome first (it tries
+the usual Chrome install paths), then your default browser — the same
+way Amazon Tube Pro does it. Set `ASIN_SCRAPER_NO_BROWSER=1` to stop
+the app opening the tab. Later runs reuse all of that and start fast:
+if Flask and Playwright already import from the venv, the `pip
+install` step is skipped, and Chromium is only downloaded when its
+folder is missing under `%LOCALAPPDATA%\ms-playwright`. To force a
+full reinstall: `run.bat --setup`.
 
 If the tab does not open by itself, open it manually:
 
@@ -199,9 +201,11 @@ cd amazon-asin-scraper-software
 ```
 
 `run.sh` does the same first-run setup as `run.bat`: virtual
-environment, requirements, Playwright Chromium, then starts the app
-and opens the app tab in your browser automatically. Later runs start
-fast (installed dependencies are skipped; `./run.sh --setup` forces a
+environment, requirements, Playwright Chromium, then starts the app.
+The app itself opens the app tab in your browser automatically
+(Chrome first, then the default browser; set
+`ASIN_SCRAPER_NO_BROWSER=1` to disable). Later runs start fast
+(installed dependencies are skipped; `./run.sh --setup` forces a
 full reinstall).
 
 If the tab does not open by itself, open it manually:
