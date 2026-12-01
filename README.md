@@ -37,6 +37,12 @@ ranks them, and exports a CSV — exactly like the extension.
   paste into video metadata.
 - **Saved settings** — your keywords and filters are stored in
   `settings.json` next to the app and restored on the next run.
+  Every change is saved as you type it (no need to press Start).
+- **Saved results** — collected ASINs are stored in `results.json`
+  next to the app as each keyword finishes, and restored on the next
+  run, so a reload or restart no longer loses them. A new run replaces
+  the previous results; deleting an ASIN/keyword or Clear All updates
+  the saved file too.
 
 ### CSV format
 
@@ -158,9 +164,15 @@ run.bat
 
 `run.bat` does the rest on first run: it creates a virtual environment
 (`venv`), installs the requirements, downloads Playwright Chromium,
-then starts the app. Later runs reuse all of that.
+then starts the app — and opens the app tab in your browser
+automatically as soon as the server is ready. Later runs reuse all of
+that and start fast: if Flask and Playwright already import from the
+venv, the `pip install` step is skipped, and Chromium is only
+downloaded when its folder is missing under
+`%LOCALAPPDATA%\ms-playwright`. To force a full reinstall:
+`run.bat --setup`.
 
-Then open in your browser:
+If the tab does not open by itself, open it manually:
 
 ```
 http://127.0.0.1:7504
@@ -187,9 +199,12 @@ cd amazon-asin-scraper-software
 ```
 
 `run.sh` does the same first-run setup as `run.bat`: virtual
-environment, requirements, Playwright Chromium, then starts the app.
+environment, requirements, Playwright Chromium, then starts the app
+and opens the app tab in your browser automatically. Later runs start
+fast (installed dependencies are skipped; `./run.sh --setup` forces a
+full reinstall).
 
-Then open in your browser:
+If the tab does not open by itself, open it manually:
 
 ```
 http://127.0.0.1:7504
@@ -223,8 +238,9 @@ Tips:
 - If a keyword returns nothing, loosen the filters first (especially
   Min Sales / Min Reviews) — strict relevance plus high minimums can
   legitimately leave zero matches.
-- Results are stored in the running app only; download the CSV before
-  you stop the app.
+- Collected results are saved to `results.json` as each keyword
+  finishes, so they survive a reload or restart — no need to rush
+  the CSV download.
 
 ### Headless test (no UI)
 
@@ -248,8 +264,8 @@ collected.
   stealth / evasion plugins, proxies or rotation. If Amazon shows a
   block page, the run **stops** and records the exact page text.
 - **No data leaves your computer.** Keywords, settings and results
-  stay local (settings in `settings.json`, results in memory until
-  you download the CSV). Nothing is sent to any server.
+  stay local (settings in `settings.json`, collected results in
+  `results.json`). Nothing is sent to any server.
 
 ## Limitations — read this first
 
@@ -292,6 +308,8 @@ amazon-asin-scraper-software/
 ├── test_run.py        # Headless CLI test runner (writes test_result.json)
 ├── templates/
 │   └── index.html     # Web UI (dark theme, mirrors the extension popup)
+├── static/
+│   └── favicon.png    # Browser tab icon (magnifier on orange)
 ├── requirements.txt   # flask, playwright
 ├── run.bat            # Windows launcher: venv + deps + Chromium + start
 ├── run.sh             # Linux/Mac launcher: venv + deps + Chromium + start
@@ -314,6 +332,14 @@ change is live.
   for kitchen keywords, skillet ↔ frying pan synonyms, kitchen
   accessory exclusion, 19 unit tests
   (`test_run.py --relevance-tests`).
+- **Persistence (1 Dec 2026)** — settings auto-save on change
+  (`settings.json`); collected results saved to `results.json` after
+  each keyword and restored on reload/restart.
+- **Favicon, fast start, thin scrollbar (1 Dec 2026)** — magnifier
+  favicon (`static/favicon.png`); launchers auto-open the app tab and
+  skip already-installed dependencies (`--setup` forces reinstall);
+  the page scrollbar is the same thin 4px style as the collected
+  ASIN list.
 
 ---
 

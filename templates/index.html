@@ -5,6 +5,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Amazon ASIN Scraper Software v1.4 Pro</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <link rel="shortcut icon" type="image/png" href="/static/favicon.png">
   <script>
     // Apply the saved theme before first paint (standalone: localStorage).
     try {
@@ -253,6 +255,32 @@
 
     .scroll-content::-webkit-scrollbar-thumb:hover,
     .results-container::-webkit-scrollbar-thumb:hover {
+      background-color: var(--muted-foreground);
+    }
+
+    /* Thin page scrollbar, same 4px style as the collected ASIN list:
+       the page itself scrolls (the container has no fixed height), so
+       without this the browser shows its default thick scrollbar. */
+    html {
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+    }
+
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background-color: var(--border);
+      border-radius: 4px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
       background-color: var(--muted-foreground);
     }
 
