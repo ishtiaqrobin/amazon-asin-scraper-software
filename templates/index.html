@@ -1126,6 +1126,11 @@
             <input type="checkbox" id="showBrowser" {{ 'checked' if settings.showBrowser }}>
             <span><strong>Show Amazon Browser Window</strong> (watch it work)</span>
           </label>
+          <label class="toggle-row"
+            title="Sets the Amazon delivery location to New York 10001 (US prices, stock and search results) in a persistent browser profile, like your own Chrome. Keep on for US work.">
+            <input type="checkbox" id="usLocation" {{ 'checked' if settings.usLocation }}>
+            <span><strong>US Location</strong> (New York 10001)</span>
+          </label>
         </div>
 
         <div class="input-group" style="margin-top: 4px;">
@@ -1374,6 +1379,7 @@
         excludeSponsored: $('excludeSponsored').checked,
         kitchenRelevance: $('kitchenRelevance').checked,
         showBrowser: $('showBrowser').checked,
+        usLocation: $('usLocation').checked,
         negativeKeywords: $('negativeKeywords').value.trim()
       };
     }
@@ -1601,7 +1607,7 @@
       // ASIN count, all Accuracy toggles (incl. Kitchen Relevance),
       // metric filters and negative words.
       const SETTING_FIELD_IDS = ['keyword', 'count', 'strictRelevance', 'strictGender',
-        'excludeAccessories', 'excludeSponsored', 'kitchenRelevance', 'showBrowser',
+        'excludeAccessories', 'excludeSponsored', 'kitchenRelevance', 'showBrowser', 'usLocation',
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
         'minPrice', 'maxPrice'];
       SETTING_FIELD_IDS.forEach(id => {
