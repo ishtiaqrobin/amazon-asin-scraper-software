@@ -745,6 +745,208 @@ def verdict_from_dp(keyword, dp_title, body_text, config=None,
     return {"status": "ok", "reason": "", "title": title, "price": price}
 
 
+
+# ---------------------------------------------------------------------------
+# Video Inputs: dp-page detail extraction (title, About bullets, Product
+# information tables, hiRes images, product video) for the
+# video-input-template zip. DETAILS_JS runs in the dp page; the pure
+# helpers below shape its output and are unit-tested without a network.
+# ---------------------------------------------------------------------------
+DETAILS_JS = r"""
+() => {
+  const txt = el => el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  const title = txt(document.querySelector('#productTitle'));
+  const about = [];
+  document.querySelectorAll('#feature-bullets li').forEach(li => {
+    const t = txt(li);
+    if (t && !about.includes(t)) about.push(t);
+  });
+  const sections = [];
+  const addSection = (heading, rows) => {
+    rows = rows.filter(r => r[0] && r[1] && r[0] !== r[1]);
+    if (rows.length) sections.push({heading: heading || 'Product information', rows});
+  };
+  const pdRoot = document.querySelector('#productDetails_feature_div')
+    || document.querySelector('#productDetails')
+    || document.querySelector('#prodDetails');
+  if (pdRoot) {
+    let heading = '';
+    pdRoot.querySelectorAll('h3, h4, table').forEach(n => {
+      if (n.tagName === 'H3' || n.tagName === 'H4') { heading = txt(n); return; }
+      const rows = [];
+      n.querySelectorAll('tr').forEach(tr => {
+        const cells = tr.querySelectorAll('th, td');
+        if (cells.length >= 2) rows.push([txt(cells[0]), txt(cells[cells.length - 1])]);
+      });
+      addSection(heading, rows);
+    });
+  }
+  if (!sections.length) {
+    const rows = [];
+    document.querySelectorAll(
+      '#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li'
+    ).forEach(li => {
+      const spans = li.querySelectorAll('span');
+      if (spans.length >= 2) {
+        const k = txt(spans[0]).replace(/[:\u200e\u200f\s]+$/, '');
+        const v = txt(spans[spans.length - 1]);
+        if (k && v && k !== v) rows.push([k, v]);
+      }
+    });
+    addSection('Additional details', rows);
+  }
+  const images = [];
+  const pushImg = u => { if (u && !images.includes(u)) images.push(u); };
+  const html = document.documentElement.innerHTML;
+  const unesc = u => u.replace(/\\\//g, '/');
+  [...html.matchAll(/"hiRes"\s*:\s*"(https?:[^"]+)"/g)].forEach(m => pushImg(unesc(m[1])));
+  [...html.matchAll(/"large"\s*:\s*"(https?:[^"]+)"/g)].forEach(m => pushImg(unesc(m[1])));
+  document.querySelectorAll('#imageBlock img, #imgTagWrapperId img').forEach(img => {
+    try {
+      const j = JSON.parse(img.getAttribute('data-a-dynamic-image') || '{}');
+      Object.keys(j).forEach(pushImg);
+    } catch (e) {}
+    if (img.src) pushImg(img.src);
+  });
+  const videos = [];
+  [...html.matchAll(/"videoURL"\s*:\s*"(https?:[^"]+)"/g)].forEach(m => {
+    const u = unesc(m[1]); if (!videos.includes(u)) videos.push(u);
+  });
+  [...html.matchAll(/"(https:[^"]+\.mp4[^"]*)"/g)].forEach(m => {
+    const u = unesc(m[1]); if (!videos.includes(u)) videos.push(u);
+  });
+  [...html.matchAll(/"(https:[^"]+\.m3u8[^"]*)"/g)].forEach(m => {
+    const u = unesc(m[1]); if (!videos.includes(u)) videos.push(u);
+  });
+  return {title, about, info_sections: sections, images, videos};
+}
+"""
+
+
+def slugify(keyword):
+    """Keyword -> zip/folder slug ('Air Fryer Paper Liners' ->
+    'air-fryer-paper-liners')."""
+    slug = re.sub(r"[^a-z0-9]+", "-", (keyword or "").lower()).strip("-")
+    return slug or "keyword"
+
+
+def _image_core(url):
+    """Image identity without the size suffix (…/61AbC._AC_SL1500_.jpg
+    and …/61AbC._SX679_.jpg are the same image)."""
+    core = re.sub(r"\._[^.]*_\.(jpg|jpeg|png|webp)$", r".\1", url, flags=re.I)
+    return re.sub(r"(_large|_thumb|_small)(\.(jpg|jpeg|png|webp))$",
+                  r"\2", core, flags=re.I)
+
+
+def pick_image_urls(urls, limit=8):
+    """Largest-first image picks: input order is hiRes-then-large from
+    DETAILS_JS; dedupe by image core, drop thumbnail-size variants."""
+    picked, cores = [], set()
+    for url in urls or []:
+        if not url or not url.startswith("http"):
+            continue
+        if re.search(r"\._(SS|SX38|SY38|SX50|SY50)", url):
+            continue
+        core = _image_core(url)
+        if core in cores:
+            continue
+        cores.add(core)
+        picked.append(url)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def pick_video_url(candidates):
+    """Best product-video URL: direct mp4 first (highest resolution
+    marker wins), then an mp4 derived from an HLS playlist URL
+    (Amazon's transcoding artifacts follow fixed patterns)."""
+    cands = [c for c in (candidates or []) if c and c.startswith("http")]
+    if not cands:
+        return None
+
+    def res_score(u):
+        m = re.search(r"(1080|720|480|360)", u)
+        return int(m.group(1)) if m else 0
+
+    mp4s = [c for c in cands if ".mp4" in c]
+    if mp4s:
+        return max(mp4s, key=res_score)
+    for c in cands:
+        if ".m3u8" not in c:
+            continue
+        for old, new in (("default.jobtemplate.hls.m3u8",
+                          "default.jobtemplate.mp4.720.mp4"),
+                         ("default.vertical.jobtemplate.hls.m3u8",
+                          "default.vertical.jobtemplate.mp4.720.mp4"),
+                         (".hls.m3u8", ".mp4.720.mp4"),
+                         (".m3u8", "_720p.mp4")):
+            if old in c:
+                return c.replace(old, new)
+    return None
+
+
+def clean_info_sections(sections):
+    """Tidy Product-information sections: strip, drop empty/duplicate
+    rows and the messy Customer Reviews row."""
+    cleaned, seen = [], set()
+    for sec in sections or []:
+        rows = []
+        for row in sec.get("rows") or []:
+            if not row or len(row) < 2:
+                continue
+            key = re.sub(r"\s+", " ", str(row[0])).strip().rstrip(":")
+            val = re.sub(r"\s+", " ", str(row[1])).strip()
+            if not key or not val or key == val:
+                continue
+            if key.lower() in ("customer reviews", "best sellers rank"):
+                continue
+            sig = (key.lower(), val.lower())
+            if sig in seen:
+                continue
+            seen.add(sig)
+            rows.append([key, val])
+        if rows:
+            cleaned.append({"heading": (sec.get("heading") or
+                                        "Product information").strip(),
+                            "rows": rows})
+    return cleaned
+
+
+def build_info_txt(keyword, products):
+    """info.txt in the video-input-template format. Price/rating stay
+    empty by the user's rule (never stated in videos)."""
+    lines = [
+        f"Keyword: {keyword}",
+        f"Video type: {'Single product' if len(products) == 1 else 'Top 5'}",
+        "Channel: Smart Picks",
+        "Amazon tag: smartpicks36-20",
+        "Special instructions (optional — e.g. which product should be #1, "
+        "tone, anything to avoid):",
+        "",
+    ]
+    for i, prod in enumerate(products, 1):
+        lines.append("=" * 60)
+        lines.append(f"=== Product {i} ===")
+        lines.append(f"ASIN: {prod.get('asin', '')}")
+        lines.append(f"Amazon title : {prod.get('title', '')}")
+        lines.append("Price (optional, with date):")
+        lines.append("Rating / number of ratings (optional):")
+        lines.append("")
+        lines.append("About this item:")
+        for bullet in prod.get("about") or []:
+            lines.append(f"- {bullet}")
+        lines.append("")
+        lines.append("Product information (paste the full table — "
+                     "Features & Specs, Measurements, Additional details):")
+        for sec in prod.get("info_sections") or []:
+            lines.append(sec["heading"])
+            for key, val in sec["rows"]:
+                lines.append(f"{key}\t{val}")
+        lines.append("")
+    return "\n".join(lines)
+
+
 class Scraper:
     """Runs in a background thread. state is a plain dict the UI polls."""
 
@@ -904,6 +1106,228 @@ class Scraper:
         else:
             self._set(isVerifying=False,
                       status=f"Verify complete: {summary} of {total} ASINs.")
+
+    # ------------------------------------------------------------------
+    # Video Inputs: download everything the video-input-template needs
+    # per keyword+ASINs (title, About, Product information, images,
+    # video), write info.txt, and zip it as <keyword>.zip in outputs/.
+    # ------------------------------------------------------------------
+    def _download_file(self, context, url, dest, timeout_ms=60000):
+        """Download url to dest via the browser context (same session).
+        Returns True only on a 200 with a non-trivial body."""
+        try:
+            resp = context.request.get(url, timeout=timeout_ms)
+            if not resp.ok:
+                return False
+            body = resp.body()
+            if not body or len(body) < 1024:
+                return False
+            with open(dest, "wb") as f:
+                f.write(body)
+            return True
+        except Exception:
+            return False
+
+    def download_inputs(self, config):
+        """config: {"jobs": [{"keyword", "asins": [...]}...],
+        "showBrowser", "usLocation", optional "dp_url_template"
+        (test seam; default Amazon dp URL)}."""
+        import zipfile
+
+        from playwright.sync_api import sync_playwright
+
+        jobs = [j for j in (config.get("jobs") or [])
+                if j.get("keyword") and j.get("asins")]
+        total = sum(len(j["asins"]) for j in jobs)
+        if not total:
+            self._set(isDownloadingInputs=False,
+                      status="No keyword/ASINs selected for Video Inputs.")
+            return
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        outputs_dir = os.path.join(base_dir, "outputs")
+        os.makedirs(outputs_dir, exist_ok=True)
+        url_template = config.get("dp_url_template",
+                                  "https://www.amazon.com/dp/{asin}")
+        progress, zips = [], []
+        self.cancelled = False
+        self._set(isDownloadingInputs=True, inputsProgress=progress,
+                  inputsZips=zips, error=None, block_text=None,
+                  block_url=None,
+                  status=f"Downloading video inputs for {total} ASINs...")
+        done = 0
+        stopped = None
+        try:
+            with sync_playwright() as pw:
+                context, page = self._open_browser(pw, config)
+                if config.get("usLocation", True):
+                    self._set(status="Checking US location (New York 10001)...")
+                    self._ensure_us_location(page)
+                try:
+                    for job in jobs:
+                        if stopped or self.cancelled:
+                            break
+                        keyword = job["keyword"]
+                        slug = slugify(keyword)
+                        job_dir = os.path.join(outputs_dir, slug)
+                        os.makedirs(job_dir, exist_ok=True)
+                        products, notes = [], []
+                        for asin in job["asins"]:
+                            if self.cancelled:
+                                stopped = "cancelled"
+                                break
+                            asin = (asin or "").strip().upper()
+                            done += 1
+                            entry = {"keyword": keyword, "asin": asin,
+                                     "status": "running", "note": "",
+                                     "steps": {"title": False, "about": False,
+                                               "info": False, "images": 0,
+                                               "video": False}}
+                            progress.append(entry)
+                            url = url_template.format(asin=asin)
+                            self._set(
+                                inputsProgress=list(progress),
+                                status=(f"[{done}/{total}] {asin} "
+                                        f"(\"{keyword}\"): opening dp page..."))
+                            load_error = None
+                            try:
+                                page.goto(url, timeout=15000,
+                                          wait_until="domcontentloaded")
+                            except Exception as exc:
+                                load_error = str(exc)[:300]
+                            time.sleep(2.5)
+                            try:
+                                page.wait_for_selector("#productTitle",
+                                                       timeout=5000)
+                            except Exception:
+                                pass
+                            body_text = ""
+                            try:
+                                body_text = page.evaluate(
+                                    "() => document.body ? "
+                                    "document.body.innerText : ''")
+                            except Exception:
+                                pass
+                            if load_error and not body_text.strip():
+                                entry["status"] = "failed"
+                                entry["note"] = f"dp page could not be loaded: {load_error}"
+                                notes.append(f"{asin}: dp page could not be loaded ({load_error})")
+                                self._set(block_url=url,
+                                          inputsProgress=list(progress))
+                                stopped = "load_error"
+                                break
+                            if is_blocked_page(body_text):
+                                entry["status"] = "failed"
+                                entry["note"] = "Amazon block page"
+                                notes.append(f"{asin}: Amazon block page — run stopped")
+                                self._set(block_text=body_text[:2000],
+                                          block_url=url,
+                                          inputsProgress=list(progress))
+                                stopped = "blocked"
+                                break
+                            details = {}
+                            try:
+                                details = page.evaluate(DETAILS_JS) or {}
+                            except Exception:
+                                details = {}
+                            title = (details.get("title") or "").strip()
+                            about = details.get("about") or []
+                            sections = clean_info_sections(
+                                details.get("info_sections"))
+                            entry["steps"]["title"] = bool(title)
+                            entry["steps"]["about"] = bool(about)
+                            entry["steps"]["info"] = bool(sections)
+                            asin_dir = os.path.join(job_dir, asin)
+                            os.makedirs(asin_dir, exist_ok=True)
+                            images_ok = 0
+                            for n, img_url in enumerate(
+                                    pick_image_urls(details.get("images"))):
+                                dest = os.path.join(
+                                    asin_dir, f"{asin}_img_{n}.jpg")
+                                if self._download_file(context, img_url, dest):
+                                    images_ok += 1
+                            entry["steps"]["images"] = images_ok
+                            video_url = pick_video_url(details.get("videos"))
+                            video_ok = False
+                            if video_url:
+                                video_ok = self._download_file(
+                                    context, video_url,
+                                    os.path.join(asin_dir,
+                                                 f"{asin}_video.mp4"),
+                                    timeout_ms=180000)
+                            entry["steps"]["video"] = video_ok
+                            problems = []
+                            if not title:
+                                problems.append("no title found")
+                            if not about:
+                                problems.append("no About bullets")
+                            if not sections:
+                                problems.append("no Product information")
+                            if not images_ok:
+                                problems.append("no images downloaded")
+                            if not video_ok:
+                                problems.append("no video")
+                            entry["status"] = ("failed" if not title
+                                               else "done")
+                            entry["note"] = "; ".join(problems)
+                            if problems:
+                                notes.append(f"{asin}: " + "; ".join(problems))
+                            products.append({"asin": asin, "title": title,
+                                             "about": about,
+                                             "info_sections": sections})
+                            self._set(inputsProgress=list(progress),
+                                      status=(f"[{done}/{total}] {asin} done "
+                                              f"({images_ok} images"
+                                              f"{', video' if video_ok else ''})"))
+                            time.sleep(1.0)
+                        # info.txt + zip for this keyword (even a stopped
+                        # run keeps what it already downloaded).
+                        if products:
+                            with open(os.path.join(job_dir, "info.txt"),
+                                      "w", encoding="utf-8") as f:
+                                f.write(build_info_txt(keyword, products))
+                        if notes:
+                            with open(os.path.join(job_dir, "notes.txt"),
+                                      "w", encoding="utf-8") as f:
+                                f.write("\n".join(notes) + "\n")
+                        zip_name = f"{slug}.zip"
+                        zip_path = os.path.join(outputs_dir, zip_name)
+                        with zipfile.ZipFile(zip_path, "w",
+                                             zipfile.ZIP_DEFLATED) as zf:
+                            for root, _dirs, files in os.walk(job_dir):
+                                for name in sorted(files):
+                                    full = os.path.join(root, name)
+                                    arc = os.path.relpath(full, outputs_dir)
+                                    zf.write(full, arc)
+                        zips.append({"keyword": keyword,
+                                     "filename": zip_name,
+                                     "products": len(products)})
+                        self._set(inputsZips=list(zips),
+                                  status=f'Zip ready: {zip_name}')
+                finally:
+                    context.close()
+        except Exception as exc:  # noqa: BLE001 - surfaced to the UI
+            self._set(isDownloadingInputs=False, error=str(exc),
+                      status=f"Video Inputs error: {exc}")
+            return
+
+        zip_note = (f" {len(zips)} zip(s) ready in outputs/."
+                    if zips else "")
+        if stopped == "blocked":
+            self._set(isDownloadingInputs=False, error="Amazon block page",
+                      status=(f"STOPPED: Amazon block page "
+                              f"({done}/{total} ASINs).{zip_note}"))
+        elif stopped == "load_error":
+            self._set(isDownloadingInputs=False,
+                      status=(f"STOPPED: a dp page could not be loaded "
+                              f"({done}/{total} ASINs).{zip_note}"))
+        elif stopped == "cancelled" or self.cancelled:
+            self._set(isDownloadingInputs=False,
+                      status=(f"Video Inputs cancelled "
+                              f"({done}/{total} ASINs).{zip_note}"))
+        else:
+            self._set(isDownloadingInputs=False,
+                      status=(f"Video Inputs complete: {done}/{total} "
+                              f"ASINs.{zip_note}"))
 
     # ------------------------------------------------------------------
     # Browser session: persistent profile + US location (2026-12-03).

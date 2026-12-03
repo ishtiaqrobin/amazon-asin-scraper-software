@@ -972,6 +972,30 @@
       color: #10b981;
       flex-shrink: 0;
     }
+  
+    /* Video Inputs tab */
+    .tab-bar { display: flex; gap: 6px; padding: 8px 14px 0; }
+    .tab-btn { flex: 1; padding: 8px 10px; border: 1px solid var(--border);
+      border-radius: 8px 8px 0 0; background: var(--muted); color: var(--muted-foreground);
+      font-size: 12px; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: var(--card); color: var(--foreground);
+      border-bottom-color: var(--card); }
+    .inputs-job { border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; margin-bottom: 8px; background: var(--card); }
+    .inputs-job-head { display: flex; justify-content: space-between;
+      align-items: center; margin-bottom: 6px; }
+    .inputs-job-title { font-size: 12px; font-weight: 700; }
+    .inputs-asin-row { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+    .inputs-asin-row label { font-size: 11px; display: inline-flex;
+      align-items: center; gap: 4px; cursor: pointer; }
+    .inputs-progress-row { font-size: 11px; padding: 5px 8px;
+      border: 1px solid var(--border); border-radius: 6px; margin-bottom: 5px;
+      background: var(--card); }
+    .inputs-zip-row { font-size: 12px; padding: 6px 8px; margin-bottom: 5px;
+      border: 1px solid var(--border); border-radius: 6px; background: var(--card);
+      display: flex; justify-content: space-between; align-items: center; }
+    .inputs-row-flex { display: flex; gap: 6px; align-items: stretch; }
+    .inputs-row-flex select, .inputs-row-flex input { flex: 1; min-width: 0; }
   </style>
 </head>
 
@@ -1027,6 +1051,13 @@
       </div>
     </header>
 
+    <!-- Main tabs: Scraper / Video Inputs -->
+    <div class="tab-bar">
+      <button type="button" class="tab-btn active" id="tabScraperBtn">Scraper</button>
+      <button type="button" class="tab-btn" id="tabInputsBtn">Video Inputs</button>
+    </div>
+
+    <div id="scraperPane">
     <!-- Scrollable Configuration Area -->
     <div class="scroll-content">
       <!-- Background Status Notice -->
@@ -1253,6 +1284,52 @@
         <span>Ready to scan...</span>
       </div>
     </div>
+    </div><!-- /scraperPane -->
+
+    <!-- Video Inputs pane -->
+    <div id="inputsPane" style="display: none;">
+      <div class="scroll-content">
+        <div class="card">
+          <div class="section-title"><span>Keyword from Results</span></div>
+          <div class="inputs-row-flex">
+            <select id="inputsKeywordSelect"></select>
+            <button type="button" class="btn btn-outline" id="inputsAddKeywordBtn">Add</button>
+          </div>
+          <span class="label-sub">Pick a scraped keyword — its ASINs come with it (first 5 ticked).</span>
+        </div>
+
+        <div id="inputsJobs"></div>
+
+        <div class="card">
+          <div class="section-title"><span>Manual Keyword + ASINs</span></div>
+          <div class="input-group">
+            <input type="text" id="manualKeyword" placeholder="Keyword, e.g. Air Fryer Paper Liners">
+          </div>
+          <div class="input-group">
+            <textarea id="manualAsins" rows="3" placeholder="ASINs, one per line or comma-separated"></textarea>
+          </div>
+          <button type="button" class="btn btn-outline" id="inputsAddManualBtn">Add Manual</button>
+        </div>
+
+        <div id="inputsProgress"></div>
+        <div id="inputsZips"></div>
+      </div>
+
+      <div class="actions-group">
+        <div class="btn-container">
+          <button id="inputsDownloadBtn" class="btn btn-primary">
+            <span>Download Video Inputs</span>
+          </button>
+          <button id="inputsStopBtn" class="btn btn-destructive" style="display: none;">
+            <span>Stop</span>
+          </button>
+        </div>
+        <div id="inputsStatus">
+          <span class="pulse-dot"></span>
+          <span>Pick keyword(s), then download.</span>
+        </div>
+      </div>
+    </div><!-- /inputsPane -->
   </div>
 
   <!-- Toast Notification -->
@@ -1419,7 +1496,7 @@
       const resultsDiv = $('results');
       const blockBox = $('blockBox');
 
-      if (state.isRunning || state.isVerifying) {
+      if (state.isRunning || state.isVerifying || state.isDownloadingInputs) {
         collectBtn.disabled = true;
         stopBtn.style.display = "inline-flex";
         const vb = $('verifyBtn');
@@ -1552,6 +1629,75 @@
         resultsDiv.style.display = "none";
         resultsDiv.innerHTML = "";
       }
+
+      renderInputs(state);
+    }
+
+    // ---- Video Inputs tab ----
+    let inputJobs = [];           // [{keyword, asins: [{asin, checked}]}]
+    let lastResultsSig = '';
+
+    function renderInputs(state) {
+      const busy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs);
+      const dlBtn = $('inputsDownloadBtn');
+      const stopBtn = $('inputsStopBtn');
+      if (dlBtn) dlBtn.disabled = busy;
+      if (stopBtn) stopBtn.style.display = state.isDownloadingInputs ? "inline-flex" : "none";
+      const st = $('inputsStatus');
+      if (st) st.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || '')}</span>`;
+
+      // Keyword dropdown from results (rebuild only when results change,
+      // so the user's ticked ASINs are never clobbered by a poll).
+      const sig = JSON.stringify((state.results || []).map(g => [g.keyword, (g.items || []).map(i => i.asin)]));
+      if (sig !== lastResultsSig) {
+        lastResultsSig = sig;
+        const sel = $('inputsKeywordSelect');
+        if (sel) {
+          const prev = sel.value;
+          sel.innerHTML = (state.results || []).map(g =>
+            `<option value="${escapeHtml(g.keyword)}">${escapeHtml(g.keyword)} (${(g.items || []).length})</option>`).join('')
+            || '<option value="">No results yet — scrape first</option>';
+          if (prev) sel.value = prev;
+        }
+      }
+
+      const prog = $('inputsProgress');
+      if (prog) {
+        const rows = state.inputsProgress || [];
+        prog.innerHTML = rows.map(r => {
+          const st2 = r.steps || {};
+          const mark = ok => ok ? '✓' : '—';
+          return `<div class="inputs-progress-row"><strong>${escapeHtml(r.asin)}</strong> (${escapeHtml(r.keyword)}) — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
+        }).join('');
+      }
+      const zips = $('inputsZips');
+      if (zips) {
+        zips.innerHTML = (state.inputsZips || []).map(z =>
+          `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><a class="btn btn-outline" href="/api/download-zip/${encodeURIComponent(z.filename)}">Download</a></div>`).join('');
+      }
+    }
+
+    function renderInputJobs() {
+      const box = $('inputsJobs');
+      if (!box) return;
+      box.innerHTML = inputJobs.map((job, ji) => `
+        <div class="inputs-job">
+          <div class="inputs-job-head">
+            <span class="inputs-job-title">${escapeHtml(job.keyword)}</span>
+            <button type="button" class="remove-keyword-btn" data-job="${ji}" title="Remove">✕</button>
+          </div>
+          <div class="inputs-asin-row">
+            ${job.asins.map((a, ai) => `<label><input type="checkbox" data-job="${ji}" data-asin="${ai}" ${a.checked ? 'checked' : ''}> ${escapeHtml(a.asin)}</label>`).join('')}
+          </div>
+        </div>`).join('');
+      box.querySelectorAll('input[type=checkbox]').forEach(cb => {
+        cb.onchange = () => {
+          inputJobs[+cb.dataset.job].asins[+cb.dataset.asin].checked = cb.checked;
+        };
+      });
+      box.querySelectorAll('[data-job].remove-keyword-btn').forEach(btn => {
+        btn.onclick = () => { inputJobs.splice(+btn.dataset.job, 1); renderInputJobs(); };
+      });
     }
 
     async function deleteAsin(asin, keyword) {
@@ -1829,6 +1975,63 @@
           }
         });
       }
+
+      // Video Inputs tab wiring.
+      const tabScraperBtn = $('tabScraperBtn');
+      const tabInputsBtn = $('tabInputsBtn');
+      const scraperPane = $('scraperPane');
+      const inputsPane = $('inputsPane');
+      function showTab(which) {
+        const inputs = which === 'inputs';
+        scraperPane.style.display = inputs ? 'none' : '';
+        inputsPane.style.display = inputs ? '' : 'none';
+        tabScraperBtn.classList.toggle('active', !inputs);
+        tabInputsBtn.classList.toggle('active', inputs);
+      }
+      if (tabScraperBtn) tabScraperBtn.onclick = () => showTab('scraper');
+      if (tabInputsBtn) tabInputsBtn.onclick = () => showTab('inputs');
+
+      const addKwBtn = $('inputsAddKeywordBtn');
+      if (addKwBtn) addKwBtn.onclick = () => {
+        const kw = ($('inputsKeywordSelect') || {}).value;
+        const grp = (currentScrapeState && currentScrapeState.results || [])
+          .find(g => g.keyword === kw);
+        if (!grp) { showToast('Scrape ASINs first, then pick a keyword.'); return; }
+        if (inputJobs.some(j => j.keyword === kw)) { showToast('Keyword already added.'); return; }
+        inputJobs.push({ keyword: kw, asins: (grp.items || []).map((it, i) => ({ asin: it.asin, checked: i < 5 })) });
+        renderInputJobs();
+      };
+      const addManualBtn = $('inputsAddManualBtn');
+      if (addManualBtn) addManualBtn.onclick = () => {
+        const kw = ($('manualKeyword').value || '').trim();
+        const asins = ($('manualAsins').value || '').split(/[\n,\s]+/)
+          .map(a => a.trim().toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
+        if (!kw || !asins.length) { showToast('Enter a keyword and at least one valid ASIN.'); return; }
+        inputJobs.push({ keyword: kw, asins: asins.map(a => ({ asin: a, checked: true })) });
+        $('manualKeyword').value = ''; $('manualAsins').value = '';
+        renderInputJobs();
+      };
+      const dlBtn = $('inputsDownloadBtn');
+      if (dlBtn) dlBtn.onclick = async () => {
+        const jobs = inputJobs.map(j => ({
+          keyword: j.keyword,
+          asins: j.asins.filter(a => a.checked).map(a => a.asin)
+        })).filter(j => j.asins.length);
+        if (!jobs.length) { showToast('Add a keyword and tick at least one ASIN.'); return; }
+        const res = await fetch('/api/download-inputs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobs })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { showToast(data.error || 'Could not start download.'); return; }
+        showToast(`Downloading video inputs for ${data.total} ASINs...`);
+        fetchState();
+      };
+      const inStopBtn = $('inputsStopBtn');
+      if (inStopBtn) inStopBtn.onclick = async () => {
+        await fetch('/api/stop', { method: 'POST' });
+        fetchState();
+      };
 
       // Load the current state on page load, then poll every 1s while running.
       fetchState();

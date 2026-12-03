@@ -60,6 +60,29 @@ ranks them, and exports a CSV — exactly like the extension.
   a batch, but a duplicate inside one video's Top 5 is a defect —
   remove the extra copy before publishing.
 
+### Video Inputs (video-input-template bundles)
+
+The **Video Inputs** tab turns keyword + ASINs into a ready-to-use
+video production bundle. Pick a keyword from your scraped results
+(its ASINs come with it, first 5 ticked) or add a keyword + ASINs
+manually, then press **Download Video Inputs**. For every ASIN the
+software opens the Amazon dp page and collects:
+
+- the exact Amazon title and all **About this item** bullets,
+- the full **Product information** tables (Features & Specs,
+  Measurements, Additional details — whatever the listing has),
+- up to 8 largest-size product images,
+- the product video, when the listing has one.
+
+Everything is arranged in the video-input-template layout —
+`info.txt` plus one folder per ASIN (`<ASIN>_img_0.jpg` …,
+`<ASIN>_video.mp4`) — and zipped as `<keyword>.zip` in the
+`outputs/` folder, downloadable from the tab. Price and rating are
+left empty in `info.txt` (they are never stated in the videos).
+ASINs that fail or have no video are listed in `notes.txt` inside
+the zip; the rest of the bundle still completes. Multiple keywords
+can be queued — each gets its own zip.
+
 ### CSV format
 
 Columns:

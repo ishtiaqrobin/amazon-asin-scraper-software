@@ -9,6 +9,7 @@ venv/
 settings.json
 results.json
 browser-profile/
+outputs/
 test_result.json
 amazon_products_data.csv
 

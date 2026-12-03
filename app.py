@@ -10,11 +10,13 @@ Then open http://127.0.0.1:7504 in a browser.
 
 import json
 import os
+import re
 import subprocess
 import threading
 import webbrowser
 
-from flask import Flask, jsonify, render_template, request, Response
+from flask import (Flask, jsonify, render_template, request, Response,
+                   send_from_directory)
 
 from scraper import Scraper, build_csv, copy_text, find_duplicate_asins
 
@@ -39,6 +41,7 @@ state = {
     "totalCollected": 0, "results": [], "lastCsvContent": None,
     "lastCsvFilename": None, "error": None, "block_text": None, "block_url": None,
     "isVerifying": False, "duplicateAsins": {},
+    "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
 }
 lock = threading.Lock()
 worker = None
@@ -195,7 +198,8 @@ def api_settings():
 def api_start():
     global worker
     with lock:
-        if state["isRunning"] or state.get("isVerifying"):
+        if (state["isRunning"] or state.get("isVerifying")
+                or state.get("isDownloadingInputs")):
             return jsonify({"error": "Scraping is already running."}), 400
     data = request.get_json(force=True) or {}
     save_settings_merged(data)
@@ -224,7 +228,8 @@ def api_verify():
     the background like a scrape; verdicts persist in results.json."""
     global worker
     with lock:
-        if state["isRunning"] or state.get("isVerifying"):
+        if (state["isRunning"] or state.get("isVerifying")
+                or state.get("isDownloadingInputs")):
             return jsonify({"error": "A run is already in progress."}), 400
         if not state.get("results"):
             return jsonify({"error": "No collected ASINs to verify."}), 400
@@ -236,6 +241,71 @@ def api_verify():
                               daemon=True)
     worker.start()
     return jsonify({"success": True})
+
+
+def _sanitize_jobs(data):
+    """Video Inputs jobs from the UI: [{keyword, asins}...]. ASINs are
+    validated to the 10-char form and deduped per job; jobs without a
+    keyword or any valid ASIN are dropped."""
+    jobs = []
+    raw = data.get("jobs")
+    if not isinstance(raw, list):
+        raw = [{"keyword": data.get("keyword", ""),
+                "asins": data.get("asins") or []}]
+    for job in raw:
+        if not isinstance(job, dict):
+            continue
+        keyword = str(job.get("keyword") or "").strip()
+        seen, asins = set(), []
+        for a in job.get("asins") or []:
+            asin = str(a or "").strip().upper()
+            if re.fullmatch(r"[A-Z0-9]{10}", asin) and asin not in seen:
+                seen.add(asin)
+                asins.append(asin)
+        if keyword and asins:
+            jobs.append({"keyword": keyword, "asins": asins})
+    return jobs
+
+
+@app.route("/api/download-inputs", methods=["POST"])
+def api_download_inputs():
+    """Download video-input-template bundles: per keyword+ASINs, fetch
+    title/About/Product information/images/video from each dp page,
+    write info.txt and zip it into outputs/<keyword>.zip. Runs in the
+    background like a scrape; progress lands in state."""
+    global worker
+    with lock:
+        if (state["isRunning"] or state.get("isVerifying")
+                or state.get("isDownloadingInputs")):
+            return jsonify({"error": "A run is already in progress."}), 400
+    data = request.get_json(force=True, silent=True) or {}
+    jobs = _sanitize_jobs(data)
+    if not jobs:
+        return jsonify({"error": "Pick at least one keyword with ASINs."}), 400
+    save_settings_merged(data)
+    settings = load_settings()
+    config = {"jobs": jobs,
+              "showBrowser": bool(settings.get("showBrowser", False)),
+              "usLocation": bool(settings.get("usLocation", True))}
+    scraper.cancelled = False
+    worker = threading.Thread(target=scraper.download_inputs,
+                              args=(config,), daemon=True)
+    worker.start()
+    return jsonify({"success": True,
+                    "total": sum(len(j["asins"]) for j in jobs)})
+
+
+@app.route("/api/download-zip/<filename>")
+def api_download_zip(filename):
+    """Serve a finished Video Inputs zip from outputs/ (basename only,
+    .zip only — never a path escape)."""
+    name = os.path.basename(filename)
+    if not name.endswith(".zip"):
+        return jsonify({"error": "Not a zip file."}), 400
+    outputs = os.path.join(BASE_DIR, "outputs")
+    if not os.path.isfile(os.path.join(outputs, name)):
+        return jsonify({"error": "Zip not found."}), 404
+    return send_from_directory(outputs, name, as_attachment=True)
 
 
 @app.route("/api/csv")
