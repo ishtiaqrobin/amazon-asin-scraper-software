@@ -1056,6 +1056,12 @@
     }
     .shadcn-select:disabled { opacity: 0.5; cursor: not-allowed; }
     .inputs-zip-actions { display: inline-flex; align-items: center; gap: 6px; }
+
+    .drive-project-row { display: flex; justify-content: space-between;
+      align-items: center; gap: 6px; font-size: 11px; padding: 5px 8px;
+      border: 1px solid var(--border); border-radius: 6px; margin-bottom: 5px;
+      background: var(--card); }
+    .drive-upload-progress { font-size: 10.5px; color: var(--muted-foreground); }
   </style>
 </head>
 
@@ -1380,6 +1386,23 @@
           <button type="button" class="btn btn-outline" id="inputsAddManualBtn">Add Manual</button>
         </div>
 
+        <div class="card">
+          <div class="section-title"><span>Google Drive Upload</span></div>
+          <div class="input-group">
+            <div class="input-label-row">
+              <label for="driveFolderName">Drive folder name</label>
+            </div>
+            <input type="text" id="driveFolderName" value="{{ settings.driveFolderName }}">
+          </div>
+          <label class="toggle-row" title="Upload each zip to Google Drive as soon as it is created">
+            <input type="checkbox" id="driveAutoUpload" {{ 'checked' if settings.driveAutoUpload }}>
+            <span>Auto-upload new zips to Drive</span>
+          </label>
+          <div id="driveProjects"></div>
+          <button type="button" class="btn btn-outline" id="driveUploadAllBtn">Upload All to Drive</button>
+          <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the <strong>drive-credentials</strong> folder next to the software, then Connect. Uploads rotate across projects when one hits its quota.</span>
+        </div>
+
         <div class="inputs-list-wrap" id="inputsLogWrap" style="display: none;">
           <div class="inputs-list-head">
             <span class="section-title"><span>Download Log</span></span>
@@ -1565,6 +1588,8 @@
         kitchenRelevance: $('kitchenRelevance').checked,
         showBrowser: $('showBrowser').checked,
         usLocation: $('usLocation').checked,
+        driveFolderName: $('driveFolderName') ? $('driveFolderName').value : 'Video Inputs',
+        driveAutoUpload: $('driveAutoUpload') ? $('driveAutoUpload').checked : false,
         negativeKeywords: $('negativeKeywords').value.trim()
       };
     }
@@ -1814,6 +1839,7 @@
         }
         if (logBox) logBox.scrollTop = stickBottom ? logBox.scrollHeight : prevScroll;
       }
+      renderDrive(state);
       const zips = $('inputsZips');
       const zipsWrap = $('inputsZipsWrap');
       if (zipsWrap) zipsWrap.style.display =
@@ -1822,8 +1848,31 @@
       if (zipsBadge) zipsBadge.textContent =
         `${(state.inputsZips || []).length} Files`;
       if (zips) {
-        zips.innerHTML = (state.inputsZips || []).map(z =>
-          `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions"><a class="remove-keyword-btn" href="/api/download-zip/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`).join('');
+        zips.innerHTML = (state.inputsZips || []).map(z => {
+          const up = (state.driveUploads || {})[z.filename];
+          const doneUp = (state.driveUploaded || {})[z.filename];
+          let driveSlot = '';
+          if (doneUp) {
+            driveSlot = `<span class="verify-badge verify-ok" title="Uploaded via ${escapeHtml(doneUp.project)}">✓ Drive</span>`;
+          } else if (up && up.status === 'uploading') {
+            const pct = up.total ? Math.round(100 * up.sent / up.total) : 0;
+            driveSlot = `<span class="drive-upload-progress">Uploading ${pct}%…</span>`;
+          } else {
+            driveSlot = `<button type="button" class="remove-keyword-btn upload-zip-btn" data-filename="${escapeHtml(z.filename)}" title="${up && up.status === 'failed' ? 'Retry Drive upload — ' + escapeHtml(up.error || '') : 'Upload to Google Drive'}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"></path><path d="M12 12v9"></path><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg></button>`;
+          }
+          return `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions">${driveSlot}<a class="remove-keyword-btn" href="/api/download-zip/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
+        }).join('');
+        zips.querySelectorAll('.upload-zip-btn').forEach(btn => {
+          btn.onclick = async () => {
+            const filename = btn.getAttribute('data-filename');
+            await fetch('/api/drive/upload', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ filename })
+            });
+            showToast(`Uploading ${filename} to Google Drive...`);
+            fetchState();
+          };
+        });
         zips.querySelectorAll('.remove-zip-btn').forEach(btn => {
           btn.onclick = async () => {
             const filename = btn.getAttribute('data-filename');
@@ -1836,6 +1885,38 @@
           };
         });
       }
+    }
+
+    function renderDrive(state) {
+      const box = $('driveProjects');
+      if (!box) return;
+      const projects = state.driveProjects || [];
+      if (!projects.length) {
+        box.innerHTML = '<div class="empty-group-note">No Drive project found yet — add an OAuth client JSON to the drive-credentials folder.</div>';
+      } else {
+        box.innerHTML = projects.map(p => {
+          const badge = p.exhausted
+            ? '<span class="verify-badge verify-unavailable">Quota full today</span>'
+            : (p.connected
+              ? '<span class="verify-badge verify-ok">✓ Connected</span>'
+              : '<span class="verify-badge verify-not_found">Not connected</span>');
+          const btn = p.connected ? '' :
+            `<button type="button" class="btn btn-outline drive-connect-btn" data-project="${escapeHtml(p.name)}">Connect</button>`;
+          return `<div class="drive-project-row"><span><strong>${escapeHtml(p.name)}</strong></span><span class="inputs-zip-actions">${badge}${btn}</span></div>`;
+        }).join('');
+        box.querySelectorAll('.drive-connect-btn').forEach(btn => {
+          btn.onclick = async () => {
+            await fetch('/api/drive/connect', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ project: btn.getAttribute('data-project') })
+            });
+            showToast('Finish the Google sign-in in the browser tab that opened.');
+            fetchState();
+          };
+        });
+      }
+      const allBtn = $('driveUploadAllBtn');
+      if (allBtn) allBtn.disabled = !projects.some(p => p.connected);
     }
 
     function renderInputJobs() {
@@ -1924,7 +2005,7 @@
       const SETTING_FIELD_IDS = ['keyword', 'count', 'strictRelevance', 'strictGender',
         'excludeAccessories', 'excludeSponsored', 'kitchenRelevance', 'showBrowser', 'usLocation',
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
-        'minPrice', 'maxPrice'];
+        'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload'];
       SETTING_FIELD_IDS.forEach(id => {
         const el = $(id);
         if (!el) return;
@@ -2215,6 +2296,14 @@
       const inStopBtn = $('inputsStopBtn');
       if (inStopBtn) inStopBtn.onclick = async () => {
         await fetch('/api/stop', { method: 'POST' });
+        fetchState();
+      };
+      const driveAllBtn = $('driveUploadAllBtn');
+      if (driveAllBtn) driveAllBtn.onclick = async () => {
+        const res = await fetch('/api/drive/upload-all', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { showToast(data.error || 'Nothing to upload.'); return; }
+        showToast(`Uploading ${data.count} zip(s) to Google Drive...`);
         fetchState();
       };
       const clearFilesBtn = $('clearInputsFilesBtn');

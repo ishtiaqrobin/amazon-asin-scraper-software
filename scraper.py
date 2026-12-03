@@ -950,7 +950,8 @@ def build_info_txt(keyword, products):
 class Scraper:
     """Runs in a background thread. state is a plain dict the UI polls."""
 
-    def __init__(self, state, lock, on_results_changed=None):
+    def __init__(self, state, lock, on_results_changed=None,
+                 on_zip_ready=None):
         self.state = state
         self.lock = lock
         self.cancelled = False
@@ -958,6 +959,9 @@ class Scraper:
         # app can persist it to disk (results.json) promptly — after each
         # finished keyword group, not only at the end of the whole run.
         self.on_results_changed = on_results_changed
+        # Called with (filename, zip_path) after each Video Inputs
+        # zip is written — the app uses it for Drive auto-upload.
+        self.on_zip_ready = on_zip_ready
 
     def _set(self, **kw):
         with self.lock:
@@ -1303,6 +1307,11 @@ class Scraper:
                                      "products": len(products)})
                         self._set(inputsZips=list(zips),
                                   status=f'Zip ready: {zip_name}')
+                        if self.on_zip_ready:
+                            try:
+                                self.on_zip_ready(zip_name, zip_path)
+                            except Exception:
+                                pass  # upload layer reports its own errors
                 finally:
                     context.close()
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI

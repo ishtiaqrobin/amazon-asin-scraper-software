@@ -19,6 +19,7 @@ import webbrowser
 from flask import (Flask, jsonify, render_template, request, Response,
                    send_from_directory)
 
+from drive_upload import DriveError, DriveUploader
 from scraper import Scraper, build_csv, copy_text, find_duplicate_asins
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +35,7 @@ DEFAULT_SETTINGS = {
     "excludeAccessories": True, "excludeSponsored": True, "kitchenRelevance": True,
     "showBrowser": False, "usLocation": True,
     "negativeKeywords": "",
+    "driveFolderName": "Video Inputs", "driveAutoUpload": False,
 }
 
 state = {
@@ -43,6 +45,7 @@ state = {
     "lastCsvFilename": None, "error": None, "block_text": None, "block_url": None,
     "isVerifying": False, "duplicateAsins": {},
     "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
+    "driveProjects": [], "driveUploads": {}, "driveUploaded": {},
 }
 lock = threading.Lock()
 worker = None
@@ -80,7 +83,7 @@ _SETTINGS_NUMERIC = {
 }
 _SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
                   "excludeSponsored", "kitchenRelevance", "showBrowser",
-                  "usLocation")
+                  "usLocation", "driveAutoUpload")
 
 
 def sanitize_settings(data):
@@ -141,7 +144,55 @@ state["results"] = load_results()
 state["totalCollected"] = sum(len(g.get("items") or [])
                               for g in state["results"])
 state["duplicateAsins"] = find_duplicate_asins(state["results"])
-scraper = Scraper(state, lock, on_results_changed=save_results)
+def _drive_progress(filename, sent, total, project):
+    with lock:
+        state["driveUploads"][filename] = {
+            "status": "uploading", "sent": sent, "total": total,
+            "project": project}
+
+
+uploader = DriveUploader(BASE_DIR, on_progress=_drive_progress)
+
+
+def refresh_drive_state():
+    with lock:
+        state["driveProjects"] = uploader.projects_status()
+        state["driveUploaded"] = uploader.uploads()
+
+
+def drive_upload_one(filename):
+    """Upload one outputs/ zip to Drive; progress + result in state."""
+    path = os.path.join(BASE_DIR, "outputs", filename)
+    settings = load_settings()
+    folder = (settings.get("driveFolderName") or "Video Inputs").strip() \
+        or "Video Inputs"
+    with lock:
+        state["driveUploads"][filename] = {"status": "uploading",
+                                           "sent": 0, "total": 0,
+                                           "project": ""}
+    try:
+        result = uploader.upload_file(path, folder)
+        with lock:
+            state["driveUploads"][filename] = {
+                "status": "done", "project": result["project"]}
+            state["status"] = (f"Uploaded {filename} to Google Drive "
+                               f"({result['project']}).")
+    except DriveError as exc:
+        with lock:
+            state["driveUploads"][filename] = {"status": "failed",
+                                               "error": str(exc)}
+            state["status"] = f"Drive upload failed for {filename}: {exc}"
+    refresh_drive_state()
+
+
+def _on_zip_ready(filename, zip_path):
+    if load_settings().get("driveAutoUpload"):
+        drive_upload_one(filename)
+
+
+scraper = Scraper(state, lock, on_results_changed=save_results,
+                  on_zip_ready=_on_zip_ready)
+refresh_drive_state()
 
 
 def parse_config(data):
@@ -319,7 +370,11 @@ def api_clear_inputs_files():
     with lock:
         state["inputsZips"] = []
         state["inputsProgress"] = []
+        state["driveUploads"] = {}
         state["status"] = "All Video Inputs files cleared."
+    for name in list(uploader.uploads()):
+        uploader.forget_upload(name)
+    refresh_drive_state()
     return jsonify({"success": True, "removed": removed})
 
 
@@ -347,6 +402,8 @@ def api_delete_input_zip():
             deleted = True
     except OSError as exc:
         return jsonify({"error": f"Could not delete: {exc}"}), 500
+    uploader.forget_upload(name)
+    refresh_drive_state()
     with lock:
         state["inputsZips"] = [z for z in (state.get("inputsZips") or [])
                                if z.get("filename") != name]
@@ -366,6 +423,78 @@ def api_download_zip(filename):
     if not os.path.isfile(os.path.join(outputs, name)):
         return jsonify({"error": "Zip not found."}), 404
     return send_from_directory(outputs, name, as_attachment=True)
+
+
+@app.route("/api/drive/status")
+def api_drive_status():
+    refresh_drive_state()
+    settings = load_settings()
+    with lock:
+        return jsonify({
+            "projects": state["driveProjects"],
+            "uploaded": state["driveUploaded"],
+            "uploads": state["driveUploads"],
+            "folderName": settings.get("driveFolderName", "Video Inputs"),
+            "autoUpload": bool(settings.get("driveAutoUpload", False)),
+        })
+
+
+@app.route("/api/drive/connect", methods=["POST"])
+def api_drive_connect():
+    """Run the Google sign-in flow for one project (opens the system
+    browser on this computer; the token is saved locally)."""
+    data = request.get_json(force=True, silent=True) or {}
+    project = str(data.get("project") or "").strip()
+    if not project:
+        return jsonify({"error": "No project given."}), 400
+
+    def run():
+        with lock:
+            state["status"] = (f"Waiting for Google sign-in for "
+                               f"'{project}' — finish in the browser tab "
+                               f"that opened...")
+        try:
+            uploader.connect(project)
+            with lock:
+                state["status"] = f"Google Drive project '{project}' connected."
+        except DriveError as exc:
+            with lock:
+                state["status"] = f"Drive connect failed: {exc}"
+        refresh_drive_state()
+
+    threading.Thread(target=run, daemon=True).start()
+    return jsonify({"success": True})
+
+
+@app.route("/api/drive/upload", methods=["POST"])
+def api_drive_upload():
+    data = request.get_json(force=True, silent=True) or {}
+    name = os.path.basename(str(data.get("filename") or ""))
+    if not name.endswith(".zip") or not os.path.isfile(
+            os.path.join(BASE_DIR, "outputs", name)):
+        return jsonify({"error": "Zip not found."}), 404
+    threading.Thread(target=drive_upload_one, args=(name,),
+                     daemon=True).start()
+    return jsonify({"success": True})
+
+
+@app.route("/api/drive/upload-all", methods=["POST"])
+def api_drive_upload_all():
+    outputs = os.path.join(BASE_DIR, "outputs")
+    done = uploader.uploads()
+    pending = []
+    if os.path.isdir(outputs):
+        pending = [n for n in sorted(os.listdir(outputs))
+                   if n.endswith(".zip") and n not in done]
+    if not pending:
+        return jsonify({"error": "No zip waiting for Drive upload."}), 400
+
+    def run():
+        for name in pending:
+            drive_upload_one(name)
+
+    threading.Thread(target=run, daemon=True).start()
+    return jsonify({"success": True, "count": len(pending)})
 
 
 @app.route("/api/csv")

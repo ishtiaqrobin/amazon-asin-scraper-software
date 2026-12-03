@@ -83,6 +83,35 @@ ASINs that fail or have no video are listed in `notes.txt` inside
 the zip; the rest of the bundle still completes. Multiple keywords
 can be queued — each gets its own zip. Each zip row has a delete button (removes the zip and its folder), and **Clear All Files** empties the whole `outputs/` folder.
 
+### Google Drive upload (optional)
+
+Finished zips can upload straight to Google Drive through the
+Drive API — no Drive for Desktop needed. Multiple Google Cloud
+projects can be connected; when one hits its quota, uploads rotate
+to the next automatically.
+
+One-time setup per project (Google Cloud Console):
+
+1. Enable the **Google Drive API** in the project.
+2. OAuth consent screen: External, add the scope
+   `.../auth/drive.file`, and add your own email as a test user.
+3. Credentials → Create OAuth client ID → **Desktop app** →
+   download the JSON.
+4. Put the JSON in the `drive-credentials/` folder next to the
+   software (one file per project; the file name becomes the
+   project name shown in the UI).
+5. In the Video Inputs tab's **Google Drive Upload** card, press
+   **Connect** for the project and finish the Google sign-in once.
+
+Then: set the Drive folder name (default "Video Inputs"), upload
+per zip with its upload icon or all at once with **Upload All to
+Drive**, or tick **Auto-upload new zips** to send every new zip
+automatically. Uploaded zips get a ✓ Drive badge; a project that
+hits its quota shows "Quota full today" and is skipped until the
+next day. The software only ever touches files it created itself
+(`drive.file` scope). Credential JSONs and tokens stay in
+`drive-credentials/` on your computer and are never committed.
+
 ### CSV format
 
 Columns:

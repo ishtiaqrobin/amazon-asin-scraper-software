@@ -10,6 +10,8 @@ settings.json
 results.json
 browser-profile/
 outputs/
+drive-credentials/
+drive_state.json
 test_result.json
 amazon_products_data.csv
 
