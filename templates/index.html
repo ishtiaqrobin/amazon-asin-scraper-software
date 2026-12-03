@@ -1327,6 +1327,7 @@
           <div class="inputs-row-flex">
             <select id="inputsKeywordSelect" class="shadcn-select"></select>
             <button type="button" class="btn btn-outline" id="inputsAddKeywordBtn">Add</button>
+            <button type="button" class="btn btn-outline" id="inputsSelectAllBtn" title="Select every keyword and ASIN from results">Select All</button>
           </div>
           <span class="label-sub">Pick a scraped keyword — its ASINs come with it (first 5 ticked).</span>
         </div>
@@ -1698,12 +1699,15 @@
       const stopBtn = $('inputsStopBtn');
       if (dlBtn) dlBtn.disabled = busy;
       if (stopBtn) {
-        stopBtn.style.display = "inline-flex";
+        stopBtn.style.display = state.isDownloadingInputs ? "inline-flex" : "none";
         stopBtn.disabled = !state.isDownloadingInputs;
       }
+      // 6) Clear All Files appears only once downloading has finished
+      // (completed or stopped) and there are files to clear.
       const filesActions = $('inputsFilesActions');
       if (filesActions) filesActions.style.display =
-        (state.inputsZips || []).length ? "flex" : "none";
+        ((state.inputsZips || []).length && !state.isDownloadingInputs)
+          ? "flex" : "none";
       const st = $('inputsStatus');
       if (st) st.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || '')}</span>`;
 
@@ -1725,16 +1729,30 @@
       const prog = $('inputsProgress');
       if (prog) {
         const rows = state.inputsProgress || [];
-        prog.innerHTML = rows.map(r => {
-          const st2 = r.steps || {};
+        if (!rows.length) {
+          prog.innerHTML = '';
+        } else {
+          const groups = {};
+          rows.forEach(r => { (groups[r.keyword] = groups[r.keyword] || []).push(r); });
           const mark = ok => ok ? '✓' : '—';
-          return `<div class="inputs-progress-row"><strong>${escapeHtml(r.asin)}</strong> (${escapeHtml(r.keyword)}) — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
-        }).join('');
+          prog.innerHTML = `<div class="section-title"><span>Download Log</span></div>` +
+            Object.entries(groups).map(([kw, rs]) => `
+            <div style="margin-bottom: 10px;">
+              <div class="result-keyword-header">
+                <span class="result-keyword-title">${escapeHtml(kw)}</span>
+                <span style="font-size: 10px; color: var(--muted-foreground);">${rs.filter(r => r.status === 'done').length}/${rs.length} done</span>
+              </div>
+              ${rs.map(r => {
+                const st2 = r.steps || {};
+                return `<div class="inputs-progress-row"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
+              }).join('')}
+            </div>`).join('');
+        }
       }
       const zips = $('inputsZips');
       if (zips) {
         zips.innerHTML = (state.inputsZips || []).map(z =>
-          `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions"><a class="btn btn-outline" href="/api/download-zip/${encodeURIComponent(z.filename)}">Download</a><button type="button" class="remove-keyword-btn remove-zip-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`).join('');
+          `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions"><a class="remove-keyword-btn" href="/api/download-zip/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`).join('');
         zips.querySelectorAll('.remove-zip-btn').forEach(btn => {
           btn.onclick = async () => {
             const filename = btn.getAttribute('data-filename');
@@ -2073,6 +2091,22 @@
         inputJobs.push({ keyword: kw, asins: (grp.items || []).map((it, i) => ({ asin: it.asin, checked: i < 5 })) });
         renderInputJobs();
       };
+      const selectAllBtn = $('inputsSelectAllBtn');
+      if (selectAllBtn) selectAllBtn.onclick = () => {
+        const groups = (currentScrapeState && currentScrapeState.results) || [];
+        if (!groups.length) { showToast('Scrape ASINs first, then Select All.'); return; }
+        groups.forEach(grp => {
+          const existing = inputJobs.find(j => j.keyword === grp.keyword);
+          if (existing) {
+            existing.asins.forEach(a => { a.checked = true; });
+          } else {
+            inputJobs.push({ keyword: grp.keyword,
+              asins: (grp.items || []).map(it => ({ asin: it.asin, checked: true })) });
+          }
+        });
+        renderInputJobs();
+        showToast('All keywords and ASINs selected.');
+      };
       const addManualBtn = $('inputsAddManualBtn');
       if (addManualBtn) addManualBtn.onclick = () => {
         const kw = ($('manualKeyword').value || '').trim();
@@ -2105,13 +2139,31 @@
         fetchState();
       };
       const clearFilesBtn = $('clearInputsFilesBtn');
-      if (clearFilesBtn) clearFilesBtn.onclick = async () => {
-        const res = await fetch('/api/clear-inputs-files', { method: 'POST' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { showToast(data.error || 'Could not clear files.'); return; }
-        showToast('All Video Inputs files cleared.');
-        fetchState();
-      };
+      if (clearFilesBtn) {
+        let confirmClearFilesTimer = null;
+        const clearFilesSvg = clearFilesBtn.querySelector('svg')?.outerHTML || '';
+        const setClearFilesLabel = (label) => { clearFilesBtn.innerHTML = clearFilesSvg + `<span>${label}</span>`; };
+        clearFilesBtn.onclick = async () => {
+          if (clearFilesBtn.dataset.confirming === "true") {
+            clearFilesBtn.dataset.confirming = "false";
+            setClearFilesLabel("Clear All Files");
+            if (confirmClearFilesTimer) clearTimeout(confirmClearFilesTimer);
+            const res = await fetch('/api/clear-inputs-files', { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) { showToast(data.error || 'Could not clear files.'); return; }
+            showToast('All Video Inputs files cleared.');
+            fetchState();
+          } else {
+            clearFilesBtn.dataset.confirming = "true";
+            setClearFilesLabel("Are You Sure?");
+            if (confirmClearFilesTimer) clearTimeout(confirmClearFilesTimer);
+            confirmClearFilesTimer = setTimeout(() => {
+              clearFilesBtn.dataset.confirming = "false";
+              setClearFilesLabel("Clear All Files");
+            }, 3000);
+          }
+        };
+      }
 
       // Load the current state on page load, then poll every 1s while running.
       fetchState();
