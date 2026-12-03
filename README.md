@@ -81,7 +81,7 @@ Everything is arranged in the video-input-template layout —
 left empty in `info.txt` (they are never stated in the videos).
 ASINs that fail or have no video are listed in `notes.txt` inside
 the zip; the rest of the bundle still completes. Multiple keywords
-can be queued — each gets its own zip.
+can be queued — each gets its own zip. Each zip row has a delete button (removes the zip and its folder), and **Clear All Files** empties the whole `outputs/` folder.
 
 ### CSV format
 

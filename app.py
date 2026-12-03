@@ -11,6 +11,7 @@ Then open http://127.0.0.1:7504 in a browser.
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import webbrowser
@@ -293,6 +294,65 @@ def api_download_inputs():
     worker.start()
     return jsonify({"success": True,
                     "total": sum(len(j["asins"]) for j in jobs)})
+
+
+@app.route("/api/clear-inputs-files", methods=["POST"])
+def api_clear_inputs_files():
+    """Delete every Video Inputs file in outputs/ (zips + their
+    folders) and clear the tab's progress/zip lists."""
+    with lock:
+        if state.get("isDownloadingInputs"):
+            return jsonify({"error": "A download is running — stop it first."}), 400
+    outputs = os.path.join(BASE_DIR, "outputs")
+    removed = 0
+    if os.path.isdir(outputs):
+        for name in os.listdir(outputs):
+            path = os.path.join(outputs, name)
+            try:
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+                removed += 1
+            except OSError:
+                pass
+    with lock:
+        state["inputsZips"] = []
+        state["inputsProgress"] = []
+        state["status"] = "All Video Inputs files cleared."
+    return jsonify({"success": True, "removed": removed})
+
+
+@app.route("/api/delete-input-zip", methods=["POST"])
+def api_delete_input_zip():
+    """Delete one Video Inputs bundle: the zip and its extracted
+    folder in outputs/."""
+    with lock:
+        if state.get("isDownloadingInputs"):
+            return jsonify({"error": "A download is running — stop it first."}), 400
+    data = request.get_json(force=True, silent=True) or {}
+    name = os.path.basename(str(data.get("filename") or ""))
+    if not name.endswith(".zip"):
+        return jsonify({"error": "Not a zip file."}), 400
+    outputs = os.path.join(BASE_DIR, "outputs")
+    zip_path = os.path.join(outputs, name)
+    folder = os.path.join(outputs, name[:-4])
+    deleted = False
+    try:
+        if os.path.isfile(zip_path):
+            os.remove(zip_path)
+            deleted = True
+        if os.path.isdir(folder):
+            shutil.rmtree(folder)
+            deleted = True
+    except OSError as exc:
+        return jsonify({"error": f"Could not delete: {exc}"}), 500
+    with lock:
+        state["inputsZips"] = [z for z in (state.get("inputsZips") or [])
+                               if z.get("filename") != name]
+        state["status"] = (f"Deleted {name}." if deleted
+                           else f"{name} was already gone.")
+    return jsonify({"success": True, "deleted": deleted})
 
 
 @app.route("/api/download-zip/<filename>")
