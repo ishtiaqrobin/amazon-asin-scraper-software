@@ -43,6 +43,22 @@ ranks them, and exports a CSV — exactly like the extension.
   run, so a reload or restart no longer loses them. A new run replaces
   the previous results; deleting an ASIN/keyword or Clear All updates
   the saved file too.
+- **Verify ASINs (dp check)** — the **Verify ASINs** button opens every
+  collected ASIN's Amazon product page (`/dp/<ASIN>`) one by one, reads
+  the live product title and stock, and badges each ASIN:
+  **✓ dp OK** (title still matches its keyword, buyable, live price
+  shown), **✕ dp mismatch** (the dp page is a different product — the
+  relevance engine's reason is in the badge tooltip),
+  **⚠ unavailable** (no buyable offer), **✕ not found** (no product
+  title — likely a dead ASIN), **✕ blocked** (Amazon block page; the
+  run stops there and is never bypassed). Verdicts are saved with the
+  results and exported in the CSV's `dp Verify` column. Run it after
+  collecting, before the ASINs go into a video.
+- **Duplicate ASIN alert** — if the same ASIN is collected more than
+  once (under two keywords, or twice in one group), an amber banner
+  names the ASIN and its keywords. Overlap across keywords is fine in
+  a batch, but a duplicate inside one video's Top 5 is a defect —
+  remove the extra copy before publishing.
 
 ### CSV format
 
@@ -50,7 +66,7 @@ Columns:
 
 ```
 Keyword + ASINs, Individual ASIN, Product Title, Product Link,
-Rating, Customer Review Count, Last Month Order/Sales, Price
+Rating, Customer Review Count, Last Month Order/Sales, Price, dp Verify
 ```
 
 Each product is one row. Below the product rows, a blank separator row
@@ -344,6 +360,11 @@ change is live.
   skip already-installed dependencies (`--setup` forces reinstall);
   the page scrollbar is the same thin 4px style as the collected
   ASIN list.
+- **dp Verify + duplicate alert (1 Dec 2026)** — **Verify ASINs**
+  button dp-checks every collected ASIN (live title vs keyword,
+  stock, price) with ✓/✕/⚠ badges, a `dp Verify` CSV column, and a
+  duplicate-ASIN warning banner; 9 unit tests
+  (`test_run.py --verify-tests`).
 
 ---
 

@@ -525,7 +525,8 @@ def _price_value(price):
 # background.js buildCsvFromResults() port
 # ---------------------------------------------------------------------------
 CSV_HEADERS = ["Keyword + ASINs", "Individual ASIN", "Product Title", "Product Link",
-               "Rating", "Customer Review Count", "Last Month Order/Sales", "Price"]
+               "Rating", "Customer Review Count", "Last Month Order/Sales", "Price",
+               "dp Verify"]
 
 
 def build_csv(results):
@@ -543,17 +544,22 @@ def build_csv(results):
         for p in items:
             sales_str = p.get("salesString") or (
                 f"{p['sales']:,}+ bought in past month" if p.get("sales", 0) > 0 else "N/A")
+            verify = p.get("verify") or {}
+            verify_str = verify.get("status", "")
+            if verify.get("price"):
+                verify_str = f"{verify_str} {verify['price']}".strip()
             rows.append([f'"{group["keyword"]}"', p["asin"],
                          '"' + (p.get("title") or "").replace('"', '""') + '"',
                          p["link"], str(p.get("rating", 0)), str(p.get("reviewCount", 0)),
-                         f'"{sales_str}"', f'"{p.get("price", "")}"'])
+                         f'"{sales_str}"', f'"{p.get("price", "")}"',
+                         f'"{verify_str}"'])
     if not rows:
         return None
     out = io.StringIO()
     out.write("\ufeff" + ",".join(CSV_HEADERS) + "\n")
     out.write("\n".join(",".join(r) for r in rows))
-    out.write("\n,,,,,,,\n")
-    out.write("\n".join(c + ",,,,,,," for c in combos))
+    out.write("\n,,,,,,,,\n")
+    out.write("\n".join(c + ",,,,,,,," for c in combos))
     return out.getvalue()
 
 
@@ -571,6 +577,99 @@ def copy_text(results):
 def is_blocked_page(page_text):
     low = (page_text or "").lower()
     return any(m in low for m in BLOCK_MARKERS)
+
+
+# ---------------------------------------------------------------------------
+# ASIN verification (dp check) + duplicate-ASIN alert
+#
+# Added 2026-12-01: the user's delivery standard since 15 Nov 2026 is that
+# every ASIN is dp-checked one by one before use. The search scrape alone
+# cannot prove a dp page still shows the same product, in stock. Verify
+# opens each collected ASIN's dp page (on the user's own machine, where
+# Amazon is reachable), reads the live product title and availability, and
+# flags each ASIN: ok / mismatch / unavailable / not_found / blocked.
+# Same hard rules as the scrape: no login, no captcha bypass — a block
+# page stops the verification run and is reported, never worked around.
+# ---------------------------------------------------------------------------
+DP_JS = r"""
+() => {
+  const titleEl = document.querySelector('#productTitle');
+  const priceEl = document.querySelector(
+    '#corePriceDisplay_desktop_feature_div .a-offscreen, ' +
+    '#corePrice_feature_div .a-offscreen, .a-price .a-offscreen');
+  const availEl = document.querySelector('#availability span, #availability');
+  return {
+    title: titleEl ? (titleEl.innerText || '').trim() : '',
+    price: priceEl ? (priceEl.innerText || '').trim() : '',
+    availability: availEl ? (availEl.innerText || '').trim() : '',
+  };
+}
+"""
+
+_UNAVAILABLE_MARKERS = (
+    "currently unavailable",
+    "no featured offers available",
+    "we don't know when or if this item will be back in stock",
+    "this item is not available",
+)
+
+
+def find_duplicate_asins(results):
+    """ASINs collected more than once in a run: {asin: [keywords]}.
+
+    The same ASIN under two keywords is allowed in the user's batch
+    rules, but inside one video's Top 5 it is a defect (the Juicer
+    slot-6 duplicate), so the UI warns instead of silently keeping it.
+    """
+    seen = {}
+    for group in results or []:
+        keyword = group.get("keyword") or ""
+        for item in group.get("items") or []:
+            asin = (item.get("asin") or "").strip().upper()
+            if asin:
+                seen.setdefault(asin, []).append(keyword)
+    return {asin: sorted(set(kws)) for asin, kws in seen.items()
+            if len(kws) > 1}
+
+
+def verdict_from_dp(keyword, dp_title, body_text, config=None,
+                    dp_price="", dp_availability=""):
+    """Judge one dp page. Returns {status, reason, title, price}.
+
+    status: ok | mismatch | unavailable | not_found | blocked.
+    Pure function (no network) so it is unit-testable with fixtures.
+    """
+    config = config or {}
+    body = body_text or ""
+    title = (dp_title or "").strip()
+    if is_blocked_page(body):
+        return {"status": "blocked",
+                "reason": "Amazon showed a block page on the dp check",
+                "title": title, "price": dp_price or ""}
+    if not title:
+        return {"status": "not_found",
+                "reason": "No product title on the dp page — ASIN may be dead",
+                "title": "", "price": dp_price or ""}
+    valid, reason = check_relevance(
+        keyword, title,
+        strict_relevance=config.get("strictRelevance", True),
+        strict_gender=config.get("strictGender", True),
+        exclude_accessories=config.get("excludeAccessories", True),
+        negative_keywords=config.get("negativeKeywords", []),
+        kitchen_relevance=config.get("kitchenRelevance", True))
+    if not valid:
+        return {"status": "mismatch", "reason": reason,
+                "title": title, "price": dp_price or ""}
+    low = (body + " " + (dp_availability or "")).lower()
+    if any(m in low for m in _UNAVAILABLE_MARKERS):
+        return {"status": "unavailable",
+                "reason": "dp page shows no buyable offer (unavailable)",
+                "title": title, "price": dp_price or ""}
+    price = dp_price or ""
+    if not price:
+        m = re.search(r"\$\s?[\d,]+\.\d{2}", body)
+        price = m.group(0).replace(" ", "") if m else ""
+    return {"status": "ok", "reason": "", "title": title, "price": price}
 
 
 class Scraper:
@@ -599,6 +698,124 @@ class Scraper:
     def stop(self):
         self.cancelled = True
 
+    def verify(self, config):
+        """dp-check every collected ASIN in state["results"], in place.
+
+        Each item gains a "verify" dict ({status, reason, title, price});
+        results are persisted after every ASIN, so a stopped or blocked
+        run keeps the verdicts already earned. A block page stops the
+        whole verification (never bypassed); remaining ASINs stay
+        unverified and the status line says so.
+        """
+        from playwright.sync_api import sync_playwright
+
+        self.cancelled = False
+        with self.lock:
+            results = self.state.get("results") or []
+        total = sum(len(g.get("items") or []) for g in results)
+        if not total:
+            self._set(isVerifying=False,
+                      status="Nothing to verify — collect ASINs first.")
+            return
+        self._set(isVerifying=True, error=None, block_text=None,
+                  block_url=None,
+                  status=f"Verifying {total} ASINs on their dp pages...")
+        done = 0
+        counts = {"ok": 0, "mismatch": 0, "unavailable": 0,
+                  "not_found": 0, "blocked": 0}
+        stopped = None
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True)
+                page = browser.new_page(
+                    user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"))
+                try:
+                    for group in results:
+                        if stopped or self.cancelled:
+                            break
+                        keyword = group.get("keyword") or ""
+                        for item in group.get("items") or []:
+                            if self.cancelled:
+                                stopped = "cancelled"
+                                break
+                            asin = (item.get("asin") or "").strip().upper()
+                            if not asin:
+                                continue
+                            done += 1
+                            url = f"https://www.amazon.com/dp/{asin}"
+                            self._set(status=(f"[{done}/{total}] Verifying "
+                                              f"{asin} (\"{keyword}\")..."))
+                            load_error = None
+                            try:
+                                page.goto(url, timeout=12000,
+                                          wait_until="domcontentloaded")
+                            except Exception as exc:
+                                load_error = str(exc)[:300]
+                            time.sleep(2.5)
+                            body_text = ""
+                            try:
+                                body_text = page.evaluate(
+                                    "() => document.body ? document.body.innerText : ''")
+                            except Exception:
+                                pass
+                            if load_error and not body_text.strip():
+                                item["verify"] = {
+                                    "status": "blocked",
+                                    "reason": f"dp page could not be loaded: {load_error}",
+                                    "title": "", "price": ""}
+                                counts["blocked"] += 1
+                                self._set(block_url=url)
+                                stopped = "load_error"
+                            else:
+                                dp = {}
+                                try:
+                                    dp = page.evaluate(DP_JS) or {}
+                                except Exception:
+                                    dp = {}
+                                verdict = verdict_from_dp(
+                                    keyword, dp.get("title"), body_text,
+                                    config=config, dp_price=dp.get("price"),
+                                    dp_availability=dp.get("availability"))
+                                item["verify"] = verdict
+                                counts[verdict["status"]] = \
+                                    counts.get(verdict["status"], 0) + 1
+                                if verdict["status"] == "blocked":
+                                    self._set(block_text=body_text[:2000],
+                                              block_url=url)
+                                    stopped = "blocked"
+                            with self.lock:
+                                self.state["results"] = results
+                                self.state["duplicateAsins"] = \
+                                    find_duplicate_asins(results)
+                            self._save_results(results)
+                            if stopped:
+                                break
+                finally:
+                    browser.close()
+        except Exception as exc:  # noqa: BLE001 - surfaced to the UI
+            self._set(isVerifying=False, error=str(exc),
+                      status=f"Verify error: {exc}")
+            return
+
+        summary = (f"{counts['ok']} ok, {counts['mismatch']} mismatch, "
+                   f"{counts['unavailable']} unavailable, "
+                   f"{counts['not_found']} not found")
+        if stopped == "blocked":
+            self._set(isVerifying=False, error="Amazon block page",
+                      status=(f"STOPPED: Amazon block page during verify "
+                              f"({done}/{total} checked — {summary})."))
+        elif stopped == "load_error":
+            self._set(isVerifying=False,
+                      status=(f"STOPPED: a dp page could not be loaded "
+                              f"({done}/{total} checked — {summary})."))
+        elif stopped == "cancelled" or self.cancelled:
+            self._set(isVerifying=False,
+                      status=f"Verify cancelled ({done}/{total} checked — {summary}).")
+        else:
+            self._set(isVerifying=False,
+                      status=f"Verify complete: {summary} of {total} ASINs.")
+
     def run(self, config):
         from playwright.sync_api import sync_playwright
 
@@ -607,6 +824,7 @@ class Scraper:
         self.cancelled = False
         self._set(isRunning=True, isCancelled=False, results=[], totalCollected=0,
                   error=None, block_text=None, block_url=None,
+                  duplicateAsins={},
                   status="Starting background search...")
         self._save_results([])  # a new run replaces the previous results
         all_results = []
@@ -719,7 +937,8 @@ class Scraper:
                             total += len(top)
                             all_results.append({"keyword": keyword, "items": top,
                                                 "skippedCount": skipped})
-                            self._set(results=list(all_results), totalCollected=total)
+                            self._set(results=list(all_results), totalCollected=total,
+                                      duplicateAsins=find_duplicate_asins(all_results))
                             self._save_results(all_results)
                 finally:
                     browser.close()

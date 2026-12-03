@@ -16,7 +16,7 @@ import webbrowser
 
 from flask import Flask, jsonify, render_template, request, Response
 
-from scraper import Scraper, build_csv, copy_text
+from scraper import Scraper, build_csv, copy_text, find_duplicate_asins
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
@@ -37,6 +37,7 @@ state = {
     "currentKeyword": "", "page": 1, "collectedCount": 0, "targetCount": 0,
     "totalCollected": 0, "results": [], "lastCsvContent": None,
     "lastCsvFilename": None, "error": None, "block_text": None, "block_url": None,
+    "isVerifying": False, "duplicateAsins": {},
 }
 lock = threading.Lock()
 worker = None
@@ -124,6 +125,7 @@ def save_results(results):
 state["results"] = load_results()
 state["totalCollected"] = sum(len(g.get("items") or [])
                               for g in state["results"])
+state["duplicateAsins"] = find_duplicate_asins(state["results"])
 scraper = Scraper(state, lock, on_results_changed=save_results)
 
 
@@ -149,15 +151,15 @@ def parse_config(data):
     }
 
 
-@app.route("/")
-def index():
-    return render_template("index.html", settings=load_settings())
-
-
 @app.route("/favicon.ico")
 def favicon():
     """Browsers still request /favicon.ico directly; serve the PNG icon."""
     return app.send_static_file("favicon.png")
+
+
+@app.route("/")
+def index():
+    return render_template("index.html", settings=load_settings())
 
 
 @app.route("/api/state")
@@ -180,7 +182,7 @@ def api_settings():
 def api_start():
     global worker
     with lock:
-        if state["isRunning"]:
+        if state["isRunning"] or state.get("isVerifying"):
             return jsonify({"error": "Scraping is already running."}), 400
     data = request.get_json(force=True) or {}
     save_settings_merged(data)
@@ -197,7 +199,29 @@ def api_start():
 def api_stop():
     scraper.stop()
     with lock:
-        state["status"] = "Stopping scraper..."
+        state["status"] = "Stopping..."
+    return jsonify({"success": True})
+
+
+@app.route("/api/verify", methods=["POST"])
+def api_verify():
+    """dp-check every collected ASIN: open its Amazon product page,
+    compare the live title against its keyword with the same relevance
+    engine, and flag ok / mismatch / unavailable / not found. Runs in
+    the background like a scrape; verdicts persist in results.json."""
+    global worker
+    with lock:
+        if state["isRunning"] or state.get("isVerifying"):
+            return jsonify({"error": "A run is already in progress."}), 400
+        if not state.get("results"):
+            return jsonify({"error": "No collected ASINs to verify."}), 400
+    data = request.get_json(force=True, silent=True) or {}
+    save_settings_merged(data)
+    config = parse_config({**load_settings(), **data})
+    scraper.cancelled = False
+    worker = threading.Thread(target=scraper.verify, args=(config,),
+                              daemon=True)
+    worker.start()
     return jsonify({"success": True})
 
 
@@ -232,6 +256,7 @@ def api_delete_asin():
         state["results"] = [g for g in results if g.get("items")]
         total = sum(len(g["items"]) for g in state["results"])
         state["totalCollected"] = total
+        state["duplicateAsins"] = find_duplicate_asins(state["results"])
         state["lastCsvContent"] = build_csv(state["results"])
         state["status"] = ("All ASINs removed." if total == 0
                            else f"Removed {asin} ({total} remaining).")
@@ -248,6 +273,7 @@ def api_delete_keyword():
                             if g["keyword"] != keyword]
         total = sum(len(g["items"]) for g in state["results"])
         state["totalCollected"] = total
+        state["duplicateAsins"] = find_duplicate_asins(state["results"])
         state["lastCsvContent"] = build_csv(state["results"])
         state["status"] = (f'Removed keyword "{keyword}" ({total} remaining).'
                            if total else "All ASINs removed.")
@@ -260,6 +286,7 @@ def api_clear():
     with lock:
         state["results"] = []
         state["totalCollected"] = 0
+        state["duplicateAsins"] = {}
         state["lastCsvContent"] = None
         state["status"] = "All collected ASINs cleared."
     save_results([])
