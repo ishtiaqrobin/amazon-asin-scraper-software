@@ -272,32 +272,59 @@
        Chrome on Windows otherwise falls back to its thick classic
        scrollbar for these two scroll areas. */
     textarea,
-    .results-container {
+    .results-container,
+    .inputs-list-box {
       scrollbar-width: thin;
       scrollbar-color: var(--border) transparent;
     }
 
     textarea::-webkit-scrollbar,
-    .results-container::-webkit-scrollbar {
+    .results-container::-webkit-scrollbar,
+    .inputs-list-box::-webkit-scrollbar {
       width: 4px;
       height: 4px;
     }
 
     textarea::-webkit-scrollbar-track,
-    .results-container::-webkit-scrollbar-track {
+    .results-container::-webkit-scrollbar-track,
+    .inputs-list-box::-webkit-scrollbar-track {
       background: transparent;
     }
 
     textarea::-webkit-scrollbar-thumb,
-    .results-container::-webkit-scrollbar-thumb {
+    .results-container::-webkit-scrollbar-thumb,
+    .inputs-list-box::-webkit-scrollbar-thumb {
       background-color: var(--border);
       border-radius: 4px;
     }
 
     textarea::-webkit-scrollbar-thumb:hover,
-    .results-container::-webkit-scrollbar-thumb:hover {
+    .results-container::-webkit-scrollbar-thumb:hover,
+    .inputs-list-box::-webkit-scrollbar-thumb:hover {
       background-color: var(--muted-foreground);
     }
+
+    /* Video Inputs lists: bordered fixed-height scroll boxes with a
+       count badge top-right, mirroring the Scraper results list. */
+    .inputs-list-wrap { margin-bottom: 12px; }
+    .inputs-list-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 2px 0 6px;
+    }
+    .inputs-list-head .section-title { margin: 0; }
+    .inputs-list-box {
+      background-color: var(--card);
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    #inputsJobsBox { max-height: 300px; }
+    #inputsLogBox { max-height: 350px; }
+    #inputsZipsBox { max-height: 170px; }
 
     ::-webkit-scrollbar {
       width: 4px;
@@ -1332,7 +1359,15 @@
           <span class="label-sub">Pick a scraped keyword — its ASINs come with it (first 5 ticked).</span>
         </div>
 
-        <div id="inputsJobs"></div>
+        <div class="inputs-list-wrap" id="inputsJobsWrap" style="display: none;">
+          <div class="inputs-list-head">
+            <span class="section-title"><span>Selected Keywords</span></span>
+            <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
+          </div>
+          <div class="inputs-list-box" id="inputsJobsBox">
+            <div id="inputsJobs"></div>
+          </div>
+        </div>
 
         <div class="card">
           <div class="section-title"><span>Manual Keyword + ASINs</span></div>
@@ -1345,8 +1380,25 @@
           <button type="button" class="btn btn-outline" id="inputsAddManualBtn">Add Manual</button>
         </div>
 
-        <div id="inputsProgress"></div>
-        <div id="inputsZips"></div>
+        <div class="inputs-list-wrap" id="inputsLogWrap" style="display: none;">
+          <div class="inputs-list-head">
+            <span class="section-title"><span>Download Log</span></span>
+            <span class="kw-count-badge" id="inputsLogCount">0 ASINs</span>
+          </div>
+          <div class="inputs-list-box" id="inputsLogBox">
+            <div id="inputsProgress"></div>
+          </div>
+        </div>
+
+        <div class="inputs-list-wrap" id="inputsZipsWrap" style="display: none;">
+          <div class="inputs-list-head">
+            <span class="section-title"><span>Zip Files</span></span>
+            <span class="kw-count-badge" id="inputsZipsCount">0 Files</span>
+          </div>
+          <div class="inputs-list-box" id="inputsZipsBox">
+            <div id="inputsZips"></div>
+          </div>
+        </div>
       </div>
 
       <div class="actions-group">
@@ -1729,13 +1781,25 @@
       const prog = $('inputsProgress');
       if (prog) {
         const rows = state.inputsProgress || [];
+        const logWrap = $('inputsLogWrap');
+        if (logWrap) logWrap.style.display = rows.length ? '' : 'none';
+        const logBadge = $('inputsLogCount');
+        if (logBadge) {
+          const kwCount = new Set(rows.map(r => r.keyword)).size;
+          const doneCount = rows.filter(r => r.status === 'done').length;
+          logBadge.textContent = `${kwCount} Keywords · ${doneCount}/${rows.length} ASINs done`;
+        }
+        const logBox = $('inputsLogBox');
+        const stickBottom = logBox &&
+          (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40);
+        const prevScroll = logBox ? logBox.scrollTop : 0;
         if (!rows.length) {
           prog.innerHTML = '';
         } else {
           const groups = {};
           rows.forEach(r => { (groups[r.keyword] = groups[r.keyword] || []).push(r); });
           const mark = ok => ok ? '✓' : '—';
-          prog.innerHTML = `<div class="section-title"><span>Download Log</span></div>` +
+          prog.innerHTML =
             Object.entries(groups).map(([kw, rs]) => `
             <div style="margin-bottom: 10px;">
               <div class="result-keyword-header">
@@ -1748,8 +1812,15 @@
               }).join('')}
             </div>`).join('');
         }
+        if (logBox) logBox.scrollTop = stickBottom ? logBox.scrollHeight : prevScroll;
       }
       const zips = $('inputsZips');
+      const zipsWrap = $('inputsZipsWrap');
+      if (zipsWrap) zipsWrap.style.display =
+        (state.inputsZips || []).length ? '' : 'none';
+      const zipsBadge = $('inputsZipsCount');
+      if (zipsBadge) zipsBadge.textContent =
+        `${(state.inputsZips || []).length} Files`;
       if (zips) {
         zips.innerHTML = (state.inputsZips || []).map(z =>
           `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions"><a class="remove-keyword-btn" href="/api/download-zip/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`).join('');
@@ -1770,6 +1841,14 @@
     function renderInputJobs() {
       const box = $('inputsJobs');
       if (!box) return;
+      const wrap = $('inputsJobsWrap');
+      if (wrap) wrap.style.display = inputJobs.length ? '' : 'none';
+      const badge = $('inputsJobsCount');
+      if (badge) {
+        const ticked = inputJobs.reduce(
+          (n, j) => n + j.asins.filter(a => a.checked).length, 0);
+        badge.textContent = `${inputJobs.length} Keywords · ${ticked} ASINs`;
+      }
       box.innerHTML = inputJobs.map((job, ji) => `
         <div class="inputs-job">
           <div class="inputs-job-head">
