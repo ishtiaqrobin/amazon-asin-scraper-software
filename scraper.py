@@ -17,6 +17,7 @@ Hard rules:
 import csv
 import io
 import math
+import os
 import re
 import threading
 import time
@@ -798,10 +799,10 @@ class Scraper:
         stopped = None
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=not config.get("showBrowser", False))
-                page = browser.new_page(
-                    user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"))
+                context, page = self._open_browser(pw, config)
+                if config.get("usLocation", True):
+                    self._set(status="Checking US location (New York 10001)...")
+                    self._ensure_us_location(page)
                 try:
                     for group in results:
                         if stopped or self.cancelled:
@@ -880,7 +881,7 @@ class Scraper:
                             if stopped:
                                 break
                 finally:
-                    browser.close()
+                    context.close()
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI
             self._set(isVerifying=False, error=str(exc),
                       status=f"Verify error: {exc}")
@@ -903,6 +904,95 @@ class Scraper:
         else:
             self._set(isVerifying=False,
                       status=f"Verify complete: {summary} of {total} ASINs.")
+
+    # ------------------------------------------------------------------
+    # Browser session: persistent profile + US location (2026-12-03).
+    # A fresh throwaway browser has no Amazon session, so Amazon
+    # geolocates the (Bangladesh) IP and shows BD delivery, prices
+    # and availability. The user's own Chrome shows New York because
+    # of its saved Amazon delivery location. Fix: keep a persistent
+    # Chromium profile next to the app (cookies/session survive runs)
+    # and set the Amazon delivery ZIP to 10001 (New York) once, with
+    # en-US locale, America/New_York timezone and NYC geolocation.
+    # ------------------------------------------------------------------
+    _UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+
+    def _open_browser(self, pw, config):
+        """Open the (persistent) Chromium context + first page.
+
+        Returns (context, page). Falls back to a throwaway context
+        with the same locale settings if the profile cannot be
+        opened (e.g. locked by a crashed run).
+        """
+        headless = not config.get("showBrowser", False)
+        ctx_kwargs = dict(
+            headless=headless, user_agent=self._UA,
+            locale="en-US", timezone_id="America/New_York",
+            geolocation={"latitude": 40.7128, "longitude": -74.0060},
+            permissions=["geolocation"],
+            viewport={"width": 1366, "height": 900})
+        profile_dir = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "browser-profile")
+        try:
+            context = pw.chromium.launch_persistent_context(
+                profile_dir, **ctx_kwargs)
+        except Exception:
+            browser = pw.chromium.launch(headless=headless)
+            context = browser.new_context(
+                user_agent=self._UA, locale="en-US",
+                timezone_id="America/New_York",
+                geolocation={"latitude": 40.7128, "longitude": -74.0060},
+                permissions=["geolocation"],
+                viewport={"width": 1366, "height": 900})
+        page = context.pages[0] if context.pages else context.new_page()
+        return context, page
+
+    def _ensure_us_location(self, page, url="https://www.amazon.com/"):
+        """Set Amazon delivery location to New York 10001 if needed.
+
+        Best-effort: checks the "Deliver to" line, and only drives
+        the location popover when it is not already New York. With
+        the persistent profile this is a one-time setup; later runs
+        just verify the line and move on. Returns True when the
+        page shows a New York delivery location afterwards.
+        """
+        try:
+            page.goto(url, timeout=15000, wait_until="domcontentloaded")
+        except Exception:
+            return False
+        time.sleep(1.5)
+
+        def deliver_to():
+            try:
+                return page.evaluate(
+                    "() => { const el = document.querySelector("
+                    "'#glow-ingress-line2');"
+                    " return el ? el.innerText.trim() : ''; }") or ""
+            except Exception:
+                return ""
+
+        if "10001" in deliver_to() or "New York" in deliver_to():
+            return True
+        try:
+            page.click("#nav-global-location-popover-link", timeout=5000)
+            page.wait_for_selector("#GLUXZipUpdateInput", timeout=5000)
+            page.fill("#GLUXZipUpdateInput", "10001")
+            page.click("#GLUXZipUpdate input[type='submit'], "
+                       "#GLUXZipUpdate-announce", timeout=5000)
+            time.sleep(2)
+            # Close the popover (Done/Continue button varies).
+            for sel in ("#GLUXConfirmClose", ".a-popover-footer button",
+                        "#nav-global-location-popover-link"):
+                try:
+                    page.click(sel, timeout=2000)
+                    break
+                except Exception:
+                    continue
+            time.sleep(1)
+        except Exception:
+            return False
+        return "10001" in deliver_to() or "New York" in deliver_to()
 
     def _extract_page(self, page):
         """Wait for result cards, then run COLLECT_JS. Returns list|None.
@@ -941,18 +1031,21 @@ class Scraper:
         total = 0
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=not config.get("showBrowser", False))
-                page = browser.new_page(
-                    user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"))
-                # Warm-up: establish the Amazon session before the first
-                # keyword so its search page renders like the later ones.
-                try:
-                    page.goto("https://www.amazon.com/", timeout=10000,
-                              wait_until="domcontentloaded")
-                    time.sleep(1.5)
-                except Exception:
-                    pass
+                context, page = self._open_browser(pw, config)
+                # Warm-up + US location: establish the Amazon session
+                # (and New York delivery location) before the first
+                # keyword so its search page renders like the later
+                # ones, with US prices/availability.
+                if config.get("usLocation", True):
+                    self._set(status="Setting US location (New York 10001)...")
+                    self._ensure_us_location(page)
+                else:
+                    try:
+                        page.goto("https://www.amazon.com/", timeout=10000,
+                                  wait_until="domcontentloaded")
+                        time.sleep(1.5)
+                    except Exception:
+                        pass
                 try:
                     for k_idx, keyword in enumerate(keywords):
                         if self.cancelled:
@@ -1082,7 +1175,7 @@ class Scraper:
                                   duplicateAsins=find_duplicate_asins(all_results))
                         self._save_results(all_results)
                 finally:
-                    browser.close()
+                    context.close()
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI, as in the extension
             self._set(isRunning=False, error=str(exc), status=f"Error: {exc}")
             return

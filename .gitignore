@@ -8,6 +8,7 @@ venv/
 # Local run state (created on first run — never commit)
 settings.json
 results.json
+browser-profile/
 test_result.json
 amazon_products_data.csv
 
