@@ -48,7 +48,16 @@ def load_settings():
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             saved = json.load(f)
-        return {**DEFAULT_SETTINGS, **{k: v for k, v in saved.items() if k in DEFAULT_SETTINGS}}
+        merged = {**DEFAULT_SETTINGS,
+                  **{k: v for k, v in saved.items() if k in DEFAULT_SETTINGS}}
+        # Bool keys saved as "True"/"False" strings by older builds
+        # (showBrowser/usLocation before 2026-12-03) must read back as
+        # real booleans — a non-empty string is always truthy.
+        for key in _SETTINGS_BOOL:
+            value = merged.get(key)
+            if isinstance(value, str):
+                merged[key] = value.strip().lower() == "true"
+        return merged
     except (OSError, ValueError):
         return dict(DEFAULT_SETTINGS)
 
@@ -66,7 +75,8 @@ _SETTINGS_NUMERIC = {
     "minPrice": float, "maxPrice": float,
 }
 _SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
-                  "excludeSponsored", "kitchenRelevance")
+                  "excludeSponsored", "kitchenRelevance", "showBrowser",
+                  "usLocation")
 
 
 def sanitize_settings(data):
