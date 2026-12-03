@@ -798,7 +798,7 @@ class Scraper:
         stopped = None
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True)
+                browser = pw.chromium.launch(headless=not config.get("showBrowser", False))
                 page = browser.new_page(
                     user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                                 "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"))
@@ -904,6 +904,28 @@ class Scraper:
             self._set(isVerifying=False,
                       status=f"Verify complete: {summary} of {total} ASINs.")
 
+    def _extract_page(self, page):
+        """Wait for result cards, then run COLLECT_JS. Returns list|None.
+
+        The wait matters most on the first keyword: a cold browser +
+        Amazon's first response can leave the DOM without result cards
+        at domcontentloaded+3.5s, and an empty extraction used to skip
+        the keyword silently (live bug, 2026-12-03).
+        """
+        try:
+            page.wait_for_selector(
+                '[data-component-type="s-search-result"]', timeout=8000)
+        except Exception:
+            pass
+        try:
+            return page.evaluate(COLLECT_JS)
+        except Exception:
+            time.sleep(2)
+            try:
+                return page.evaluate(COLLECT_JS)
+            except Exception:
+                return None
+
     def run(self, config):
         from playwright.sync_api import sync_playwright
 
@@ -919,15 +941,23 @@ class Scraper:
         total = 0
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True)
+                browser = pw.chromium.launch(headless=not config.get("showBrowser", False))
                 page = browser.new_page(
                     user_agent=("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                                 "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"))
+                # Warm-up: establish the Amazon session before the first
+                # keyword so its search page renders like the later ones.
+                try:
+                    page.goto("https://www.amazon.com/", timeout=10000,
+                              wait_until="domcontentloaded")
+                    time.sleep(1.5)
+                except Exception:
+                    pass
                 try:
                     for k_idx, keyword in enumerate(keywords):
                         if self.cancelled:
                             break
-                        seen, candidates, skipped = set(), [], 0
+                        seen, candidates, skipped, raw_found = set(), [], 0, 0
                         max_pages = min(15, max(3, math.ceil(count / 3)))
                         page_no = 1
                         self._set(currentKeyword=keyword, page=page_no,
@@ -964,15 +994,20 @@ class Scraper:
                                 blocked = True
                                 self._set(block_text=body_text[:2000], block_url=url)
                                 break
-                            try:
-                                page_data = page.evaluate(COLLECT_JS)
-                            except Exception:
-                                time.sleep(2)
+                            page_data = self._extract_page(page)
+                            if not page_data:
+                                # One retry with a fresh load: an empty
+                                # extraction usually means the cards had
+                                # not rendered yet, not "no results".
                                 try:
-                                    page_data = page.evaluate(COLLECT_JS)
+                                    page.goto(url, timeout=12000,
+                                              wait_until="domcontentloaded")
                                 except Exception:
-                                    page_data = None
+                                    pass
+                                time.sleep(3.5)
+                                page_data = self._extract_page(page)
                             if page_data:
+                                raw_found += len(page_data)
                                 for item in page_data:
                                     asin = item.get("asin") or ""
                                     if not asin or asin in seen:
@@ -1025,9 +1060,27 @@ class Scraper:
                             total += len(top)
                             all_results.append({"keyword": keyword, "items": top,
                                                 "skippedCount": skipped})
-                            self._set(results=list(all_results), totalCollected=total,
-                                      duplicateAsins=find_duplicate_asins(all_results))
-                            self._save_results(all_results)
+                        else:
+                            # Never drop a keyword silently: record it
+                            # with the reason so the UI can show it.
+                            if raw_found == 0:
+                                note = ("No result cards found on the "
+                                        "search page — it may not have "
+                                        "rendered. Try again, or turn on "
+                                        "\"Show Amazon Browser Window\" "
+                                        "to watch what happens.")
+                            else:
+                                note = (f"All {raw_found} results were "
+                                        f"filtered out by the relevance / "
+                                        f"filter settings ({skipped} "
+                                        f"skipped).")
+                            all_results.append({"keyword": keyword,
+                                                "items": [],
+                                                "skippedCount": skipped,
+                                                "note": note})
+                        self._set(results=list(all_results), totalCollected=total,
+                                  duplicateAsins=find_duplicate_asins(all_results))
+                        self._save_results(all_results)
                 finally:
                     browser.close()
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI, as in the extension
