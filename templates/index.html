@@ -804,6 +804,47 @@
       font-size: 10px;
     }
 
+    .verify-badge {
+      display: inline-block;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .verify-ok {
+      color: #16a34a;
+      background-color: rgba(22, 163, 74, 0.12);
+      border-color: rgba(22, 163, 74, 0.35);
+    }
+
+    .verify-mismatch,
+    .verify-not_found,
+    .verify-blocked {
+      color: #dc2626;
+      background-color: rgba(220, 38, 38, 0.12);
+      border-color: rgba(220, 38, 38, 0.35);
+    }
+
+    .verify-unavailable {
+      color: #d97706;
+      background-color: rgba(217, 119, 6, 0.12);
+      border-color: rgba(217, 119, 6, 0.35);
+    }
+
+    .duplicate-banner {
+      display: none;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #d97706;
+      background-color: rgba(217, 119, 6, 0.1);
+      border: 1px solid rgba(217, 119, 6, 0.35);
+      border-radius: 6px;
+      padding: 6px 8px;
+      margin-bottom: 8px;
+    }
+
     .asin-badge-link {
       text-decoration: none;
       display: inline-flex;
@@ -1121,6 +1162,9 @@
         </div>
       </div>
 
+      <!-- Duplicate ASIN warning (same ASIN collected more than once) -->
+      <div id="duplicateBox" class="duplicate-banner"></div>
+
       <!-- Results Live Preview Container -->
       <div id="results" class="results-container"></div>
 
@@ -1148,6 +1192,14 @@
       </div>
 
       <div class="btn-container" id="resultsActions" style="display: none;">
+        <button id="verifyBtn" class="btn btn-outline" title="Open each ASIN's Amazon dp page and check the live title and stock">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+          <span>Verify ASINs</span>
+        </button>
         <button id="copyAsinsBtn" class="btn btn-outline" title="Copy Keywords & ASINs (comma separated)">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -1201,6 +1253,10 @@
     const $ = id => document.getElementById(id);
     let currentScrapeState = null;
     let pollInterval = null;
+    const VERIFY_LABELS = {
+      ok: '✓ dp OK', mismatch: '✕ dp mismatch', unavailable: '⚠ unavailable',
+      not_found: '✕ not found', blocked: '✕ blocked'
+    };
 
     function escapeHtml(str) {
       if (!str) return "";
@@ -1340,19 +1396,40 @@
       const resultsDiv = $('results');
       const blockBox = $('blockBox');
 
-      if (state.isRunning) {
+      if (state.isRunning || state.isVerifying) {
         collectBtn.disabled = true;
         stopBtn.style.display = "inline-flex";
-        if (resultsActions) resultsActions.style.display = "none";
+        const vb = $('verifyBtn');
+        if (vb) vb.disabled = true;
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status)}</span>`;
         if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
       } else {
         collectBtn.disabled = false;
         stopBtn.style.display = "none";
+        const vb = $('verifyBtn');
+        if (vb) vb.disabled = false;
         if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || "Ready to scan...")}</span>`;
         const hasResults = Array.isArray(state.results) && state.results.length > 0;
         if (resultsActions) resultsActions.style.display = hasResults ? "flex" : "none";
+      }
+
+      // Duplicate ASIN warning: same ASIN collected under more than
+      // one keyword (or twice in one group). Allowed across keywords
+      // in a batch, but a defect inside one video's Top 5 — warn.
+      const dupBox = $('duplicateBox');
+      if (dupBox) {
+        const dups = state.duplicateAsins || {};
+        const dupAsins = Object.keys(dups);
+        if (dupAsins.length > 0) {
+          dupBox.style.display = "block";
+          dupBox.innerHTML = "⚠ Duplicate ASIN" + (dupAsins.length > 1 ? "s" : "") + ": " +
+            dupAsins.map(a => `<strong>${escapeHtml(a)}</strong> (${escapeHtml((dups[a] || []).join(', '))})`).join('; ') +
+            " — the same ASIN appears more than once. Remove the extra copy before using a Top 5.";
+        } else {
+          dupBox.style.display = "none";
+          dupBox.innerHTML = "";
+        }
       }
 
       // Amazon block page, styled as an extension card below the results.
@@ -1401,6 +1478,7 @@
                   <span class="asin-badge">${escapeHtml(it.asin)}</span>
                 </a>
                 <span class="sales-badge">🔥 ${escapeHtml(it.salesString || (it.sales > 0 ? it.sales.toLocaleString() + '+ bought' : '0 sales'))}</span>
+                ${it.verify ? `<span class="verify-badge verify-${escapeHtml(it.verify.status)}" title="${escapeHtml(it.verify.reason || it.verify.title || '')}">${VERIFY_LABELS[it.verify.status] || escapeHtml(it.verify.status)}${it.verify.price ? ' · ' + escapeHtml(it.verify.price) : ''}</span>` : ''}
               </div>
               <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
                 <a href="${productUrl}" class="result-product-link product-view-btn" target="_blank" title="View product on Amazon">
@@ -1605,6 +1683,35 @@
         await fetch('/api/stop', { method: 'POST' });
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Stopping scraper...</span>`;
       };
+
+      // Verify ASINs: dp-check every collected ASIN (live title + stock).
+      const verifyBtn = $('verifyBtn');
+      if (verifyBtn) {
+        verifyBtn.onclick = async () => {
+          if (!currentScrapeState || !Array.isArray(currentScrapeState.results) || currentScrapeState.results.length === 0) {
+            showToast("No ASINs to verify!");
+            return;
+          }
+          verifyBtn.disabled = true;
+          statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Starting dp verification...</span>`;
+          try {
+            const res = await fetch('/api/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg())
+            });
+            const data = await res.json();
+            if (!res.ok || (data && data.error)) {
+              statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml((data && data.error) || res.statusText)}</span>`;
+              verifyBtn.disabled = false;
+              return;
+            }
+            if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
+          } catch (err) {
+            statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml(err.message)}</span>`;
+            verifyBtn.disabled = false;
+          }
+        };
+      }
 
       // Copy all keywords & ASINs (comma-separated, one keyword per line).
       if (copyAsinsBtn) {
