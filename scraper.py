@@ -94,13 +94,29 @@ COLLECT_JS = r"""
     else { const h2 = el.querySelector('h2'); if (h2) title = h2.innerText.trim(); }
 
     let price = "N/A";
-    const priceEl = el.querySelector('.a-price .a-offscreen');
-    if (priceEl) price = priceEl.innerText.trim();
-    else {
-      const whole = el.querySelector('.a-price-whole');
-      const frac = el.querySelector('.a-price-fraction');
-      if (whole) price = `$${whole.innerText.trim().replace(/\n/g, "")}.${frac ? frac.innerText.trim() : '00'}`;
+    // Price extraction (fixed 2026-12-03 after live runs showed $ N/A):
+    // .a-offscreen is visually clipped, so innerText can come back empty
+    // in headless Chromium — textContent always carries the price text.
+    // Some card layouts put the price in the .a-price aria-label instead.
+    const priceScope = el.querySelector('[data-cy="price-recipe"]') || el;
+    const priceEl = priceScope.querySelector('.a-price .a-offscreen');
+    if (priceEl) price = (priceEl.textContent || "").trim();
+    if (!price || price === "N/A") {
+      const priceSpan = priceScope.querySelector('.a-price[aria-label]');
+      const aria = priceSpan ? (priceSpan.getAttribute('aria-label') || "") : "";
+      const ariaMatch = aria.match(/\$\s?[\d,]+\.\d{2}/);
+      if (ariaMatch) price = ariaMatch[0].replace(/\s/g, "");
     }
+    if (!price || price === "N/A") {
+      const whole = priceScope.querySelector('.a-price-whole');
+      const frac = priceScope.querySelector('.a-price-fraction');
+      if (whole) price = `$${(whole.textContent || "").trim().replace(/[^0-9,]/g, "")}.${frac ? (frac.textContent || "").trim().replace(/[^0-9]/g, "") || '00' : '00'}`;
+    }
+    if (!price || price === "N/A") {
+      const scopeMatch = (priceScope.textContent || "").match(/\$\s?[\d,]+\.\d{2}/);
+      if (scopeMatch) price = scopeMatch[0].replace(/\s/g, "");
+    }
+    if (!price) price = "N/A";
 
     const ratingEl = el.querySelector('i[class*="a-icon-star"] span.a-icon-alt, span[aria-label*="out of 5 stars"]');
     const ratingText = ratingEl ? (ratingEl.innerText || ratingEl.getAttribute('aria-label')) : "0";
@@ -594,13 +610,41 @@ def is_blocked_page(page_text):
 DP_JS = r"""
 () => {
   const titleEl = document.querySelector('#productTitle');
-  const priceEl = document.querySelector(
-    '#corePriceDisplay_desktop_feature_div .a-offscreen, ' +
-    '#corePrice_feature_div .a-offscreen, .a-price .a-offscreen');
   const availEl = document.querySelector('#availability span, #availability');
+  // Price candidates, most-trusted first (fixed 2026-12-03: a bare
+  // '.a-price .a-offscreen' query grabbed variant / per-unit prices —
+  // e.g. $34.99 shown for a $276.21 machine). Each candidate is tagged:
+  // main = the buy price, list = strikethrough list price,
+  // unit = per-count/per-ounce price. Python picks the first valid main.
+  const candidates = [];
+  const seen = new Set();
+  const push = (el, kind) => {
+    if (!el) return;
+    const text = (el.textContent || '').trim();
+    if (!text || seen.has(text + '|' + kind)) return;
+    seen.add(text + '|' + kind);
+    candidates.push({text, kind});
+  };
+  const classify = (el) => {
+    if (el.closest('.a-text-price')) return 'list';
+    const holder = el.closest('.a-price') || el.parentElement;
+    const ctx = holder ? (holder.textContent || '') : '';
+    if (/\/\s*(count|ounce|oz|fl oz|lb|each|pack)/i.test(ctx)) return 'unit';
+    return 'main';
+  };
+  const scopes = ['#corePriceDisplay_desktop_feature_div',
+                  '#corePrice_feature_div', '#apex_desktop',
+                  '#buybox', '#desktop_buybox'];
+  for (const scopeSel of scopes) {
+    const scope = document.querySelector(scopeSel);
+    if (!scope) continue;
+    push(scope.querySelector('.priceToPay .a-offscreen, .apexPriceToPay .a-offscreen'), 'main');
+    scope.querySelectorAll('.a-price .a-offscreen').forEach(el => push(el, classify(el)));
+  }
+  push(document.querySelector('#price_inside_buybox'), 'main');
   return {
     title: titleEl ? (titleEl.innerText || '').trim() : '',
-    price: priceEl ? (priceEl.innerText || '').trim() : '',
+    price_candidates: candidates,
     availability: availEl ? (availEl.innerText || '').trim() : '',
   };
 }
@@ -632,8 +676,36 @@ def find_duplicate_asins(results):
             if len(kws) > 1}
 
 
+_PRICE_RE = re.compile(r"^\$[\d,]+\.\d{2}$")
+
+
+def pick_dp_price(candidates):
+    """Choose the buy price from DP_JS candidates [{text, kind}].
+
+    First valid "main" price wins; list (strikethrough) and unit
+    (per-count) prices are never chosen. Returns "" when no main
+    price is present — a missing price beats a wrong one (the old
+    whole-page regex fallback grabbed the first $ amount anywhere
+    on the page, e.g. a variant or accessory price).
+    """
+    for want in ("main", "other"):
+        for cand in candidates or []:
+            if isinstance(cand, str):
+                cand = {"text": cand, "kind": "main"}
+            kind = (cand.get("kind") or "main").strip().lower()
+            if want == "main" and kind != "main":
+                continue
+            if want == "other" and kind in ("list", "unit"):
+                continue
+            text = (cand.get("text") or "").strip().replace(" ", "")
+            if _PRICE_RE.match(text):
+                return text
+    return ""
+
+
 def verdict_from_dp(keyword, dp_title, body_text, config=None,
-                    dp_price="", dp_availability=""):
+                    dp_price="", dp_availability="",
+                    dp_price_candidates=None):
     """Judge one dp page. Returns {status, reason, title, price}.
 
     status: ok | mismatch | unavailable | not_found | blocked.
@@ -665,10 +737,10 @@ def verdict_from_dp(keyword, dp_title, body_text, config=None,
         return {"status": "unavailable",
                 "reason": "dp page shows no buyable offer (unavailable)",
                 "title": title, "price": dp_price or ""}
-    price = dp_price or ""
-    if not price:
-        m = re.search(r"\$\s?[\d,]+\.\d{2}", body)
-        price = m.group(0).replace(" ", "") if m else ""
+    if dp_price_candidates is not None:
+        price = pick_dp_price(dp_price_candidates)
+    else:
+        price = pick_dp_price([dp_price] if dp_price else [])
     return {"status": "ok", "reason": "", "title": title, "price": price}
 
 
@@ -753,6 +825,14 @@ class Scraper:
                             except Exception as exc:
                                 load_error = str(exc)[:300]
                             time.sleep(2.5)
+                            try:
+                                page.wait_for_selector(
+                                    "#corePriceDisplay_desktop_feature_div "
+                                    ".a-offscreen, #corePrice_feature_div "
+                                    ".a-offscreen, #productTitle",
+                                    timeout=5000)
+                            except Exception:
+                                pass
                             body_text = ""
                             try:
                                 body_text = page.evaluate(
@@ -775,9 +855,17 @@ class Scraper:
                                     dp = {}
                                 verdict = verdict_from_dp(
                                     keyword, dp.get("title"), body_text,
-                                    config=config, dp_price=dp.get("price"),
+                                    config=config,
+                                    dp_price_candidates=dp.get(
+                                        "price_candidates"),
                                     dp_availability=dp.get("availability"))
                                 item["verify"] = verdict
+                                # Scrape missed the price ($ N/A) but the
+                                # dp page has it: fill the price slot with
+                                # the verified live price.
+                                if verdict.get("price") and \
+                                        (item.get("price") or "N/A") in ("", "N/A"):
+                                    item["price"] = verdict["price"]
                                 counts[verdict["status"]] = \
                                     counts.get(verdict["status"], 0) + 1
                                 if verdict["status"] == "blocked":
