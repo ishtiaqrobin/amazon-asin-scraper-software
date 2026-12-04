@@ -87,8 +87,10 @@ can be queued — each gets its own zip. Each zip row has a delete button (remov
 
 Finished zips can upload straight to Google Drive through the
 Drive API — no Drive for Desktop needed. Multiple Google Cloud
-projects can be connected; when one hits its quota, uploads rotate
-to the next automatically.
+projects can be connected; the primary project uploads first and
+the others stay on standby, taking over only if the primary hits
+its quota or its sign-in fails — so normal uploads all land in one
+folder.
 
 One-time setup per project (Google Cloud Console):
 
@@ -103,7 +105,8 @@ One-time setup per project (Google Cloud Console):
 5. In the Video Inputs tab's **Google Drive Upload** card, press
    **Connect** for the project and finish the Google sign-in once.
 
-Then: set the Drive folder name (default "Video Inputs"), upload
+Then: set the Drive folder name (default "Video Inputs"), pick
+the primary project, upload
 per zip with its upload icon or all at once with **Upload All to
 Drive**, or tick **Auto-upload new zips** to send every new zip
 automatically. Uploaded zips get a ✓ Drive badge; a project that

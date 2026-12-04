@@ -5,9 +5,11 @@ client JSON per Google Cloud project (Desktop app type, downloaded
 from Cloud Console). The first Connect per project runs the loopback
 OAuth flow and saves <name>.token.json beside the client JSON.
 
-Uploads rotate across connected projects: a project that answers
-with a quota error is marked exhausted until the next Pacific
-midnight (Drive quotas reset then) and the next project takes over.
+Uploads are primary-first: the primary project uploads every zip,
+and other connected projects stay on standby. A standby project
+takes over only when the primary hits its quota (marked exhausted
+until the next Pacific midnight, when Drive quotas reset) or its
+sign-in fails, so normal uploads land in one folder.
 Scope is drive.file only — the software can touch just the files
 and folders it creates itself. Note: under drive.file each OAuth
 client sees only its own files, so each project keeps its own
@@ -176,13 +178,28 @@ class DriveUploader:
                         out.append(proj)
         return out
 
-    def projects_status(self):
+    def resolve_primary(self, primary_project=None, projects=None):
+        """The project that uploads first: the configured primary when
+        it is connected, otherwise the first connected project."""
+        if projects is None:
+            projects = [p for p in self._projects() if p.connected]
+        if not projects:
+            return ""
+        if primary_project:
+            for proj in projects:
+                if proj.name == primary_project:
+                    return proj.name
+        return projects[0].name
+
+    def projects_status(self, primary_project=None):
         now = time.time()
+        primary = self.resolve_primary(primary_project)
         out = []
         for proj in self._projects():
             exhausted_until = self._state["exhausted"].get(proj.name, 0)
             out.append({"name": proj.name, "connected": proj.connected,
-                        "exhausted": exhausted_until > now})
+                        "exhausted": exhausted_until > now,
+                        "primary": proj.name == primary})
         return out
 
     def uploads(self):
@@ -321,11 +338,32 @@ class DriveUploader:
             raise _api_error(status, body)
         return json.loads(body.decode()) if body else {}
 
+    def _folder_alive(self, proj, folder_id):
+        """True when the cached folder still exists and is not trashed.
+        A deleted/trashed folder (the user cleaned up a duplicate)
+        must not be reused — the upload would fail on a dead parent."""
+        try:
+            meta = self._api(proj, "GET", f"/files/{folder_id}",
+                             params={"fields": "id,name,mimeType,trashed"})
+        except DriveError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        return (not meta.get("trashed")
+                and meta.get("mimeType")
+                == "application/vnd.google-apps.folder")
+
     def _ensure_folder(self, proj, folder_name):
         cached = self._state["folders"].get(proj.name)
-        if cached and cached.get("name") == folder_name:
-            return cached["id"]
-        q = (f"name = '{folder_name}' and "
+        if cached and cached.get("id"):
+            if self._folder_alive(proj, cached["id"]):
+                if cached.get("name") != folder_name:
+                    cached["name"] = folder_name
+                    self._save_state()
+                return cached["id"]
+            del self._state["folders"][proj.name]
+            self._save_state()
+        q = (f"name = '{folder_name.replace(chr(39), chr(92) + chr(39))}' and "
              f"mimeType = 'application/vnd.google-apps.folder' "
              f"and trashed = false")
         found = self._api(proj, "GET", "/files",
@@ -391,26 +429,30 @@ class DriveUploader:
                 raise _api_error(status, body)
         raise DriveError("Upload ended without a Drive file id.")
 
-    # -- public upload with rotation --------------------------------
-    def upload_file(self, local_path, folder_name="Video Inputs"):
-        """Upload one file, rotating across connected projects on quota
-        errors. Returns {project, file_id, filename}."""
+    # -- public upload, primary-first with standby fallback ----------
+    def upload_file(self, local_path, folder_name="Video Inputs",
+                    primary_project=None):
+        """Upload one file with the primary project. Standby projects
+        take over only when the primary hits its quota or fails, so
+        normal uploads all land in the primary project's folder.
+        Returns {project, file_id, filename, primary, fallback}."""
         filename = os.path.basename(local_path)
+        if not os.path.isfile(local_path):
+            raise DriveError(f"Local zip not found: {filename}")
         projects = [p for p in self._projects() if p.connected]
         if not projects:
             raise DriveError("No Google Drive project is connected yet — "
                              "connect one in the Video Inputs tab.")
+        primary_name = self.resolve_primary(primary_project, projects)
+        primary = next(p for p in projects if p.name == primary_name)
         now = time.time()
-        order = []
-        start = self._state.get("next_index", 0) % len(projects)
-        for i in range(len(projects)):
-            proj = projects[(start + i) % len(projects)]
-            if self._state["exhausted"].get(proj.name, 0) <= now:
-                order.append(proj)
+        order = [p for p in [primary]
+                 + [p for p in projects if p is not primary]
+                 if self._state["exhausted"].get(p.name, 0) <= now]
         if not order:
             raise DriveError("All connected Drive projects hit their "
                              "quota for today — try again tomorrow.")
-        last_error = None
+        errors = []
         for proj in order:
             try:
                 file_id = self._upload_with_project(proj, local_path,
@@ -420,19 +462,25 @@ class DriveUploader:
                     self._state["exhausted"][proj.name] = \
                         _next_pacific_midnight()
                     self._save_state()
-                last_error = exc
+                errors.append(f"{proj.name}: {exc}")
                 continue
+            except DriveError as exc:
+                # Sign-in or API failure on this project — the standby
+                # project may still succeed.
+                errors.append(f"{proj.name}: {exc}")
+                continue
+            fallback = proj.name != primary_name
             with self._lock:
-                idx = projects.index(proj)
-                self._state["next_index"] = (idx + 1) % len(projects)
                 self._state["uploads"][filename] = {
                     "project": proj.name, "file_id": file_id,
-                    "folder": folder_name,
+                    "folder": folder_name, "primary": primary_name,
+                    "fallback": fallback,
                     "uploaded_at": datetime.now().isoformat(
                         timespec="seconds"),
                     "size": os.path.getsize(local_path)}
                 self._save_state()
             return {"project": proj.name, "file_id": file_id,
-                    "filename": filename}
-        raise DriveError(f"All Drive projects hit quota during upload "
-                         f"of {filename}: {last_error}")
+                    "filename": filename, "primary": primary_name,
+                    "fallback": fallback, "errors": errors}
+        raise DriveError(f"Drive upload failed for {filename} on all "
+                         f"available projects: {'; '.join(errors)}")

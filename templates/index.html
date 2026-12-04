@@ -1394,13 +1394,20 @@
             </div>
             <input type="text" id="driveFolderName" value="{{ settings.driveFolderName }}">
           </div>
+          <div class="input-group">
+            <div class="input-label-row">
+              <label for="drivePrimaryProject">Primary project</label>
+              <span class="label-sub">Others stay on standby</span>
+            </div>
+            <select id="drivePrimaryProject" class="shadcn-select"></select>
+          </div>
           <label class="toggle-row" title="Upload each zip to Google Drive as soon as it is created">
             <input type="checkbox" id="driveAutoUpload" {{ 'checked' if settings.driveAutoUpload }}>
             <span>Auto-upload new zips to Drive</span>
           </label>
           <div id="driveProjects"></div>
           <button type="button" class="btn btn-outline" id="driveUploadAllBtn">Upload All to Drive</button>
-          <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the <strong>drive-credentials</strong> folder next to the software, then Connect. Uploads rotate across projects when one hits its quota.</span>
+          <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the <strong>drive-credentials</strong> folder next to the software, then Connect. The primary project uploads first; other connected projects stay on standby and upload only if the primary hits its quota or its sign-in fails.</span>
         </div>
 
         <div class="inputs-list-wrap" id="inputsLogWrap" style="display: none;">
@@ -1590,6 +1597,7 @@
         usLocation: $('usLocation').checked,
         driveFolderName: $('driveFolderName') ? $('driveFolderName').value : 'Video Inputs',
         driveAutoUpload: $('driveAutoUpload') ? $('driveAutoUpload').checked : false,
+        drivePrimaryProject: $('drivePrimaryProject') ? $('drivePrimaryProject').value : '',
         negativeKeywords: $('negativeKeywords').value.trim()
       };
     }
@@ -1891,6 +1899,21 @@
       const box = $('driveProjects');
       if (!box) return;
       const projects = state.driveProjects || [];
+      const sel = $('drivePrimaryProject');
+      if (sel) {
+        const connected = projects.filter(p => p.connected);
+        const names = (connected.length ? connected : projects).map(p => p.name);
+        const current = state.drivePrimaryProject
+          || (projects.find(p => p.primary) || {}).name || names[0] || '';
+        const sig = names.join('|') + '::' + current;
+        if (sel.dataset.sig !== sig) {
+          sel.innerHTML = names.map(n =>
+            `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+          sel.value = current;
+          sel.dataset.sig = sig;
+        }
+        sel.disabled = !names.length;
+      }
       if (!projects.length) {
         box.innerHTML = '<div class="empty-group-note">No Drive project found yet — add an OAuth client JSON to the drive-credentials folder.</div>';
       } else {
@@ -1902,7 +1925,9 @@
               : '<span class="verify-badge verify-not_found">Not connected</span>');
           const btn = p.connected ? '' :
             `<button type="button" class="btn btn-outline drive-connect-btn" data-project="${escapeHtml(p.name)}">Connect</button>`;
-          return `<div class="drive-project-row"><span><strong>${escapeHtml(p.name)}</strong></span><span class="inputs-zip-actions">${badge}${btn}</span></div>`;
+          const primaryBadge = p.primary
+            ? '<span class="verify-badge verify-ok">Primary</span>' : '';
+          return `<div class="drive-project-row"><span><strong>${escapeHtml(p.name)}</strong></span><span class="inputs-zip-actions">${primaryBadge}${badge}${btn}</span></div>`;
         }).join('');
         box.querySelectorAll('.drive-connect-btn').forEach(btn => {
           btn.onclick = async () => {
@@ -2005,7 +2030,8 @@
       const SETTING_FIELD_IDS = ['keyword', 'count', 'strictRelevance', 'strictGender',
         'excludeAccessories', 'excludeSponsored', 'kitchenRelevance', 'showBrowser', 'usLocation',
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
-        'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload'];
+        'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload',
+        'drivePrimaryProject'];
       SETTING_FIELD_IDS.forEach(id => {
         const el = $(id);
         if (!el) return;
