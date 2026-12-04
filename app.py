@@ -36,6 +36,7 @@ DEFAULT_SETTINGS = {
     "showBrowser": False, "usLocation": True,
     "negativeKeywords": "",
     "driveFolderName": "Video Inputs", "driveAutoUpload": False,
+    "drivePrimaryProject": "",
 }
 
 state = {
@@ -46,6 +47,7 @@ state = {
     "isVerifying": False, "duplicateAsins": {},
     "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
     "driveProjects": [], "driveUploads": {}, "driveUploaded": {},
+    "drivePrimaryProject": "",
 }
 lock = threading.Lock()
 worker = None
@@ -155,9 +157,14 @@ uploader = DriveUploader(BASE_DIR, on_progress=_drive_progress)
 
 
 def refresh_drive_state():
+    settings = load_settings()
+    projects = uploader.projects_status(
+        settings.get("drivePrimaryProject") or None)
     with lock:
-        state["driveProjects"] = uploader.projects_status()
+        state["driveProjects"] = projects
         state["driveUploaded"] = uploader.uploads()
+        state["drivePrimaryProject"] = next(
+            (p["name"] for p in projects if p.get("primary")), "")
 
 
 def drive_upload_one(filename):
@@ -171,12 +178,21 @@ def drive_upload_one(filename):
                                            "sent": 0, "total": 0,
                                            "project": ""}
     try:
-        result = uploader.upload_file(path, folder)
+        result = uploader.upload_file(
+            path, folder,
+            primary_project=settings.get("drivePrimaryProject") or None)
         with lock:
             state["driveUploads"][filename] = {
-                "status": "done", "project": result["project"]}
-            state["status"] = (f"Uploaded {filename} to Google Drive "
-                               f"({result['project']}).")
+                "status": "done", "project": result["project"],
+                "fallback": bool(result.get("fallback"))}
+            if result.get("fallback"):
+                state["status"] = (
+                    f"Uploaded {filename} to Google Drive via standby "
+                    f"project {result['project']} (primary "
+                    f"{result.get('primary')} unavailable).")
+            else:
+                state["status"] = (f"Uploaded {filename} to Google Drive "
+                                   f"({result['project']}).")
     except DriveError as exc:
         with lock:
             state["driveUploads"][filename] = {"status": "failed",
@@ -436,6 +452,9 @@ def api_drive_status():
             "uploads": state["driveUploads"],
             "folderName": settings.get("driveFolderName", "Video Inputs"),
             "autoUpload": bool(settings.get("driveAutoUpload", False)),
+            "primaryProject": state["drivePrimaryProject"],
+            "configuredPrimaryProject":
+                settings.get("drivePrimaryProject", ""),
         })
 
 
