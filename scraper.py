@@ -223,7 +223,9 @@ _KITCHEN_WORDS = {
     "frying", "roasting", "steamer", "brewer", "grinder", "press", "scale",
     "timer", "scoop", "carafe", "decanter", "tumbler", "goblet", "cutlery",
     "crockery", "meal", "prep", "waffle", "crepe", "tortilla", "omelet",
-    "egg", "pancake",
+    "egg", "pancake", "tagine", "kamado", "churro", "slushie", "pizzelle",
+    "creamer", "broiler", "turntable", "dispenser", "shaker", "fondue",
+    "raclette", "wok", "steamer", "poacher", "mold", "mould",
 }
 
 # Product-type words, used to find where the main product is named in a
@@ -310,6 +312,142 @@ _TYPE_SYNONYMS = [
     (["saucepan"], ["sauce pan"]),
     (["sauce", "pan"], ["saucepan"]),
 ]
+
+
+# ---------------------------------------------------------------------------
+# Kitchen relevance scoring (Dec 2026 fix, driven by real collection
+# failures: egg cookers collected for "Egg Bite Maker", a popcorn maker
+# for "Cake Pop Maker", a spice blend for "Tagine").
+#
+# The old strict check matched keyword tokens by loose stem PREFIX, so
+# "pop" matched "popcorn" and any title mentioning the category word
+# passed. The scoring below instead requires:
+#   * every DISTINCTIVE keyword token (all but the head noun) present as
+#     a whole stemmed word — "bite" must appear for "Egg Bite Maker";
+#   * a category signal for the head noun ("maker" -> maker/machine/
+#     press/cooker...; "bowl" -> bowl only, so sugar dispensers fail);
+#   * no consumable borrowing the keyword (seasoning/sauce/fire
+#     starters are never the product);
+#   * no accessory-only title (bags/tips/stand without a real maker
+#     signal).
+# Score: 3 = exact keyword phrase, 2 = strong, 1 = weak, 0 = mismatch.
+# Kitchen keywords accept score >= 2 only.
+# ---------------------------------------------------------------------------
+_KITCHEN_HEAD_SIGNALS = {
+    "maker": {"maker", "machine", "press", "cooker", "gun", "kit"},
+    "bowl": {"bowl"},
+    "pan": {"pan", "skillet"},
+    "grill": {"grill", "griddle"},
+    "mill": {"mill", "grinder"},
+    "pitcher": {"pitcher", "jug"},
+    "turntable": {"turntable", "stand"},
+    "fryer": {"fryer"},
+    "tagine": {"pot", "cooker", "cookware", "dutch", "cast", "enameled", "clay"},
+    "set": {"set", "kit", "pack"},
+    "skillet": {"skillet", "pan"},
+    "saucepan": {"saucepan", "pan"},
+}
+# Material words are judged by the material rule in _kitchen_check (a
+# title naming no material passes), so they are never distinctive-token
+# requirements: "cast iron skillet" must still accept "Lodge Skillet".
+_MATERIAL_TOKENS = {"stainless", "steel", "cast", "iron", "ceramic",
+                    "silicone", "glass", "copper", "aluminum", "aluminium",
+                    "nonstick", "wood", "wooden", "bamboo", "marble",
+                    "plastic"}
+_KITCHEN_CONSUMABLES = {"seasoning", "sauce", "spice", "blend", "cubes",
+                        "starters", "paraffin", "wax", "powder", "rub",
+                        "marinade", "mix"}
+_KITCHEN_ACCESSORY_CAP = {"bags", "tips", "stand", "holder", "replacement",
+                          "refill", "liners", "sheets", "covers", "case",
+                          "rack", "organizer"}
+# Distinctive-token synonyms: keyword token -> title tokens that satisfy it.
+_KITCHEN_DISTINCTIVE_SYNONYMS = {
+    "creamer": {"creamer", "frothing"},
+    "frying": {"frying", "skillet"},
+}
+
+
+def _stem_token(word):
+    w = word.lower()
+    if len(w) > 3 and w.endswith("s"):
+        w = w[:-1]
+    if len(w) > 4 and w.endswith("e"):
+        w = w[:-1]
+    return w
+
+
+def _stemmed_tokens(text):
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return [_stem_token(w) for w in words if w not in _STOP_WORDS and len(w) > 2]
+
+
+def kitchen_relevance_score(keyword, title):
+    """Score a kitchen title against a keyword. Returns (score, reason).
+
+    score >= 2 is a real match. Reasons name the exact failure so the
+    UI / Verify badges can show why a product was filtered out.
+    """
+    kw_pairs = [(w, _stem_token(w)) for w in re.findall(r"[a-z0-9]+", (keyword or "").lower())
+                if w not in _STOP_WORDS and len(w) > 2]
+    kw_tokens = [s for _, s in kw_pairs]
+    kw_raw = {s: w for w, s in kw_pairs}
+    t_tokens = set(_stemmed_tokens(title))
+    t_text = " ".join(_stemmed_tokens(title))
+    if not kw_tokens:
+        return 0, "Empty keyword"
+    head = kw_tokens[-1]
+    if len(kw_tokens) > 1:
+        distinctive = [t for t in kw_tokens[:-1]
+                       if t not in {_stem_token(m) for m in _MATERIAL_TOKENS}]
+    else:
+        distinctive = kw_tokens
+    signals = {_stem_token(s) for s in _KITCHEN_HEAD_SIGNALS.get(head, {head})}
+    strong_signals = signals - {"kit"}
+    # Consumables borrowing the keyword are never the product itself.
+    consumable_hit = t_tokens & {_stem_token(c) for c in _KITCHEN_CONSUMABLES}
+    if consumable_hit and not (set(kw_tokens) & consumable_hit):
+        hit = sorted(consumable_hit)[0]
+        raw_hit = next((w for w in re.findall(r"[a-z0-9]+", (title or "").lower())
+                        if _stem_token(w) == hit), hit)
+        return 1, f"Consumable, not the product: {raw_hit}"
+    has_signal = bool(t_tokens & signals)
+    has_strong_signal = bool(t_tokens & strong_signals)
+    has_accessory = bool(t_tokens & {_stem_token(a) for a in _KITCHEN_ACCESSORY_CAP})
+
+    def distinctive_ok(token):
+        if token in t_tokens:
+            return True
+        synonyms = _KITCHEN_DISTINCTIVE_SYNONYMS.get(token, set())
+        return bool(t_tokens & {_stem_token(s) for s in synonyms})
+
+    # Single-token keywords ("Tagine") must name the product early in
+    # the title — a pan set whose 200-character title tail mentions
+    # "tagine" once is not a tagine.
+    if len(kw_tokens) == 1:
+        ordered = _stemmed_tokens(title)
+        if kw_tokens[0] in ordered and ordered.index(kw_tokens[0]) > 9:
+            return 1, "Keyword buried in title tail, not the main product"
+    phrase = " ".join(kw_tokens)
+    if phrase in t_text and not (has_accessory and not has_strong_signal):
+        if len(kw_tokens) == 1 and not has_signal:
+            return 1, "Keyword mentioned but no category signal"
+        return 3, ""
+    missing = [t for t in distinctive if not distinctive_ok(t)]
+    if len(kw_tokens) == 1 and has_signal:
+        missing = []  # single-token keyword: the category signal satisfies it
+    if not missing and has_signal:
+        if has_accessory and not has_strong_signal:
+            return 1, "Accessory for the keyword, not the product itself"
+        return 2, ""
+    if missing:
+        return 1, f'Keyword token missing: "{kw_raw.get(missing[0], missing[0])}"'
+    return 1, f"Missing product type: {kw_raw.get(head, head)}"
+
+
+def title_signature(title):
+    """First five stemmed title tokens — duplicate listings of the same
+    product (colour/size variants under different ASINs) share one."""
+    return " ".join(_stemmed_tokens(title)[:5])
 
 
 def _find_materials(text):
@@ -450,6 +588,9 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
         valid, reason = _kitchen_check(keyword, lower_title)
         if not valid:
             return False, reason
+        score, reason = kitchen_relevance_score(keyword, title)
+        if score < 2:
+            return False, reason
 
     # 3. Strict gender match
     if strict_gender:
@@ -474,8 +615,11 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
             if title_male and not title_female:
                 return False, "Gender mismatch: Male only product"
 
-    # 4. Strict keyword relevance
-    if strict_relevance:
+    # 4. Strict keyword relevance. Kitchen keywords are judged by
+    # kitchen_relevance_score above (distinctive tokens + category
+    # signal); the generic token loop below would only re-add the
+    # loose stem-prefix matching that let "popcorn" pass for "pop".
+    if strict_relevance and not (kitchen_relevance and _is_kitchen_keyword(lower_kw)):
         has_accessory_in_kw = any(w in lower_kw for w in _ACCESSORY_WORDS)
         raw_tokens = [t for t in re.sub(r"[^a-z0-9\s]", " ", lower_kw).split()
                       if len(t) > 1 and t not in _STOP_WORDS and t not in _GENDER_WORDS]
@@ -525,7 +669,8 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
                 if not re.search(r"\btrek(king|s)?\b", lower_title, re.I):
                     return False, "Missing required activity: trekking"
                 continue
-            if not re.search(r"\b" + re.escape(stem), lower_title, re.I):
+            if not re.search(r"\b" + re.escape(stem) +
+                             r"(?:s|es|ing|ed|er|ers|ly)?\b", lower_title, re.I):
                 return False, f'Keyword token missing: "{token}"'
 
     return True, ""
@@ -1484,6 +1629,9 @@ class Scraper:
                         if self.cancelled:
                             break
                         seen, candidates, skipped, raw_found = set(), [], 0, 0
+                        kitchen_relevance_on = bool(
+                            config.get("kitchenRelevance", True)) and _is_kitchen_keyword(
+                            keyword.lower().strip())
                         max_pages = min(15, max(3, math.ceil(count / 3)))
                         page_no = 1
                         self._set(currentKeyword=keyword, page=page_no,
@@ -1562,6 +1710,9 @@ class Scraper:
                                         continue
                                     if config.get("maxPrice", 0) > 0 and pval > config["maxPrice"]:
                                         continue
+                                    if kitchen_relevance_on:
+                                        item["relevanceScore"], _ = kitchen_relevance_score(
+                                            keyword, item.get("title") or "")
                                     seen.add(asin)
                                     candidates.append(item)
                                 if len(candidates) >= max(count * 3, 25):
@@ -1579,7 +1730,20 @@ class Scraper:
                                 self._set(isRunning=False)
                             break
                         if candidates:
-                            candidates.sort(key=lambda b: (-b.get("sales", 0),
+                            # Drop duplicate listings of the same product
+                            # (same title signature, different ASIN) so a
+                            # Top-5 never carries the same pot twice.
+                            deduped, sig_seen = [], set()
+                            for cand in candidates:
+                                sig = title_signature(cand.get("title") or "")
+                                if sig and sig in sig_seen:
+                                    skipped += 1
+                                    continue
+                                sig_seen.add(sig)
+                                deduped.append(cand)
+                            candidates = deduped
+                            candidates.sort(key=lambda b: (-b.get("relevanceScore", 2),
+                                                         -b.get("sales", 0),
                                                          -b.get("reviewCount", 0),
                                                          -b.get("rating", 0)))
                             top = candidates[:count]

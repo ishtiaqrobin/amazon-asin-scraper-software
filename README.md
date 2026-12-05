@@ -197,14 +197,28 @@ rejected for an attribute the keyword does not mention:
    and title state a value for the _same_ unit and the values
    differ (e.g. "12 inch skillet" vs a "10 Inch" title). No value
    on either side means no rejection.
+5. **Distinctive-token scoring** (Dec 2026) — a kitchen title must
+   contain every distinctive keyword token (all but the head noun)
+   as a whole word, plus a category signal for the head noun:
+   "Egg Bite Maker" requires "bite" (egg cookers are rejected),
+   "Sugar Bowl" requires "bowl" (dispensers are rejected), and
+   "pop" no longer matches "popcorn". Consumables borrowing the
+   keyword (spice blends, sauces, fire starters) and accessory-only
+   titles (piping bags, cake-pop stands) are rejected; a
+   single-token keyword ("Tagine") must name the product early in
+   the title, not in a long title's tail. Material words are exempt
+   from the distinctive requirement (rule 1 judges them). Results
+   rank strong matches (exact phrase) above weaker ones, and
+   duplicate listings of the same product (same title, different
+   ASIN) are collected only once.
 
 Honest limit: this is **title-based matching, not a guarantee**.
 It catches the common wrong-material / wrong-type / wrong-size
 titles, but it cannot see the detail page, the real specs, or
 whether the item is in stock. Verify ASINs before publishing,
 as always. Unit tests: `venv/bin/python test_run.py
---relevance-tests` (19 cases, material / type / size / accessory /
-flag-off / shoe regressions).
+--relevance-tests` (39 cases, material / type / size / accessory /
+distinctive-token / consumable / flag-off / shoe regressions).
 
 ## Requirements
 
