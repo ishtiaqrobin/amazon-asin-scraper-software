@@ -18,7 +18,8 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drive_upload import DriveError, DriveUploader  # noqa: E402
 from scraper import (  # noqa: E402
-    Scraper, build_csv, build_info_txt, check_relevance,
+    Scraper, build_csv, build_info_txt, build_products_json,
+    build_youtube_draft, check_relevance, gate_decision,
     clean_info_sections, copy_text, find_duplicate_asins, pick_image_urls,
     pick_video_url, slugify, verdict_from_dp)
 
@@ -72,6 +73,47 @@ RELEVANCE_CASES = [
      {}, True, "shoe regression pass"),
     ("walking shoes for men", "Women's Running Shoes",
      {}, False, "shoe regression gender reject"),
+    # --- Dec 2026 relevance-fix regressions (real collection failures) ---
+    ("Egg Bite Maker", "Dash Rapid Egg Cooker, Hard Boiled & Poached, Black",
+     {}, False, "egg cooker is not an egg bite maker"),
+    ("Egg Bite Maker", "Hamilton Beach Breakfast Sandwich Maker with Egg Cooker Ring",
+     {}, False, "sandwich maker is not an egg bite maker"),
+    ("Cake Pop Maker", "Dash Fresh Pop Popcorn Maker, Electric Hot Air Popper",
+     {}, False, "popcorn does not satisfy pop"),
+    ("Cake Pop Maker", "Babycakes Mini Cake Pop Maker Machine & Mold",
+     {}, True, "real cake pop maker passes"),
+    ("Cake Pop Maker", "2 Pack Cake Pop Stand with Sticks Kit",
+     {}, False, "cake pop stand is an accessory"),
+    ("Tagine", "Sadaf Ras El Hanout Seasoning - Moroccan Blend of Spices for Tagine",
+     {}, False, "spice blend is not a tagine"),
+    ("Tagine", "Mina Tagine Golden Ginger Saffron Cooking Sauce",
+     {}, False, "sauce is not a tagine"),
+    ("Tagine", "Kook Moroccan Tagine, Enameled Cast Iron Cooking Pot, 3.3 Qt",
+     {}, True, "real tagine pot passes"),
+    ("Kamado Grill", "Kamado Joe Pure Paraffin Wax Cube Fire Starters for Grill",
+     {}, False, "fire starters are not a kamado grill"),
+    ("Kamado Grill", "Char-Griller AKORN 20-Inch Kamado Charcoal Grill and Smoker",
+     {}, True, "real kamado grill passes"),
+    ("Sugar Bowl", "OXO Good Grips Sugar Dispenser",
+     {}, False, "dispenser is not a sugar bowl"),
+    ("Sugar Bowl", "Glass Sugar Bowl with Lid, 8 oz",
+     {}, True, "real sugar bowl passes"),
+    ("Churro Maker", "3Pcs Churro Piping Bags and Tips Set, Stainless Steel Icing Tips",
+     {}, False, "piping bags are not a churro maker"),
+    ("Creamer Pitcher", "Milk Frothing Pitcher, 600ml Stainless Steel",
+     {}, True, "frothing pitcher satisfies creamer pitcher"),
+    ("Broiler Pan", "GoodCook Nonstick Baking Sheet Set, 3-Piece",
+     {}, False, "baking sheet is not a broiler pan"),
+    ("Cake Turntable", "Kootek 158 Cake Decorating Kit Baking Supplies",
+     {}, False, "decorating kit is not a turntable"),
+    ("Turkey Fryer", "RAPICCA BBQ Grill Gloves for Men, Heat Resistant",
+     {}, False, "gloves are not a turkey fryer"),
+    ("Slushie Maker", "Ninja CREAMi 7-in-1 Ice Cream Maker",
+     {}, False, "ice cream maker is not a slushie maker"),
+    ("Pizzelle Maker", "Cuisinart Waffle Maker, 5-Setting Browning Control",
+     {}, False, "waffle maker is not a pizzelle maker"),
+    ("Tagine", "Titanium Pans for Cooking | 8 Pcs Titanium Hammered Pro frying Pans with Lid | Non-Toxic Tagine | PFAS Free Cookware",
+     {}, False, "keyword buried in title tail reject"),
 ]
 
 
@@ -232,6 +274,16 @@ FIXTURE_DP_BULLETS = """<!DOCTYPE html><html><body>
 </body></html>"""
 
 
+FIXTURE_DP_UNAVAILABLE = """<!DOCTYPE html><html><body>
+<span id="productTitle">Fixture Liners Disposable 100 Count</span>
+<div id="availability"><span>Currently unavailable. We don't know when or if this item will be back in stock.</span></div>
+<div id="feature-bullets"><ul>
+<li><span class="a-list-item">Disposable liners for easy cleanup</span></li>
+</ul></div>
+<script>var d = {"hiRes":"{base}/img9.jpg"};</script>
+</body></html>"""
+
+
 def _fixture_server():
     import http.server
     import socketserver
@@ -244,6 +296,9 @@ def _fixture_server():
             base = f"http://127.0.0.1:{self.server.server_address[1]}"
             if self.path.startswith("/dp/B0TEST0001"):
                 body = FIXTURE_DP_FULL.replace("{base}", base).encode()
+                ctype = "text/html"
+            elif self.path.startswith("/dp/B0TEST0003"):
+                body = FIXTURE_DP_UNAVAILABLE.replace("{base}", base).encode()
                 ctype = "text/html"
             elif self.path.startswith("/dp/B0TEST0002"):
                 body = FIXTURE_DP_BULLETS.replace("{base}", base).encode()
@@ -312,6 +367,25 @@ def run_inputs_tests():
           and "- b1" in txt and "Sheet Count\t150" in txt
           and "Price (optional, with date):\n" in txt, txt[:200])
 
+    check("gate ok allows", gate_decision("ok") == (True, ""))
+    check("gate unavailable blocks", gate_decision("unavailable")[0] is False)
+    check("gate override allows",
+          gate_decision("mismatch", override=True)[0] is True)
+    pj = build_products_json("Test Keyword", [{
+        "asin": "B0TEST0001", "title": "T", "about": ["b1"],
+        "info_sections": secs, "images": ["B0TEST0001_img_0.jpg"],
+        "video": True, "verify": {"status": "ok", "price": "$9.99"}}])
+    check("products.json shape",
+          pj["keyword"] == "Test Keyword"
+          and pj["products"][0]["specs"] == {"Sheet Count": "150"}
+          and pj["products"][0]["verify"]["status"] == "ok"
+          and pj["products"][0]["images"] == ["B0TEST0001_img_0.jpg"],
+          repr(pj))
+    yd = build_youtube_draft("Test Keyword", [{"asin": "B0TEST0001", "title": "T"}])
+    check("youtube-draft shape",
+          yd["chapters"] is None and "test keyword" in yd["tags"]
+          and yd["products"][0]["asin"] == "B0TEST0001", repr(yd))
+
     # End-to-end fixture run against the local server.
     srv = _fixture_server()
     port = srv.server_address[1]
@@ -329,7 +403,7 @@ def run_inputs_tests():
     scraper.download_inputs({
         "jobs": [{"keyword": "Fixture Liners",
                   "asins": ["B0TEST0001", "B0TEST0002"]}],
-        "showBrowser": False, "usLocation": False,
+        "showBrowser": False, "usLocation": False, "verifyGate": False,
         "dp_url_template": f"http://127.0.0.1:{port}/dp/{{asin}}"})
     srv.shutdown()
     check("e2e finished", state.get("isDownloadingInputs") is False,
@@ -360,6 +434,118 @@ def run_inputs_tests():
           and prog.get("B0TEST0001", {}).get("steps", {}).get("images") == 3
           and prog.get("B0TEST0002", {}).get("steps", {}).get("info") is True,
           repr(prog))
+    # Verify-gate e2e: B0TEST0003 is unavailable -> excluded; override lets it in.
+    srv = _fixture_server()
+    port = srv.server_address[1]
+    for path in (slug_dir, zip_path):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+    scraper.download_inputs({
+        "jobs": [{"keyword": "Fixture Liners",
+                  "asins": ["B0TEST0003"]}],
+        "showBrowser": False, "usLocation": False,
+        "dp_url_template": f"http://127.0.0.1:{port}/dp/{{asin}}"})
+    names = []
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+    prog = {p["asin"]: p for p in state.get("inputsProgress") or []}
+    check("gate excludes unavailable ASIN",
+          not any("B0TEST0003" in n for n in names)
+          and prog.get("B0TEST0003", {}).get("status") == "skipped",
+          repr(names))
+    scraper.download_inputs({
+        "jobs": [{"keyword": "Fixture Liners",
+                  "asins": ["B0TEST0003"]}],
+        "showBrowser": False, "usLocation": False,
+        "verifyGateOverride": True,
+        "dp_url_template": f"http://127.0.0.1:{port}/dp/{{asin}}"})
+    srv.shutdown()
+    names = []
+    pj = {}
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            if "fixture-liners/products.json" in names:
+                pj = json.loads(zf.read("fixture-liners/products.json"))
+    check("gate override includes ASIN + products.json",
+          any("B0TEST0003_img_0" in n for n in names)
+          and pj.get("products", [{}])[0].get("verify", {}).get("status") == "unavailable",
+          repr(names))
+
+    # Stop responsiveness: chunked video download + cancel between images.
+    class _FakeResp:
+        def __init__(self, status, body):
+            self.status, self._body = status, body
+        def body(self):
+            return self._body
+    blob = b"v" * 10000
+    class _FakeReq:
+        def __init__(self, cancel_after=None):
+            self.calls, self.cancel_after = 0, cancel_after
+        def get(self, url, headers=None, timeout=None):
+            self.calls += 1
+            if self.cancel_after and self.calls > self.cancel_after:
+                scraper.cancelled = True
+            rng = (headers or {}).get("Range", "")
+            start = int(rng.split("=")[1].split("-")[0]) if rng else 0
+            end = int(rng.split("-")[1]) if rng else len(blob) - 1
+            if start >= len(blob):
+                return _FakeResp(416, b"")
+            return _FakeResp(206, blob[start:end + 1])
+    class _FakeCtx:
+        def __init__(self, req):
+            self.request = req
+    dest = os.path.join(outputs, "chunk-test.mp4")
+    scraper.cancelled = False
+    ok = scraper._download_file_chunked(_FakeCtx(_FakeReq()), "http://x/v.mp4",
+                                        dest, chunk_size=3000)
+    check("chunked download assembles file",
+          ok and os.path.getsize(dest) == len(blob))
+    scraper.cancelled = False
+    ok = scraper._download_file_chunked(
+        _FakeCtx(_FakeReq(cancel_after=1)), "http://x/v.mp4", dest,
+        chunk_size=3000)
+    check("chunked download stops on cancel",
+          ok is False and not os.path.exists(dest))
+    scraper.cancelled = False
+
+    # Cancel between images: partial product is kept, entry is stopped.
+    srv = _fixture_server()
+    port = srv.server_address[1]
+    for path in (slug_dir, zip_path):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+    orig_dl = scraper._download_file
+    calls = {"n": 0}
+    def _dl_then_cancel(context, url, dest, timeout_ms=60000):
+        ok = orig_dl(context, url, dest, timeout_ms=timeout_ms)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            scraper.cancelled = True
+        return ok
+    scraper._download_file = _dl_then_cancel
+    scraper.download_inputs({
+        "jobs": [{"keyword": "Fixture Liners", "asins": ["B0TEST0001"]}],
+        "showBrowser": False, "usLocation": False, "verifyGate": False,
+        "dp_url_template": f"http://127.0.0.1:{port}/dp/{{asin}}"})
+    scraper._download_file = orig_dl
+    srv.shutdown()
+    prog = {p["asin"]: p for p in state.get("inputsProgress") or []}
+    names = []
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+    check("stop mid-images keeps partial product",
+          prog.get("B0TEST0001", {}).get("status") == "stopped"
+          and "fixture-liners/B0TEST0001/B0TEST0001_img_0.jpg" in names
+          and "fixture-liners/B0TEST0001/B0TEST0001_img_1.jpg" not in names,
+          repr(names))
+
     # Delete endpoints via the Flask test client.
     import app as app_module
     client = app_module.app.test_client()
@@ -383,6 +569,16 @@ def run_inputs_tests():
     os.makedirs(os.path.join(outputs, "kw2"), exist_ok=True)
     with open(os.path.join(outputs, "kw2.zip"), "wb") as f:
         f.write(b"zip")
+    # Settings persistence: gate toggles must round-trip through
+    # POST /api/settings (regression: cfg() once omitted them).
+    r = client.post("/api/settings",
+                    json={"verifyGate": False, "verifyGateOverride": True})
+    saved = app_module.load_settings()
+    check("gate settings persist",
+          r.status_code == 200 and saved.get("verifyGate") is False
+          and saved.get("verifyGateOverride") is True, repr(saved))
+    client.post("/api/settings",
+                json={"verifyGate": True, "verifyGateOverride": False})
     r = client.post("/api/clear-inputs-files")
     check("clear all files",
           r.status_code == 200 and os.listdir(outputs) == [],
@@ -417,6 +613,7 @@ def run_drive_tests():
 
     quota_projects = {"proj-a"}
     sessions, folders = {}, {}
+    folder_counter, trashed_ids = {}, set()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -455,8 +652,10 @@ def run_drive_tests():
             if self._proj() in quota_projects:
                 return self._quota()
             if path == "/drive/v3/files":
-                folders[self._proj()] = f"folder-{self._proj()}"
-                return self._send(200, {"id": folders[self._proj()]})
+                proj = self._proj()
+                folder_counter[proj] = folder_counter.get(proj, 0) + 1
+                folders[proj] = f"folder-{proj}-{folder_counter[proj]}"
+                return self._send(200, {"id": folders[proj]})
             if path == "/upload/drive/v3/files":
                 sid = f"sess-{len(sessions)}"
                 sessions[sid] = {"got": 0, "proj": self._proj()}
@@ -467,12 +666,30 @@ def run_drive_tests():
             return self._send(404, {})
 
         def do_GET(self):
-            if urllib.parse.urlparse(self.path).path == "/drive/v3/files":
+            path = urllib.parse.urlparse(self.path).path
+            if path == "/drive/v3/files":
                 if self._proj() in quota_projects:
                     return self._quota()
                 fid = folders.get(self._proj())
-                return self._send(200, {"files": [{"id": fid}] if fid
+                alive = fid and fid not in trashed_ids
+                return self._send(200, {"files": [{"id": fid}] if alive
                                         else []})
+            if path.startswith("/drive/v3/files/"):
+                if self._proj() in quota_projects:
+                    return self._quota()
+                fid = path.rsplit("/", 1)[-1]
+                if fid in trashed_ids:
+                    return self._send(200, {
+                        "id": fid, "trashed": True,
+                        "mimeType":
+                            "application/vnd.google-apps.folder"})
+                if fid in folders.values():
+                    return self._send(200, {
+                        "id": fid, "name": "Video Inputs",
+                        "trashed": False,
+                        "mimeType":
+                            "application/vnd.google-apps.folder"})
+                return self._send(404, {"error": {"message": "nf"}})
             return self._send(404, {})
 
         def do_PUT(self):
@@ -505,15 +722,17 @@ def run_drive_tests():
         tmp, on_progress=lambda f, s_, t, p: progress.append((s_, t)),
         token_url=f"{base}/token", api_base=f"{base}/drive/v3",
         upload_base=f"{base}/upload/drive/v3")
-    check("projects connected",
+    check("projects connected, proj-a primary",
           [p["name"] for p in up.projects_status()] == ["proj-a", "proj-b"]
-          and all(p["connected"] for p in up.projects_status()))
+          and all(p["connected"] for p in up.projects_status())
+          and up.projects_status()[0]["primary"])
     zip_path = os.path.join(tmp, "kw.zip")
     with open(zip_path, "wb") as f:
         f.write(b"z" * (9 * 1024 * 1024))
     res = up.upload_file(zip_path, "Video Inputs")
-    check("rotation past quota project",
-          res["project"] == "proj-b" and res["file_id"] == "file-proj-b",
+    check("standby fallback past quota primary",
+          res["project"] == "proj-b" and res["file_id"] == "file-proj-b"
+          and res["fallback"] and res["primary"] == "proj-a",
           repr(res))
     check("resumable progress complete",
           progress and progress[-1][0] == progress[-1][1])
@@ -522,6 +741,32 @@ def run_drive_tests():
           st["proj-a"]["exhausted"] and not st["proj-b"]["exhausted"])
     check("upload recorded",
           up.uploads().get("kw.zip", {}).get("project") == "proj-b")
+    # Primary-first: quota cleared -> consecutive uploads stay on the
+    # primary project instead of alternating to the standby.
+    quota_projects.discard("proj-a")
+    up._state["exhausted"] = {}
+    b_folder_before = folders.get("proj-b")
+    res = up.upload_file(zip_path, "Video Inputs")
+    res2 = up.upload_file(zip_path, "Video Inputs")
+    check("primary-first: no alternation",
+          res["project"] == "proj-a" and res2["project"] == "proj-a"
+          and not res2["fallback"], repr((res, res2)))
+    check("standby folder untouched",
+          folders.get("proj-b") == b_folder_before)
+    res = up.upload_file(zip_path, "Video Inputs",
+                         primary_project="proj-b")
+    check("configured primary honoured",
+          res["project"] == "proj-b" and res["primary"] == "proj-b"
+          and not res["fallback"], repr(res))
+    # Stale folder cache: primary folder trashed in Drive (user
+    # cleaned up a duplicate) -> verify, drop cache, recreate.
+    old_a = folders["proj-a"]
+    trashed_ids.add(old_a)
+    res = up.upload_file(zip_path, "Video Inputs")
+    check("trashed cached folder recreated",
+          res["project"] == "proj-a" and folders["proj-a"] != old_a,
+          repr(folders))
+    quota_projects.add("proj-a")
     quota_projects.add("proj-b")
     up._state["exhausted"] = {}
     up._state["folders"] = {}
