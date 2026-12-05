@@ -10,6 +10,7 @@ Then open http://127.0.0.1:7504 in a browser.
 
 import json
 import os
+import queue as _queue
 import re
 import shutil
 import subprocess
@@ -19,7 +20,7 @@ import webbrowser
 from flask import (Flask, jsonify, render_template, request, Response,
                    send_from_directory)
 
-from drive_upload import DriveError, DriveUploader
+from drive_upload import DriveError, DriveUploader, UploadCancelled
 from scraper import Scraper, build_csv, copy_text, find_duplicate_asins
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +39,7 @@ DEFAULT_SETTINGS = {
     "driveFolderName": "Video Inputs", "driveAutoUpload": False,
     "verifyGate": True, "verifyGateOverride": False,
     "drivePrimaryProject": "",
+    "inputJobs": [],
 }
 
 state = {
@@ -48,7 +50,7 @@ state = {
     "isVerifying": False, "duplicateAsins": {},
     "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
     "driveProjects": [], "driveUploads": {}, "driveUploaded": {},
-    "drivePrimaryProject": "",
+    "drivePrimaryProject": "", "driveStatus": "",
 }
 lock = threading.Lock()
 worker = None
@@ -90,6 +92,44 @@ _SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
                   "verifyGateOverride")
 
 
+def _sanitize_input_jobs(value):
+    """Selected Video Inputs jobs: [{keyword, asins: [{asin, checked}]}].
+
+    Malformed entries are dropped, duplicate keywords/ASINs removed
+    and sizes capped, so settings.json stays small and loadable no
+    matter what the UI (or anything else) posts."""
+    jobs = []
+    seen_keywords = set()
+    if not isinstance(value, list):
+        return jobs
+    for item in value[:100]:
+        if not isinstance(item, dict):
+            continue
+        keyword = str(item.get("keyword") or "").strip()[:200]
+        if not keyword or keyword in seen_keywords:
+            continue
+        asins = []
+        seen_asins = set()
+        raw_asins = item.get("asins")
+        if isinstance(raw_asins, list):
+            for entry in raw_asins[:50]:
+                if isinstance(entry, dict):
+                    asin = str(entry.get("asin") or "").strip()[:20]
+                    checked = bool(entry.get("checked"))
+                else:
+                    asin = str(entry or "").strip()[:20]
+                    checked = True
+                if not asin or asin in seen_asins:
+                    continue
+                seen_asins.add(asin)
+                asins.append({"asin": asin, "checked": checked})
+        if not asins:
+            continue
+        seen_keywords.add(keyword)
+        jobs.append({"keyword": keyword, "asins": asins})
+    return jobs
+
+
 def sanitize_settings(data):
     """Keep only known DEFAULT_SETTINGS keys, coerced to their types.
     Unknown keys and unparseable values are dropped, never crash."""
@@ -104,6 +144,8 @@ def sanitize_settings(data):
                 continue
         elif key in _SETTINGS_BOOL:
             out[key] = bool(value)
+        elif key == "inputJobs":
+            out[key] = _sanitize_input_jobs(value)
         else:  # keyword, negativeKeywords: strings
             out[key] = "" if value is None else str(value)
     if "count" in out:
@@ -169,48 +211,264 @@ def refresh_drive_state():
             (p["name"] for p in projects if p.get("primary")), "")
 
 
+# -- Drive upload queue -------------------------------------------------
+# One worker thread uploads zips one at a time, each from a snapshot
+# copy, so a re-download can atomically replace a zip without
+# corrupting an in-flight upload and the same zip can never upload
+# twice at once. Uploads are cancellable between chunks.
+_upload_queue = _queue.Queue()
+_upload_lock = threading.Lock()
+_upload_active = {}       # filename -> {"cancel": bool}
+_upload_queued = set()
+_upload_cancelled = set()
+_upload_worker_started = False
+
+
+def _upload_is_current(filename):
+    """True when Drive already holds this exact zip version
+    (registry size + mtime match the file on disk), so a
+    re-downloaded same-name zip is never mistaken for uploaded."""
+    reg = uploader.uploads().get(filename)
+    if not reg:
+        return False
+    try:
+        st = os.stat(os.path.join(BASE_DIR, "outputs", filename))
+    except OSError:
+        return False
+    if reg.get("size") != st.st_size:
+        return False
+    mtime = reg.get("mtime")
+    return mtime is None or abs(float(mtime) - st.st_mtime) < 1.0
+
+
+def _upload_busy(filename=None):
+    with _upload_lock:
+        if filename is None:
+            return bool(_upload_active or _upload_queued)
+        return filename in _upload_active or filename in _upload_queued
+
+
+def _set_drive_status(text):
+    with lock:
+        state["driveStatus"] = text
+
+
+def _upload_cancel_requested(filename):
+    with _upload_lock:
+        active = _upload_active.get(filename)
+        return bool(active and active.get("cancel"))
+
+
 def drive_upload_one(filename):
-    """Upload one outputs/ zip to Drive; progress + result in state."""
+    """Upload one outputs/ zip to Drive (queue worker only).
+    Uploads a snapshot copy; every outcome ends in a terminal
+    state, never stuck on "uploading"."""
     path = os.path.join(BASE_DIR, "outputs", filename)
     settings = load_settings()
     folder = (settings.get("driveFolderName") or "Video Inputs").strip() \
         or "Video Inputs"
+    snapshot = os.path.join(BASE_DIR, "outputs",
+                            f".upload-snapshot-{filename}")
+    try:
+        st = os.stat(path)
+        total, mtime = st.st_size, st.st_mtime
+        shutil.copyfile(path, snapshot)
+    except OSError as exc:
+        with lock:
+            state["driveUploads"][filename] = {
+                "status": "failed", "error": f"Zip not readable: {exc}"}
+        _set_drive_status(
+            f"Drive upload failed for {filename}: zip not readable.")
+        refresh_drive_state()
+        return
     with lock:
+        # Total from the start so the UI can show MB sent/total
+        # immediately, before the first chunk reports progress.
         state["driveUploads"][filename] = {"status": "uploading",
-                                           "sent": 0, "total": 0,
+                                           "sent": 0, "total": total,
                                            "project": ""}
     try:
         result = uploader.upload_file(
-            path, folder,
-            primary_project=settings.get("drivePrimaryProject") or None)
+            snapshot, folder,
+            primary_project=settings.get("drivePrimaryProject") or None,
+            should_cancel=lambda: _upload_cancel_requested(filename),
+            record_name=filename)
+        uploader.record_upload_meta(filename, mtime)
         with lock:
             state["driveUploads"][filename] = {
                 "status": "done", "project": result["project"],
                 "fallback": bool(result.get("fallback"))}
-            if result.get("fallback"):
-                state["status"] = (
-                    f"Uploaded {filename} to Google Drive via standby "
-                    f"project {result['project']} (primary "
-                    f"{result.get('primary')} unavailable).")
-            else:
-                state["status"] = (f"Uploaded {filename} to Google Drive "
-                                   f"({result['project']}).")
+        if result.get("fallback"):
+            _set_drive_status(
+                f"Uploaded {filename} to Google Drive via standby "
+                f"project {result['project']} (primary "
+                f"{result.get('primary')} unavailable).")
+        else:
+            _set_drive_status(f"Uploaded {filename} to Google Drive "
+                              f"({result['project']}).")
+    except UploadCancelled:
+        with lock:
+            state["driveUploads"][filename] = {"status": "cancelled"}
+        _set_drive_status(f"Drive upload cancelled for {filename}.")
     except DriveError as exc:
         with lock:
             state["driveUploads"][filename] = {"status": "failed",
                                                "error": str(exc)}
-            state["status"] = f"Drive upload failed for {filename}: {exc}"
+        _set_drive_status(f"Drive upload failed for {filename}: {exc}")
+    except Exception as exc:  # noqa: BLE001 - terminal state, never stuck
+        with lock:
+            state["driveUploads"][filename] = {"status": "failed",
+                                               "error": str(exc)}
+        _set_drive_status(f"Drive upload failed for {filename}: {exc}")
+    finally:
+        try:
+            os.remove(snapshot)
+        except OSError:
+            pass
     refresh_drive_state()
 
 
-def _on_zip_ready(filename, zip_path):
-    if load_settings().get("driveAutoUpload"):
-        drive_upload_one(filename)
+def _upload_worker():
+    while True:
+        filename = _upload_queue.get()
+        with _upload_lock:
+            _upload_queued.discard(filename)
+            cancelled = filename in _upload_cancelled
+            _upload_cancelled.discard(filename)
+            if not cancelled:
+                _upload_active[filename] = {"cancel": False}
+        if cancelled:
+            with lock:
+                state["driveUploads"][filename] = {"status": "cancelled"}
+            _set_drive_status(
+                f"Drive upload cancelled for {filename}.")
+            continue
+        try:
+            drive_upload_one(filename)
+        finally:
+            with _upload_lock:
+                _upload_active.pop(filename, None)
+
+
+def _enqueue_upload(filename):
+    """Queue a zip for Drive upload. Returns False when it is
+    already queued or uploading (never uploaded twice at once)."""
+    global _upload_worker_started
+    with _upload_lock:
+        if filename in _upload_active or filename in _upload_queued:
+            return False
+        _upload_queued.add(filename)
+        _upload_cancelled.discard(filename)
+        start = not _upload_worker_started
+        _upload_worker_started = True
+    with lock:
+        state["driveUploads"][filename] = {"status": "queued",
+                                           "sent": 0, "total": 0,
+                                           "project": ""}
+    if start:
+        threading.Thread(target=_upload_worker, daemon=True).start()
+    _upload_queue.put(filename)
+    return True
+
+
+def _cancel_upload(filename):
+    with _upload_lock:
+        if filename in _upload_queued:
+            _upload_cancelled.add(filename)
+        elif filename in _upload_active:
+            _upload_active[filename]["cancel"] = True
+            return True
+        else:
+            return False
+    with lock:
+        state["driveUploads"][filename] = {"status": "cancelled"}
+    _set_drive_status(f"Drive upload cancelled for {filename}.")
+    return True
+
+
+def _on_zip_ready(filename, zip_path, complete=True):
+    if not load_settings().get("driveAutoUpload"):
+        return
+    if not complete:
+        _set_drive_status(
+            f"Auto-upload skipped for {filename} (incomplete zip).")
+        return
+    if _enqueue_upload(filename):
+        _set_drive_status(f"Queued {filename} for Google Drive upload.")
+
+
+def scan_inputs_zips():
+    """Zip list from disk truth: every outputs/*.zip with its
+    products.json outcome, so restarts and re-runs never hide
+    existing bundles."""
+    outputs = os.path.join(BASE_DIR, "outputs")
+    entries = []
+    if not os.path.isdir(outputs):
+        return entries
+    for name in sorted(os.listdir(outputs)):
+        if not name.endswith(".zip") or name.startswith("."):
+            continue
+        slug = name[:-4]
+        keyword, products, outcome = slug, 0, "legacy"
+        try:
+            with open(os.path.join(outputs, slug, "products.json"),
+                      encoding="utf-8") as f:
+                data = json.load(f)
+            keyword = data.get("keyword") or slug
+            products = len(data.get("products") or [])
+            outcome = data.get("outcome") or "legacy"
+        except (OSError, ValueError):
+            pass
+        try:
+            size = os.path.getsize(os.path.join(outputs, name))
+        except OSError:
+            size = 0
+        entries.append({"keyword": keyword, "filename": name,
+                        "products": products,
+                        "complete": outcome == "complete",
+                        "outcome": outcome, "size": size})
+    return entries
+
+
+def _cleanup_temp_bundles():
+    """Remove temp bundle leftovers from a crashed run; restore a
+    parked .old folder when its slug folder never came back."""
+    outputs = os.path.join(BASE_DIR, "outputs")
+    if not os.path.isdir(outputs):
+        return
+    for name in list(os.listdir(outputs)):
+        path = os.path.join(outputs, name)
+        if name.startswith(".upload-snapshot-"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        elif name.startswith(".tmp-"):
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        elif name.startswith(".old-"):
+            m = re.match(r"^\.old-(.+)-\d{14}-\d+$", name)
+            final = os.path.join(outputs, m.group(1)) if m else None
+            if final and not os.path.isdir(final):
+                try:
+                    os.replace(path, final)
+                    continue
+                except OSError:
+                    pass
+            shutil.rmtree(path, ignore_errors=True)
 
 
 scraper = Scraper(state, lock, on_results_changed=save_results,
                   on_zip_ready=_on_zip_ready)
 refresh_drive_state()
+_cleanup_temp_bundles()
+with lock:
+    state["inputsZips"] = scan_inputs_zips()
 
 
 def parse_config(data):
@@ -277,6 +535,10 @@ def api_start():
     if not config["keywords"]:
         return jsonify({"error": "Please enter at least one keyword."}), 400
     scraper.cancelled = False
+    with lock:
+        # Set the busy flag here, not in the worker thread, so a
+        # second rapid start can never slip through the guard.
+        state["isRunning"] = True
     worker = threading.Thread(target=scraper.run, args=(config,), daemon=True)
     worker.start()
     return jsonify({"success": True})
@@ -307,6 +569,8 @@ def api_verify():
     save_settings_merged(data)
     config = parse_config({**load_settings(), **data})
     scraper.cancelled = False
+    with lock:
+        state["isVerifying"] = True
     worker = threading.Thread(target=scraper.verify, args=(config,),
                               daemon=True)
     worker.start()
@@ -315,9 +579,10 @@ def api_verify():
 
 def _sanitize_jobs(data):
     """Video Inputs jobs from the UI: [{keyword, asins}...]. ASINs are
-    validated to the 10-char form and deduped per job; jobs without a
-    keyword or any valid ASIN are dropped."""
-    jobs = []
+    validated to the 10-char form and deduped per job; duplicate
+    keywords merge into one job; jobs without a keyword or any
+    valid ASIN are dropped."""
+    merged, order = {}, []
     raw = data.get("jobs")
     if not isinstance(raw, list):
         raw = [{"keyword": data.get("keyword", ""),
@@ -326,15 +591,19 @@ def _sanitize_jobs(data):
         if not isinstance(job, dict):
             continue
         keyword = str(job.get("keyword") or "").strip()
-        seen, asins = set(), []
+        if not keyword:
+            continue
+        key = keyword.lower()
+        if key not in merged:
+            merged[key] = {"keyword": keyword, "asins": []}
+            order.append(key)
+        seen = set(merged[key]["asins"])
         for a in job.get("asins") or []:
             asin = str(a or "").strip().upper()
             if re.fullmatch(r"[A-Z0-9]{10}", asin) and asin not in seen:
                 seen.add(asin)
-                asins.append(asin)
-        if keyword and asins:
-            jobs.append({"keyword": keyword, "asins": asins})
-    return jobs
+                merged[key]["asins"].append(asin)
+    return [merged[k] for k in order if merged[k]["asins"]]
 
 
 @app.route("/api/download-inputs", methods=["POST"])
@@ -367,6 +636,9 @@ def api_download_inputs():
                                    str(settings.get("negativeKeywords", "")).split(",")
                                    if w.strip()]}
     scraper.cancelled = False
+    with lock:
+        state["isDownloadingInputs"] = True
+        state["status"] = "Starting Video Inputs download..."
     worker = threading.Thread(target=scraper.download_inputs,
                               args=(config,), daemon=True)
     worker.start()
@@ -381,6 +653,8 @@ def api_clear_inputs_files():
     with lock:
         if state.get("isDownloadingInputs"):
             return jsonify({"error": "A download is running — stop it first."}), 400
+    if _upload_busy():
+        return jsonify({"error": "A Drive upload is running — cancel it first."}), 409
     outputs = os.path.join(BASE_DIR, "outputs")
     removed = 0
     if os.path.isdir(outputs):
@@ -398,6 +672,7 @@ def api_clear_inputs_files():
         state["inputsZips"] = []
         state["inputsProgress"] = []
         state["driveUploads"] = {}
+        state["driveStatus"] = ""
         state["status"] = "All Video Inputs files cleared."
     for name in list(uploader.uploads()):
         uploader.forget_upload(name)
@@ -416,6 +691,8 @@ def api_delete_input_zip():
     name = os.path.basename(str(data.get("filename") or ""))
     if not name.endswith(".zip"):
         return jsonify({"error": "Not a zip file."}), 400
+    if _upload_busy(name):
+        return jsonify({"error": "That zip is uploading to Drive — cancel the upload first."}), 409
     outputs = os.path.join(BASE_DIR, "outputs")
     zip_path = os.path.join(outputs, name)
     folder = os.path.join(outputs, name[:-4])
@@ -503,28 +780,28 @@ def api_drive_upload():
     if not name.endswith(".zip") or not os.path.isfile(
             os.path.join(BASE_DIR, "outputs", name)):
         return jsonify({"error": "Zip not found."}), 404
-    threading.Thread(target=drive_upload_one, args=(name,),
-                     daemon=True).start()
-    return jsonify({"success": True})
+    queued = _enqueue_upload(name)
+    return jsonify({"success": True, "already": not queued})
 
 
 @app.route("/api/drive/upload-all", methods=["POST"])
 def api_drive_upload_all():
-    outputs = os.path.join(BASE_DIR, "outputs")
-    done = uploader.uploads()
-    pending = []
-    if os.path.isdir(outputs):
-        pending = [n for n in sorted(os.listdir(outputs))
-                   if n.endswith(".zip") and n not in done]
+    pending = [z["filename"] for z in scan_inputs_zips()
+               if not _upload_is_current(z["filename"])
+               and not _upload_busy(z["filename"])]
     if not pending:
         return jsonify({"error": "No zip waiting for Drive upload."}), 400
+    count = sum(1 for name in pending if _enqueue_upload(name))
+    return jsonify({"success": True, "count": count})
 
-    def run():
-        for name in pending:
-            drive_upload_one(name)
 
-    threading.Thread(target=run, daemon=True).start()
-    return jsonify({"success": True, "count": len(pending)})
+@app.route("/api/drive/cancel", methods=["POST"])
+def api_drive_cancel():
+    data = request.get_json(force=True, silent=True) or {}
+    name = os.path.basename(str(data.get("filename") or ""))
+    if not name or not _cancel_upload(name):
+        return jsonify({"error": "That zip is not uploading."}), 404
+    return jsonify({"success": True})
 
 
 @app.route("/api/csv")

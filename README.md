@@ -83,6 +83,25 @@ ASINs that fail or have no video are listed in `notes.txt` inside
 the zip; the rest of the bundle still completes. Multiple keywords
 can be queued — each gets its own zip. Each zip row has a delete button (removes the zip and its folder), and **Clear All Files** empties the whole `outputs/` folder.
 
+The **Selected Keywords** list is saved automatically (in
+`settings.json`): adding or removing a keyword and ticking or
+unticking ASINs all persist immediately, so a page reload — or
+restarting the software — restores the exact selection.
+
+**Download safety (Dec 2026):** each keyword downloads into a
+temp folder and its zip is swapped in atomically, so re-running a
+keyword can never corrupt or delete the previous good zip — a
+stopped or failed re-run keeps the earlier zip whenever it was
+more complete. ASINs already downloaded completely are reused
+(resume), and a keyword whose ASIN set is unchanged and complete
+is skipped entirely. If one ASIN's dp page fails to load, that
+ASIN is skipped (after one retry) and the run continues; only an
+Amazon block page stops the run. Every zip records its outcome
+in `products.json` (`complete` / `partial` / `stopped` /
+`blocked`); incomplete zips show an **Incomplete** badge and are
+never auto-uploaded. The Zip Files list always reflects the
+`outputs/` folder, including after a restart.
+
 **Verify gate (Dec 2026, ON by default):** before downloading an
 ASIN's media, its dp page is judged live (title match + stock, the
 same verdict as the Verify ASINs badges). Mismatched, unavailable
@@ -119,8 +138,16 @@ One-time setup per project (Google Cloud Console):
 Then: set the Drive folder name (default "Video Inputs"), pick
 the primary project, upload
 per zip with its upload icon or all at once with **Upload All to
-Drive**, or tick **Auto-upload new zips** to send every new zip
-automatically. Uploaded zips get a ✓ Drive badge; a project that
+Drive**, or tick **Auto-upload new zips** to send every new
+complete zip automatically (incomplete zips are never
+auto-uploaded). Uploads run one at a time from a queue — each
+zip uploads from a snapshot copy, so re-downloading a keyword
+mid-upload cannot corrupt the upload, and the same zip can never
+upload twice at once. While a zip uploads, its row shows the live
+percentage and MB sent/total, updated every second — no reload
+needed — with a ✕ button to cancel. Uploaded zips get a
+✓ Drive badge (a re-downloaded zip shows "Drive: older version"
+until its new version uploads); a project that
 hits its quota shows "Quota full today" and is skipped until the
 next day. The software only ever touches files it created itself
 (`drive.file` scope). Credential JSONs and tokens stay in

@@ -293,6 +293,9 @@ def _fixture_server():
             pass
 
         def do_GET(self):
+            hits = getattr(self.server, "hits", None)
+            if hits is not None:
+                hits[self.path] = hits.get(self.path, 0) + 1
             base = f"http://127.0.0.1:{self.server.server_address[1]}"
             if self.path.startswith("/dp/B0TEST0001"):
                 body = FIXTURE_DP_FULL.replace("{base}", base).encode()
@@ -320,6 +323,7 @@ def _fixture_server():
             self.wfile.write(body)
 
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    srv.hits = {}
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -540,11 +544,119 @@ def run_inputs_tests():
     if os.path.isfile(zip_path):
         with zipfile.ZipFile(zip_path) as zf:
             names = zf.namelist()
-    check("stop mid-images keeps partial product",
+    check("stop mid-images excludes partial product, no zip",
           prog.get("B0TEST0001", {}).get("status") == "stopped"
-          and "fixture-liners/B0TEST0001/B0TEST0001_img_0.jpg" in names
-          and "fixture-liners/B0TEST0001/B0TEST0001_img_1.jpg" not in names,
+          and not os.path.isfile(zip_path),
           repr(names))
+
+    # -- Audit-fix regressions (2026-12-05): atomic bundles, resume,
+    # load-fail skip, outcome ranks, explicit zip contents. --
+    check("slugify capped", len(slugify("a " * 80)) <= 60)
+    pj2 = build_products_json("K", [{"asin": "B0TEST0001", "title": "T"}],
+                              outcome="partial",
+                              expected_asins=["B0TEST0001", "B0TEST0002"],
+                              skipped=[{"asin": "B0TEST0002",
+                                        "reason": "dp page could not be loaded"}])
+    check("products.json outcome fields",
+          pj2["complete"] is False and pj2["outcome"] == "partial"
+          and pj2["expected_asins"] == ["B0TEST0001", "B0TEST0002"]
+          and pj2["included_asins"] == ["B0TEST0001"]
+          and pj2["skipped"][0]["asin"] == "B0TEST0002", repr(pj2))
+    scraper.cancelled = False
+    ok = scraper._download_file_chunked(
+        _FakeCtx(_FakeReq()), "http://x/v.mp4", dest, chunk_size=3000)
+    check("chunked re-download ok", ok and os.path.getsize(dest) == len(blob))
+    class _FailReq:
+        def get(self, url, headers=None, timeout=None):
+            return _FakeResp(500, b"")
+    scraper.cancelled = False
+    ok = scraper._download_file_chunked(
+        _FakeCtx(_FailReq()), "http://x/v.mp4", dest, chunk_size=3000)
+    check("chunked failure removes partial file",
+          ok is False and not os.path.exists(dest))
+
+    ready = []
+    state2 = {"status": "", "error": None, "block_text": None,
+              "block_url": None, "inputsZips": []}
+    scraper2 = Scraper(state2, threading.Lock(),
+                       on_zip_ready=lambda n, p, c: ready.append((n, c)))
+    srv = _fixture_server()
+    port = srv.server_address[1]
+    for path in (slug_dir, zip_path):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+    cfg2 = {"showBrowser": False, "usLocation": False,
+            "verifyGate": False,
+            "dp_url_template": f"http://127.0.0.1:{port}/dp/{{asin}}"}
+    # B0TEST9999 404s (empty body): skipped after retry, run continues.
+    scraper2.download_inputs({**cfg2, "jobs": [{
+        "keyword": "Fixture Liners",
+        "asins": ["B0TEST0001", "B0TEST9999", "B0TEST0002"]}]})
+    names, pj3 = [], {}
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            pj3 = json.loads(zf.read("fixture-liners/products.json"))
+    prog = {p["asin"]: p for p in state2.get("inputsProgress") or []}
+    check("dp load fail skips ASIN, run continues, partial zip",
+          prog.get("B0TEST9999", {}).get("status") == "failed"
+          and prog.get("B0TEST0002", {}).get("status") == "done"
+          and pj3.get("outcome") == "partial"
+          and pj3.get("complete") is False
+          and not any("B0TEST9999" in n for n in names)
+          and ready == [("fixture-liners.zip", False)],
+          repr((prog, pj3.get("outcome"), ready)))
+    hits_0001 = srv.hits.get("/dp/B0TEST0001", 0)
+    # Resume: completed ASINs reused without new dp hits; dropping
+    # the failed ASIN makes the bundle complete and drops stale files.
+    ready.clear()
+    scraper2.download_inputs({**cfg2, "jobs": [{
+        "keyword": "Fixture Liners",
+        "asins": ["B0TEST0001", "B0TEST0002"]}]})
+    names, pj3 = [], {}
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            pj3 = json.loads(zf.read("fixture-liners/products.json"))
+    prog = {p["asin"]: p for p in state2.get("inputsProgress") or []}
+    check("resume reuses ASINs, stale files excluded, complete",
+          srv.hits.get("/dp/B0TEST0001", 0) == hits_0001
+          and "Reused" in (prog.get("B0TEST0001", {}).get("note") or "")
+          and pj3.get("outcome") == "complete"
+          and ready == [("fixture-liners.zip", True)],
+          repr((srv.hits, prog, pj3.get("outcome"), ready)))
+    # Rank protection: a stopped re-run must not replace the
+    # complete zip (cancel lands during B0TEST0002's images; it is
+    # reused here, so cancel on its first image download instead
+    # by using a fresh ASIN set with a downloadable second ASIN).
+    ready.clear()
+    orig_dl2 = scraper2._download_file
+    calls2 = {"n": 0}
+    def _dl_cancel2(context, url, dest, timeout_ms=60000):
+        ok = orig_dl2(context, url, dest, timeout_ms=timeout_ms)
+        calls2["n"] += 1
+        if calls2["n"] == 1:
+            scraper2.cancelled = True
+        return ok
+    scraper2._download_file = _dl_cancel2
+    scraper2.download_inputs({**cfg2, "jobs": [{
+        "keyword": "Fixture Liners",
+        "asins": ["B0TEST0001", "B0TEST0003"]}]})
+    scraper2._download_file = orig_dl2
+    srv.shutdown()
+    names, pj3 = [], {}
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            pj3 = json.loads(zf.read("fixture-liners/products.json"))
+    check("stopped re-run keeps previous complete zip",
+          pj3.get("outcome") == "complete"
+          and pj3.get("included_asins") == ["B0TEST0001", "B0TEST0002"]
+          and not any("B0TEST0003" in n for n in names)
+          and ready == [],
+          repr((pj3.get("outcome"), pj3.get("included_asins"), ready)))
 
     # Delete endpoints via the Flask test client.
     import app as app_module
@@ -579,6 +691,142 @@ def run_inputs_tests():
           and saved.get("verifyGateOverride") is True, repr(saved))
     client.post("/api/settings",
                 json={"verifyGate": True, "verifyGateOverride": False})
+    # Selected Keywords persistence: inputJobs round-trip through
+    # POST /api/settings so a reload/restart restores the selection.
+    jobs = [{"keyword": "Pie Weights", "asins": [
+                {"asin": "B00004S1BT", "checked": True},
+                {"asin": "B083N9Q761", "checked": False}]},
+            {"keyword": "Granite Cookware Set", "asins": [
+                {"asin": "B0TEST0002", "checked": True}]}]
+    r = client.post("/api/settings", json={"inputJobs": jobs})
+    saved = app_module.load_settings()
+    check("selected keywords persist",
+          r.status_code == 200 and saved.get("inputJobs") == jobs,
+          repr(saved.get("inputJobs")))
+    r = client.post("/api/settings", json={"inputJobs": [
+        {"keyword": "Pie Weights", "asins": [
+            {"asin": "B00004S1BT", "checked": True},
+            {"asin": "B00004S1BT", "checked": False},
+            {"asin": "", "checked": True}]},
+        {"keyword": "Pie Weights", "asins": [
+            {"asin": "B0DUP00001", "checked": True}]},
+        {"keyword": "", "asins": [{"asin": "B0BAD00001", "checked": True}]},
+        "junk", {"keyword": "No ASINs", "asins": []}]})
+    saved = app_module.load_settings()
+    check("selected keywords sanitized",
+          saved.get("inputJobs") == [{"keyword": "Pie Weights", "asins": [
+              {"asin": "B00004S1BT", "checked": True}]}],
+          repr(saved.get("inputJobs")))
+    # The page renders the saved selection so load can restore it.
+    page = client.get("/").get_data(as_text=True)
+    check("saved selection rendered in page",
+          "SAVED_INPUT_JOBS" in page and "Pie Weights" in page
+          and "B00004S1BT" in page)
+    # Drive progress: polling must cover in-flight uploads and the
+    # zip row must show live percentage + MB.
+    check("drive upload keeps polling + shows MB",
+          "hasActiveDriveUpload(state)" in page
+          and "ensurePolling();" in page
+          and "formatMB(up.sent)" in page)
+    client.post("/api/settings", json={"inputJobs": []})
+    # Upload state carries the file total from the start, so the
+    # UI can show MB sent/total before the first chunk lands.
+    with open(os.path.join(outputs, "prog.zip"), "wb") as f:
+        f.write(b"p" * 12345)
+    seen = {}
+    real_upload = app_module.uploader.upload_file
+
+    def fake_upload(path, folder, primary_project=None,
+                    should_cancel=None, record_name=None):
+        seen.update(app_module.state["driveUploads"].get("prog.zip") or {})
+        seen["record_name"] = record_name
+        return {"project": "proj-a", "file_id": "x", "fallback": False}
+
+    app_module.uploader.upload_file = fake_upload
+    try:
+        app_module.drive_upload_one("prog.zip")
+    finally:
+        app_module.uploader.upload_file = real_upload
+    check("upload state carries total from start",
+          seen.get("status") == "uploading" and seen.get("total") == 12345
+          and seen.get("record_name") == "prog.zip"
+          and app_module.state["driveUploads"]["prog.zip"]["status"]
+          == "done", repr(seen))
+    # Duplicate keyword jobs merge into one.
+    merged_jobs = app_module._sanitize_jobs({"jobs": [
+        {"keyword": "Pie Weights", "asins": ["B00004S1BT"]},
+        {"keyword": "pie weights", "asins": ["B083N9Q761", "B00004S1BT"]}]})
+    check("duplicate keyword jobs merged",
+          merged_jobs == [{"keyword": "Pie Weights",
+                           "asins": ["B00004S1BT", "B083N9Q761"]}],
+          repr(merged_jobs))
+    # Zip list restores from disk (restart truth).
+    scan_dir = os.path.join(outputs, "scan-kw")
+    os.makedirs(scan_dir, exist_ok=True)
+    with open(os.path.join(scan_dir, "products.json"), "w") as f:
+        json.dump({"keyword": "Scan Kw", "outcome": "partial",
+                   "products": [{"asin": "B0SCAN0001"}]}, f)
+    with zipfile.ZipFile(os.path.join(outputs, "scan-kw.zip"), "w") as zf:
+        zf.writestr("scan-kw/info.txt", "x")
+    scanned = {z["filename"]: z for z in app_module.scan_inputs_zips()}
+    check("zip list restores from disk",
+          scanned.get("scan-kw.zip", {}).get("outcome") == "partial"
+          and scanned["scan-kw.zip"]["products"] == 1
+          and scanned["scan-kw.zip"]["complete"] is False
+          and scanned["scan-kw.zip"]["size"] > 0, repr(scanned))
+    # Delete/clear refuse while that zip is uploading.
+    with open(os.path.join(outputs, "guard.zip"), "wb") as f:
+        f.write(b"zip")
+    app_module._upload_queued.add("guard.zip")
+    r = client.post("/api/delete-input-zip",
+                    json={"filename": "guard.zip"})
+    r2 = client.post("/api/clear-inputs-files")
+    app_module._upload_queued.discard("guard.zip")
+    check("delete/clear blocked during upload",
+          r.status_code == 409 and r2.status_code == 409,
+          repr((r.status_code, r2.status_code)))
+    # Drive currency: registry size must match the file on disk.
+    cur_path = os.path.join(outputs, "cur.zip")
+    with open(cur_path, "wb") as f:
+        f.write(b"c" * 100)
+    st_cur = os.stat(cur_path)
+    app_module.uploader._state["uploads"]["cur.zip"] = {
+        "project": "proj-a", "file_id": "x", "size": 100,
+        "mtime": st_cur.st_mtime}
+    current_before = app_module._upload_is_current("cur.zip")
+    with open(cur_path, "ab") as f:
+        f.write(b"more")
+    check("drive currency tracks zip version",
+          current_before is True
+          and app_module._upload_is_current("cur.zip") is False)
+    del app_module.uploader._state["uploads"]["cur.zip"]
+    # Upload queue: dedupe + cancel-queued.
+    ran = []
+    gate = threading.Event()
+    real_run = app_module.drive_upload_one
+    def fake_run(name):
+        ran.append(name)
+        gate.wait(5)
+    app_module.drive_upload_one = fake_run
+    try:
+        first = app_module._enqueue_upload("q1.zip")
+        dupe = app_module._enqueue_upload("q1.zip")
+        app_module._enqueue_upload("q2.zip")
+        cancelled = app_module._cancel_upload("q2.zip")
+        gate.set()
+        for _ in range(50):
+            if not app_module._upload_busy():
+                break
+            threading.Event().wait(0.1)
+    finally:
+        app_module.drive_upload_one = real_run
+        gate.set()
+    check("upload queue dedupes + cancels queued",
+          first is True and dupe is False and cancelled is True
+          and ran == ["q1.zip"]
+          and app_module.state["driveUploads"].get(
+              "q2.zip", {}).get("status") == "cancelled",
+          repr((first, dupe, cancelled, ran)))
     r = client.post("/api/clear-inputs-files")
     check("clear all files",
           r.status_code == 200 and os.listdir(outputs) == [],
@@ -736,6 +984,32 @@ def run_drive_tests():
           repr(res))
     check("resumable progress complete",
           progress and progress[-1][0] == progress[-1][1])
+    check("progress steps smooth + monotonic",
+          len(progress) >= 4
+          and all(progress[i][0] <= progress[i + 1][0]
+                  for i in range(len(progress) - 1)),
+          repr(progress))
+    # Cancel between chunks: UploadCancelled, nothing recorded.
+    from drive_upload import UploadCancelled
+    cancel_flag = {"on": False}
+    def progress_cancel(filename, sent, total, project):
+        cancel_flag["on"] = True
+    up_cancel = DriveUploader(tmp, on_progress=progress_cancel,
+                              token_url=f"{base}/token",
+                              api_base=f"{base}/drive/v3",
+                              upload_base=f"{base}/upload/drive/v3")
+    cancelled_ok = False
+    try:
+        up_cancel.upload_file(
+            zip_path, "Video Inputs", primary_project="proj-b",
+            should_cancel=lambda: cancel_flag["on"],
+            record_name="kw-cancel.zip")
+    except UploadCancelled:
+        cancelled_ok = True
+    check("upload cancel between chunks",
+          cancelled_ok
+          and "kw-cancel.zip" not in up_cancel.uploads(),
+          repr(up_cancel.uploads()))
     st = {p["name"]: p for p in up.projects_status()}
     check("quota project exhausted",
           st["proj-a"]["exhausted"] and not st["proj-b"]["exhausted"])

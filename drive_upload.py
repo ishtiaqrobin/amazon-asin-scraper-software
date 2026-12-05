@@ -39,7 +39,10 @@ UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 QUOTA_REASONS = {"storageQuotaExceeded", "userRateLimitExceeded",
                  "rateLimitExceeded", "dailyLimitExceeded",
                  "quotaExceeded"}
-CHUNK = 8 * 1024 * 1024
+# Resumable-upload chunk: progress is reported per chunk, so a
+# smaller chunk makes the live percentage move in finer steps.
+# Must stay a multiple of 256 KB (Google resumable-upload rule).
+CHUNK = 2 * 1024 * 1024
 
 
 class DriveError(Exception):
@@ -47,6 +50,11 @@ class DriveError(Exception):
         super().__init__(message)
         self.status = status
         self.reason = reason
+
+
+class UploadCancelled(DriveError):
+    """The user cancelled this upload; not a failure to retry
+    on a standby project."""
 
 
 class QuotaError(DriveError):
@@ -204,6 +212,15 @@ class DriveUploader:
 
     def uploads(self):
         return dict(self._state["uploads"])
+
+    def record_upload_meta(self, filename, mtime):
+        """Patch a registry entry's mtime to the original file's
+        (uploads run from a snapshot copy whose mtime differs)."""
+        with self._lock:
+            entry = self._state["uploads"].get(filename)
+            if entry is not None:
+                entry["mtime"] = mtime
+                self._save_state()
 
     def forget_upload(self, filename):
         with self._lock:
@@ -381,9 +398,12 @@ class DriveUploader:
         self._save_state()
         return folder_id
 
-    def _upload_with_project(self, proj, local_path, folder_name):
+    def _upload_with_project(self, proj, local_path, folder_name,
+                             should_cancel=None, record_name=None):
+        if should_cancel and should_cancel():
+            raise UploadCancelled("Upload cancelled by user.")
         folder_id = self._ensure_folder(proj, folder_name)
-        filename = os.path.basename(local_path)
+        filename = record_name or os.path.basename(local_path)
         total = os.path.getsize(local_path)
         token = self._access_token(proj)
         meta = json.dumps({"name": filename,
@@ -403,6 +423,8 @@ class DriveUploader:
         sent = 0
         with open(local_path, "rb") as f:
             while sent < total:
+                if should_cancel and should_cancel():
+                    raise UploadCancelled("Upload cancelled by user.")
                 chunk = f.read(CHUNK)
                 if not chunk:
                     break
@@ -431,12 +453,15 @@ class DriveUploader:
 
     # -- public upload, primary-first with standby fallback ----------
     def upload_file(self, local_path, folder_name="Video Inputs",
-                    primary_project=None):
+                    primary_project=None, should_cancel=None,
+                    record_name=None):
         """Upload one file with the primary project. Standby projects
         take over only when the primary hits its quota or fails, so
         normal uploads all land in the primary project's folder.
-        Returns {project, file_id, filename, primary, fallback}."""
-        filename = os.path.basename(local_path)
+        record_name names the Drive file + registry entry when
+        local_path is a snapshot copy. Returns {project, file_id,
+        filename, primary, fallback}."""
+        filename = record_name or os.path.basename(local_path)
         if not os.path.isfile(local_path):
             raise DriveError(f"Local zip not found: {filename}")
         projects = [p for p in self._projects() if p.connected]
@@ -455,8 +480,11 @@ class DriveUploader:
         errors = []
         for proj in order:
             try:
-                file_id = self._upload_with_project(proj, local_path,
-                                                    folder_name)
+                file_id = self._upload_with_project(
+                    proj, local_path, folder_name,
+                    should_cancel=should_cancel, record_name=filename)
+            except UploadCancelled:
+                raise
             except QuotaError as exc:
                 with self._lock:
                     self._state["exhausted"][proj.name] = \
@@ -477,7 +505,8 @@ class DriveUploader:
                     "fallback": fallback,
                     "uploaded_at": datetime.now().isoformat(
                         timespec="seconds"),
-                    "size": os.path.getsize(local_path)}
+                    "size": os.path.getsize(local_path),
+                    "mtime": os.path.getmtime(local_path)}
                 self._save_state()
             return {"project": proj.name, "file_id": file_id,
                     "filename": filename, "primary": primary_name,
