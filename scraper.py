@@ -16,6 +16,7 @@ Hard rules:
 
 import csv
 import io
+import json
 import math
 import os
 import re
@@ -223,7 +224,9 @@ _KITCHEN_WORDS = {
     "frying", "roasting", "steamer", "brewer", "grinder", "press", "scale",
     "timer", "scoop", "carafe", "decanter", "tumbler", "goblet", "cutlery",
     "crockery", "meal", "prep", "waffle", "crepe", "tortilla", "omelet",
-    "egg", "pancake",
+    "egg", "pancake", "tagine", "kamado", "churro", "slushie", "pizzelle",
+    "creamer", "broiler", "turntable", "dispenser", "shaker", "fondue",
+    "raclette", "wok", "steamer", "poacher", "mold", "mould",
 }
 
 # Product-type words, used to find where the main product is named in a
@@ -310,6 +313,142 @@ _TYPE_SYNONYMS = [
     (["saucepan"], ["sauce pan"]),
     (["sauce", "pan"], ["saucepan"]),
 ]
+
+
+# ---------------------------------------------------------------------------
+# Kitchen relevance scoring (Dec 2026 fix, driven by real collection
+# failures: egg cookers collected for "Egg Bite Maker", a popcorn maker
+# for "Cake Pop Maker", a spice blend for "Tagine").
+#
+# The old strict check matched keyword tokens by loose stem PREFIX, so
+# "pop" matched "popcorn" and any title mentioning the category word
+# passed. The scoring below instead requires:
+#   * every DISTINCTIVE keyword token (all but the head noun) present as
+#     a whole stemmed word — "bite" must appear for "Egg Bite Maker";
+#   * a category signal for the head noun ("maker" -> maker/machine/
+#     press/cooker...; "bowl" -> bowl only, so sugar dispensers fail);
+#   * no consumable borrowing the keyword (seasoning/sauce/fire
+#     starters are never the product);
+#   * no accessory-only title (bags/tips/stand without a real maker
+#     signal).
+# Score: 3 = exact keyword phrase, 2 = strong, 1 = weak, 0 = mismatch.
+# Kitchen keywords accept score >= 2 only.
+# ---------------------------------------------------------------------------
+_KITCHEN_HEAD_SIGNALS = {
+    "maker": {"maker", "machine", "press", "cooker", "gun", "kit"},
+    "bowl": {"bowl"},
+    "pan": {"pan", "skillet"},
+    "grill": {"grill", "griddle"},
+    "mill": {"mill", "grinder"},
+    "pitcher": {"pitcher", "jug"},
+    "turntable": {"turntable", "stand"},
+    "fryer": {"fryer"},
+    "tagine": {"pot", "cooker", "cookware", "dutch", "cast", "enameled", "clay"},
+    "set": {"set", "kit", "pack"},
+    "skillet": {"skillet", "pan"},
+    "saucepan": {"saucepan", "pan"},
+}
+# Material words are judged by the material rule in _kitchen_check (a
+# title naming no material passes), so they are never distinctive-token
+# requirements: "cast iron skillet" must still accept "Lodge Skillet".
+_MATERIAL_TOKENS = {"stainless", "steel", "cast", "iron", "ceramic",
+                    "silicone", "glass", "copper", "aluminum", "aluminium",
+                    "nonstick", "wood", "wooden", "bamboo", "marble",
+                    "plastic"}
+_KITCHEN_CONSUMABLES = {"seasoning", "sauce", "spice", "blend", "cubes",
+                        "starters", "paraffin", "wax", "powder", "rub",
+                        "marinade", "mix"}
+_KITCHEN_ACCESSORY_CAP = {"bags", "tips", "stand", "holder", "replacement",
+                          "refill", "liners", "sheets", "covers", "case",
+                          "rack", "organizer"}
+# Distinctive-token synonyms: keyword token -> title tokens that satisfy it.
+_KITCHEN_DISTINCTIVE_SYNONYMS = {
+    "creamer": {"creamer", "frothing"},
+    "frying": {"frying", "skillet"},
+}
+
+
+def _stem_token(word):
+    w = word.lower()
+    if len(w) > 3 and w.endswith("s"):
+        w = w[:-1]
+    if len(w) > 4 and w.endswith("e"):
+        w = w[:-1]
+    return w
+
+
+def _stemmed_tokens(text):
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return [_stem_token(w) for w in words if w not in _STOP_WORDS and len(w) > 2]
+
+
+def kitchen_relevance_score(keyword, title):
+    """Score a kitchen title against a keyword. Returns (score, reason).
+
+    score >= 2 is a real match. Reasons name the exact failure so the
+    UI / Verify badges can show why a product was filtered out.
+    """
+    kw_pairs = [(w, _stem_token(w)) for w in re.findall(r"[a-z0-9]+", (keyword or "").lower())
+                if w not in _STOP_WORDS and len(w) > 2]
+    kw_tokens = [s for _, s in kw_pairs]
+    kw_raw = {s: w for w, s in kw_pairs}
+    t_tokens = set(_stemmed_tokens(title))
+    t_text = " ".join(_stemmed_tokens(title))
+    if not kw_tokens:
+        return 0, "Empty keyword"
+    head = kw_tokens[-1]
+    if len(kw_tokens) > 1:
+        distinctive = [t for t in kw_tokens[:-1]
+                       if t not in {_stem_token(m) for m in _MATERIAL_TOKENS}]
+    else:
+        distinctive = kw_tokens
+    signals = {_stem_token(s) for s in _KITCHEN_HEAD_SIGNALS.get(head, {head})}
+    strong_signals = signals - {"kit"}
+    # Consumables borrowing the keyword are never the product itself.
+    consumable_hit = t_tokens & {_stem_token(c) for c in _KITCHEN_CONSUMABLES}
+    if consumable_hit and not (set(kw_tokens) & consumable_hit):
+        hit = sorted(consumable_hit)[0]
+        raw_hit = next((w for w in re.findall(r"[a-z0-9]+", (title or "").lower())
+                        if _stem_token(w) == hit), hit)
+        return 1, f"Consumable, not the product: {raw_hit}"
+    has_signal = bool(t_tokens & signals)
+    has_strong_signal = bool(t_tokens & strong_signals)
+    has_accessory = bool(t_tokens & {_stem_token(a) for a in _KITCHEN_ACCESSORY_CAP})
+
+    def distinctive_ok(token):
+        if token in t_tokens:
+            return True
+        synonyms = _KITCHEN_DISTINCTIVE_SYNONYMS.get(token, set())
+        return bool(t_tokens & {_stem_token(s) for s in synonyms})
+
+    # Single-token keywords ("Tagine") must name the product early in
+    # the title — a pan set whose 200-character title tail mentions
+    # "tagine" once is not a tagine.
+    if len(kw_tokens) == 1:
+        ordered = _stemmed_tokens(title)
+        if kw_tokens[0] in ordered and ordered.index(kw_tokens[0]) > 9:
+            return 1, "Keyword buried in title tail, not the main product"
+    phrase = " ".join(kw_tokens)
+    if phrase in t_text and not (has_accessory and not has_strong_signal):
+        if len(kw_tokens) == 1 and not has_signal:
+            return 1, "Keyword mentioned but no category signal"
+        return 3, ""
+    missing = [t for t in distinctive if not distinctive_ok(t)]
+    if len(kw_tokens) == 1 and has_signal:
+        missing = []  # single-token keyword: the category signal satisfies it
+    if not missing and has_signal:
+        if has_accessory and not has_strong_signal:
+            return 1, "Accessory for the keyword, not the product itself"
+        return 2, ""
+    if missing:
+        return 1, f'Keyword token missing: "{kw_raw.get(missing[0], missing[0])}"'
+    return 1, f"Missing product type: {kw_raw.get(head, head)}"
+
+
+def title_signature(title):
+    """First five stemmed title tokens — duplicate listings of the same
+    product (colour/size variants under different ASINs) share one."""
+    return " ".join(_stemmed_tokens(title)[:5])
 
 
 def _find_materials(text):
@@ -450,6 +589,9 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
         valid, reason = _kitchen_check(keyword, lower_title)
         if not valid:
             return False, reason
+        score, reason = kitchen_relevance_score(keyword, title)
+        if score < 2:
+            return False, reason
 
     # 3. Strict gender match
     if strict_gender:
@@ -474,8 +616,11 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
             if title_male and not title_female:
                 return False, "Gender mismatch: Male only product"
 
-    # 4. Strict keyword relevance
-    if strict_relevance:
+    # 4. Strict keyword relevance. Kitchen keywords are judged by
+    # kitchen_relevance_score above (distinctive tokens + category
+    # signal); the generic token loop below would only re-add the
+    # loose stem-prefix matching that let "popcorn" pass for "pop".
+    if strict_relevance and not (kitchen_relevance and _is_kitchen_keyword(lower_kw)):
         has_accessory_in_kw = any(w in lower_kw for w in _ACCESSORY_WORDS)
         raw_tokens = [t for t in re.sub(r"[^a-z0-9\s]", " ", lower_kw).split()
                       if len(t) > 1 and t not in _STOP_WORDS and t not in _GENDER_WORDS]
@@ -525,7 +670,8 @@ def check_relevance(keyword, title, strict_relevance=True, strict_gender=True,
                 if not re.search(r"\btrek(king|s)?\b", lower_title, re.I):
                     return False, "Missing required activity: trekking"
                 continue
-            if not re.search(r"\b" + re.escape(stem), lower_title, re.I):
+            if not re.search(r"\b" + re.escape(stem) +
+                             r"(?:s|es|ing|ed|er|ers|ly)?\b", lower_title, re.I):
                 return False, f'Keyword token missing: "{token}"'
 
     return True, ""
@@ -947,6 +1093,66 @@ def build_info_txt(keyword, products):
     return "\n".join(lines)
 
 
+def gate_decision(verdict_status, override=False):
+    """dp-Verify gate for Video Inputs downloads. Returns (allow, note).
+
+    ok -> allow. mismatch / unavailable / not_found -> exclude the ASIN
+    from the zip unless the user ticked the override. blocked is handled
+    by the caller (stops the run, never bypassed).
+    """
+    if verdict_status == "ok":
+        return True, ""
+    if override:
+        return True, f"Verify gate overridden ({verdict_status})"
+    return False, f"Verify gate: {verdict_status}"
+
+
+def build_products_json(keyword, products):
+    """products.json: machine-readable twin of info.txt, so downstream
+    tools never depend on parsing the text template."""
+    out_products = []
+    for prod in products:
+        specs = {}
+        for sec in prod.get("info_sections") or []:
+            for key, val in sec.get("rows") or []:
+                specs[key] = val
+        verify = prod.get("verify") or {}
+        out_products.append({
+            "asin": prod.get("asin", ""),
+            "title": prod.get("title", ""),
+            "about": prod.get("about") or [],
+            "specs": specs,
+            "images": prod.get("images") or [],
+            "video": bool(prod.get("video")),
+            "verify": {"status": verify.get("status", ""),
+                       "price": verify.get("price", "")},
+        })
+    return {"keyword": keyword, "channel": "Smart Picks",
+            "amazon_tag": "smartpicks36-20", "products": out_products}
+
+
+def build_youtube_draft(keyword, products):
+    """youtube-draft.json: metadata skeleton written at collection time.
+    Chapters and final ranking are added after the video is rendered."""
+    kw = keyword.strip()
+    n = len(products)
+    return {
+        "keyword": kw,
+        "title_suggestions": [
+            f"Top {n} {kw} on Amazon (2026)",
+            f"Best {kw} 2026 — Top {n} Picks",
+        ],
+        "tags": [kw.lower(), f"best {kw.lower()}", f"{kw.lower()} review",
+                 "kitchen gadgets", "amazon finds"],
+        "products": [{"asin": p.get("asin", ""), "title": p.get("title", "")}
+                     for p in products],
+        "chapters": None,
+        "note": "Draft from ASIN Scraper; chapters, ranking and final "
+                "title are set after render.",
+    }
+
+
+
 class Scraper:
     """Runs in a background thread. state is a plain dict the UI polls."""
 
@@ -1132,6 +1338,50 @@ class Scraper:
         except Exception:
             return False
 
+    def _download_file_chunked(self, context, url, dest,
+                               chunk_size=4 * 1024 * 1024,
+                               timeout_ms=60000):
+        """Download url to dest in Range chunks, checking the Stop flag
+        between chunks so a large video download stops within seconds
+        instead of running to completion. Falls back to a single full
+        download when the server ignores Range (200). A cancelled
+        download removes the partial file and returns False."""
+        offset = 0
+        try:
+            with open(dest, "wb") as f:
+                while True:
+                    if self.cancelled:
+                        break
+                    resp = context.request.get(
+                        url,
+                        headers={"Range": f"bytes={offset}-{offset + chunk_size - 1}"},
+                        timeout=timeout_ms)
+                    if resp.status == 200:
+                        body = resp.body()
+                        f.seek(0)
+                        f.truncate()
+                        f.write(body)
+                        return len(body) >= 1024
+                    if resp.status == 416 and offset > 0:
+                        return True  # range past EOF: already complete
+                    if resp.status != 206:
+                        return False
+                    body = resp.body()
+                    if not body:
+                        break
+                    f.write(body)
+                    offset += len(body)
+                    if len(body) < chunk_size:
+                        return offset >= 1024
+        except Exception:
+            return False
+        # Cancelled mid-download: drop the partial file.
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        return False
+
     def download_inputs(self, config):
         """config: {"jobs": [{"keyword", "asins": [...]}...],
         "showBrowser", "usLocation", optional "dp_url_template"
@@ -1240,24 +1490,87 @@ class Scraper:
                             entry["steps"]["title"] = bool(title)
                             entry["steps"]["about"] = bool(about)
                             entry["steps"]["info"] = bool(sections)
+                            # dp-Verify gate: judge this dp page before
+                            # spending download time on its media. A
+                            # mismatch / unavailable / dead ASIN is
+                            # excluded from the zip (override tick in
+                            # the UI lets it through, noted).
+                            verdict = None
+                            if config.get("verifyGate", True):
+                                dp = {}
+                                try:
+                                    dp = page.evaluate(DP_JS) or {}
+                                except Exception:
+                                    dp = {}
+                                verdict = verdict_from_dp(
+                                    keyword, title, body_text,
+                                    config=config,
+                                    dp_price_candidates=dp.get(
+                                        "price_candidates"),
+                                    dp_availability=dp.get("availability"))
+                                if verdict["status"] == "blocked":
+                                    entry["status"] = "failed"
+                                    entry["note"] = "Amazon block page"
+                                    notes.append(
+                                        f"{asin}: Amazon block page — run stopped")
+                                    self._set(block_text=body_text[:2000],
+                                              block_url=url,
+                                              inputsProgress=list(progress))
+                                    stopped = "blocked"
+                                    break
+                                allow, gate_note = gate_decision(
+                                    verdict["status"],
+                                    override=bool(config.get(
+                                        "verifyGateOverride", False)))
+                                if not allow:
+                                    entry["status"] = "skipped"
+                                    entry["note"] = (
+                                        f"{gate_note} — {verdict['reason']}")
+                                    notes.append(
+                                        f"{asin}: excluded by Verify gate "
+                                        f"({verdict['status']}: "
+                                        f"{verdict['reason']})")
+                                    self._set(
+                                        inputsProgress=list(progress),
+                                        status=(f"[{done}/{total}] {asin} "
+                                                f"skipped by Verify gate "
+                                                f"({verdict['status']})"))
+                                    time.sleep(1.0)
+                                    continue
+                                if gate_note:
+                                    notes.append(f"{asin}: {gate_note}")
+                            if self.cancelled:
+                                entry["status"] = "stopped"
+                                entry["note"] = "Stopped by user"
+                                stopped = "cancelled"
+                                self._set(inputsProgress=list(progress))
+                                break
                             asin_dir = os.path.join(job_dir, asin)
                             os.makedirs(asin_dir, exist_ok=True)
                             images_ok = 0
+                            image_files = []
+                            cancelled_mid = False
                             for n, img_url in enumerate(
                                     pick_image_urls(details.get("images"))):
+                                if self.cancelled:
+                                    cancelled_mid = True
+                                    break
                                 dest = os.path.join(
                                     asin_dir, f"{asin}_img_{n}.jpg")
                                 if self._download_file(context, img_url, dest):
                                     images_ok += 1
+                                    image_files.append(f"{asin}_img_{n}.jpg")
                             entry["steps"]["images"] = images_ok
                             video_url = pick_video_url(details.get("videos"))
                             video_ok = False
-                            if video_url:
-                                video_ok = self._download_file(
+                            if video_url and not cancelled_mid \
+                                    and not self.cancelled:
+                                video_ok = self._download_file_chunked(
                                     context, video_url,
                                     os.path.join(asin_dir,
-                                                 f"{asin}_video.mp4"),
-                                    timeout_ms=180000)
+                                                 f"{asin}_video.mp4"))
+                            if self.cancelled:
+                                cancelled_mid = True
                             entry["steps"]["video"] = video_ok
                             problems = []
                             if not title:
@@ -1270,18 +1583,28 @@ class Scraper:
                                 problems.append("no images downloaded")
                             if not video_ok:
                                 problems.append("no video")
-                            entry["status"] = ("failed" if not title
+                            if cancelled_mid:
+                                problems.append("stopped during download")
+                            entry["status"] = ("stopped" if cancelled_mid
+                                               else "failed" if not title
                                                else "done")
                             entry["note"] = "; ".join(problems)
                             if problems:
                                 notes.append(f"{asin}: " + "; ".join(problems))
                             products.append({"asin": asin, "title": title,
                                              "about": about,
-                                             "info_sections": sections})
+                                             "info_sections": sections,
+                                             "images": image_files,
+                                             "video": video_ok,
+                                             "verify": verdict})
                             self._set(inputsProgress=list(progress),
-                                      status=(f"[{done}/{total}] {asin} done "
+                                      status=(f"[{done}/{total}] {asin} "
+                                              f"{'stopped' if cancelled_mid else 'done'} "
                                               f"({images_ok} images"
                                               f"{', video' if video_ok else ''})"))
+                            if cancelled_mid:
+                                stopped = "cancelled"
+                                break
                             time.sleep(1.0)
                         # info.txt + zip for this keyword (even a stopped
                         # run keeps what it already downloaded).
@@ -1289,6 +1612,14 @@ class Scraper:
                             with open(os.path.join(job_dir, "info.txt"),
                                       "w", encoding="utf-8") as f:
                                 f.write(build_info_txt(keyword, products))
+                            with open(os.path.join(job_dir, "products.json"),
+                                      "w", encoding="utf-8") as f:
+                                json.dump(build_products_json(keyword, products),
+                                          f, indent=1)
+                            with open(os.path.join(job_dir, "youtube-draft.json"),
+                                      "w", encoding="utf-8") as f:
+                                json.dump(build_youtube_draft(keyword, products),
+                                          f, indent=1)
                         if notes:
                             with open(os.path.join(job_dir, "notes.txt"),
                                       "w", encoding="utf-8") as f:
@@ -1484,6 +1815,9 @@ class Scraper:
                         if self.cancelled:
                             break
                         seen, candidates, skipped, raw_found = set(), [], 0, 0
+                        kitchen_relevance_on = bool(
+                            config.get("kitchenRelevance", True)) and _is_kitchen_keyword(
+                            keyword.lower().strip())
                         max_pages = min(15, max(3, math.ceil(count / 3)))
                         page_no = 1
                         self._set(currentKeyword=keyword, page=page_no,
@@ -1562,6 +1896,9 @@ class Scraper:
                                         continue
                                     if config.get("maxPrice", 0) > 0 and pval > config["maxPrice"]:
                                         continue
+                                    if kitchen_relevance_on:
+                                        item["relevanceScore"], _ = kitchen_relevance_score(
+                                            keyword, item.get("title") or "")
                                     seen.add(asin)
                                     candidates.append(item)
                                 if len(candidates) >= max(count * 3, 25):
@@ -1579,7 +1916,20 @@ class Scraper:
                                 self._set(isRunning=False)
                             break
                         if candidates:
-                            candidates.sort(key=lambda b: (-b.get("sales", 0),
+                            # Drop duplicate listings of the same product
+                            # (same title signature, different ASIN) so a
+                            # Top-5 never carries the same pot twice.
+                            deduped, sig_seen = [], set()
+                            for cand in candidates:
+                                sig = title_signature(cand.get("title") or "")
+                                if sig and sig in sig_seen:
+                                    skipped += 1
+                                    continue
+                                sig_seen.add(sig)
+                                deduped.append(cand)
+                            candidates = deduped
+                            candidates.sort(key=lambda b: (-b.get("relevanceScore", 2),
+                                                         -b.get("sales", 0),
                                                          -b.get("reviewCount", 0),
                                                          -b.get("rating", 0)))
                             top = candidates[:count]
