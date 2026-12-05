@@ -16,6 +16,7 @@ Hard rules:
 
 import csv
 import io
+import json
 import math
 import os
 import re
@@ -1092,6 +1093,66 @@ def build_info_txt(keyword, products):
     return "\n".join(lines)
 
 
+def gate_decision(verdict_status, override=False):
+    """dp-Verify gate for Video Inputs downloads. Returns (allow, note).
+
+    ok -> allow. mismatch / unavailable / not_found -> exclude the ASIN
+    from the zip unless the user ticked the override. blocked is handled
+    by the caller (stops the run, never bypassed).
+    """
+    if verdict_status == "ok":
+        return True, ""
+    if override:
+        return True, f"Verify gate overridden ({verdict_status})"
+    return False, f"Verify gate: {verdict_status}"
+
+
+def build_products_json(keyword, products):
+    """products.json: machine-readable twin of info.txt, so downstream
+    tools never depend on parsing the text template."""
+    out_products = []
+    for prod in products:
+        specs = {}
+        for sec in prod.get("info_sections") or []:
+            for key, val in sec.get("rows") or []:
+                specs[key] = val
+        verify = prod.get("verify") or {}
+        out_products.append({
+            "asin": prod.get("asin", ""),
+            "title": prod.get("title", ""),
+            "about": prod.get("about") or [],
+            "specs": specs,
+            "images": prod.get("images") or [],
+            "video": bool(prod.get("video")),
+            "verify": {"status": verify.get("status", ""),
+                       "price": verify.get("price", "")},
+        })
+    return {"keyword": keyword, "channel": "Smart Picks",
+            "amazon_tag": "smartpicks36-20", "products": out_products}
+
+
+def build_youtube_draft(keyword, products):
+    """youtube-draft.json: metadata skeleton written at collection time.
+    Chapters and final ranking are added after the video is rendered."""
+    kw = keyword.strip()
+    n = len(products)
+    return {
+        "keyword": kw,
+        "title_suggestions": [
+            f"Top {n} {kw} on Amazon (2026)",
+            f"Best {kw} 2026 — Top {n} Picks",
+        ],
+        "tags": [kw.lower(), f"best {kw.lower()}", f"{kw.lower()} review",
+                 "kitchen gadgets", "amazon finds"],
+        "products": [{"asin": p.get("asin", ""), "title": p.get("title", "")}
+                     for p in products],
+        "chapters": None,
+        "note": "Draft from ASIN Scraper; chapters, ranking and final "
+                "title are set after render.",
+    }
+
+
+
 class Scraper:
     """Runs in a background thread. state is a plain dict the UI polls."""
 
@@ -1277,6 +1338,50 @@ class Scraper:
         except Exception:
             return False
 
+    def _download_file_chunked(self, context, url, dest,
+                               chunk_size=4 * 1024 * 1024,
+                               timeout_ms=60000):
+        """Download url to dest in Range chunks, checking the Stop flag
+        between chunks so a large video download stops within seconds
+        instead of running to completion. Falls back to a single full
+        download when the server ignores Range (200). A cancelled
+        download removes the partial file and returns False."""
+        offset = 0
+        try:
+            with open(dest, "wb") as f:
+                while True:
+                    if self.cancelled:
+                        break
+                    resp = context.request.get(
+                        url,
+                        headers={"Range": f"bytes={offset}-{offset + chunk_size - 1}"},
+                        timeout=timeout_ms)
+                    if resp.status == 200:
+                        body = resp.body()
+                        f.seek(0)
+                        f.truncate()
+                        f.write(body)
+                        return len(body) >= 1024
+                    if resp.status == 416 and offset > 0:
+                        return True  # range past EOF: already complete
+                    if resp.status != 206:
+                        return False
+                    body = resp.body()
+                    if not body:
+                        break
+                    f.write(body)
+                    offset += len(body)
+                    if len(body) < chunk_size:
+                        return offset >= 1024
+        except Exception:
+            return False
+        # Cancelled mid-download: drop the partial file.
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        return False
+
     def download_inputs(self, config):
         """config: {"jobs": [{"keyword", "asins": [...]}...],
         "showBrowser", "usLocation", optional "dp_url_template"
@@ -1385,24 +1490,87 @@ class Scraper:
                             entry["steps"]["title"] = bool(title)
                             entry["steps"]["about"] = bool(about)
                             entry["steps"]["info"] = bool(sections)
+                            # dp-Verify gate: judge this dp page before
+                            # spending download time on its media. A
+                            # mismatch / unavailable / dead ASIN is
+                            # excluded from the zip (override tick in
+                            # the UI lets it through, noted).
+                            verdict = None
+                            if config.get("verifyGate", True):
+                                dp = {}
+                                try:
+                                    dp = page.evaluate(DP_JS) or {}
+                                except Exception:
+                                    dp = {}
+                                verdict = verdict_from_dp(
+                                    keyword, title, body_text,
+                                    config=config,
+                                    dp_price_candidates=dp.get(
+                                        "price_candidates"),
+                                    dp_availability=dp.get("availability"))
+                                if verdict["status"] == "blocked":
+                                    entry["status"] = "failed"
+                                    entry["note"] = "Amazon block page"
+                                    notes.append(
+                                        f"{asin}: Amazon block page — run stopped")
+                                    self._set(block_text=body_text[:2000],
+                                              block_url=url,
+                                              inputsProgress=list(progress))
+                                    stopped = "blocked"
+                                    break
+                                allow, gate_note = gate_decision(
+                                    verdict["status"],
+                                    override=bool(config.get(
+                                        "verifyGateOverride", False)))
+                                if not allow:
+                                    entry["status"] = "skipped"
+                                    entry["note"] = (
+                                        f"{gate_note} — {verdict['reason']}")
+                                    notes.append(
+                                        f"{asin}: excluded by Verify gate "
+                                        f"({verdict['status']}: "
+                                        f"{verdict['reason']})")
+                                    self._set(
+                                        inputsProgress=list(progress),
+                                        status=(f"[{done}/{total}] {asin} "
+                                                f"skipped by Verify gate "
+                                                f"({verdict['status']})"))
+                                    time.sleep(1.0)
+                                    continue
+                                if gate_note:
+                                    notes.append(f"{asin}: {gate_note}")
+                            if self.cancelled:
+                                entry["status"] = "stopped"
+                                entry["note"] = "Stopped by user"
+                                stopped = "cancelled"
+                                self._set(inputsProgress=list(progress))
+                                break
                             asin_dir = os.path.join(job_dir, asin)
                             os.makedirs(asin_dir, exist_ok=True)
                             images_ok = 0
+                            image_files = []
+                            cancelled_mid = False
                             for n, img_url in enumerate(
                                     pick_image_urls(details.get("images"))):
+                                if self.cancelled:
+                                    cancelled_mid = True
+                                    break
                                 dest = os.path.join(
                                     asin_dir, f"{asin}_img_{n}.jpg")
                                 if self._download_file(context, img_url, dest):
                                     images_ok += 1
+                                    image_files.append(f"{asin}_img_{n}.jpg")
                             entry["steps"]["images"] = images_ok
                             video_url = pick_video_url(details.get("videos"))
                             video_ok = False
-                            if video_url:
-                                video_ok = self._download_file(
+                            if video_url and not cancelled_mid \
+                                    and not self.cancelled:
+                                video_ok = self._download_file_chunked(
                                     context, video_url,
                                     os.path.join(asin_dir,
-                                                 f"{asin}_video.mp4"),
-                                    timeout_ms=180000)
+                                                 f"{asin}_video.mp4"))
+                            if self.cancelled:
+                                cancelled_mid = True
                             entry["steps"]["video"] = video_ok
                             problems = []
                             if not title:
@@ -1415,18 +1583,28 @@ class Scraper:
                                 problems.append("no images downloaded")
                             if not video_ok:
                                 problems.append("no video")
-                            entry["status"] = ("failed" if not title
+                            if cancelled_mid:
+                                problems.append("stopped during download")
+                            entry["status"] = ("stopped" if cancelled_mid
+                                               else "failed" if not title
                                                else "done")
                             entry["note"] = "; ".join(problems)
                             if problems:
                                 notes.append(f"{asin}: " + "; ".join(problems))
                             products.append({"asin": asin, "title": title,
                                              "about": about,
-                                             "info_sections": sections})
+                                             "info_sections": sections,
+                                             "images": image_files,
+                                             "video": video_ok,
+                                             "verify": verdict})
                             self._set(inputsProgress=list(progress),
-                                      status=(f"[{done}/{total}] {asin} done "
+                                      status=(f"[{done}/{total}] {asin} "
+                                              f"{'stopped' if cancelled_mid else 'done'} "
                                               f"({images_ok} images"
                                               f"{', video' if video_ok else ''})"))
+                            if cancelled_mid:
+                                stopped = "cancelled"
+                                break
                             time.sleep(1.0)
                         # info.txt + zip for this keyword (even a stopped
                         # run keeps what it already downloaded).
@@ -1434,6 +1612,14 @@ class Scraper:
                             with open(os.path.join(job_dir, "info.txt"),
                                       "w", encoding="utf-8") as f:
                                 f.write(build_info_txt(keyword, products))
+                            with open(os.path.join(job_dir, "products.json"),
+                                      "w", encoding="utf-8") as f:
+                                json.dump(build_products_json(keyword, products),
+                                          f, indent=1)
+                            with open(os.path.join(job_dir, "youtube-draft.json"),
+                                      "w", encoding="utf-8") as f:
+                                json.dump(build_youtube_draft(keyword, products),
+                                          f, indent=1)
                         if notes:
                             with open(os.path.join(job_dir, "notes.txt"),
                                       "w", encoding="utf-8") as f:

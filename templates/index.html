@@ -1431,6 +1431,19 @@
         </div>
       </div>
 
+      <div class="settings-group" style="margin-bottom: 8px;">
+        <label class="toggle-row"
+          title="Before downloading, each ASIN's dp page is checked live (title match + stock). Mismatched, unavailable or dead ASINs are excluded from the zip and reported in the log and notes.txt.">
+          <input type="checkbox" id="verifyGate" {{ 'checked' if settings.verifyGate }}>
+          <span><strong>Verify ASINs before download</strong> (dp gate)</span>
+        </label>
+        <label class="toggle-row"
+          title="Download ASINs even when the Verify gate flags them. They stay in the zip, with the gate verdict recorded in notes.txt and products.json.">
+          <input type="checkbox" id="verifyGateOverride" {{ 'checked' if settings.verifyGateOverride }}>
+          <span>Include ASINs that fail the gate</span>
+        </label>
+      </div>
+
       <div class="actions-group">
         <div class="btn-container">
           <button id="inputsDownloadBtn" class="btn btn-primary">
@@ -1598,6 +1611,8 @@
         driveFolderName: $('driveFolderName') ? $('driveFolderName').value : 'Video Inputs',
         driveAutoUpload: $('driveAutoUpload') ? $('driveAutoUpload').checked : false,
         drivePrimaryProject: $('drivePrimaryProject') ? $('drivePrimaryProject').value : '',
+        verifyGate: $('verifyGate') ? $('verifyGate').checked : true,
+        verifyGateOverride: $('verifyGateOverride') ? $('verifyGateOverride').checked : false,
         negativeKeywords: $('negativeKeywords').value.trim()
       };
     }
@@ -2031,7 +2046,7 @@
         'excludeAccessories', 'excludeSponsored', 'kitchenRelevance', 'showBrowser', 'usLocation',
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
         'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload',
-        'drivePrimaryProject'];
+        'drivePrimaryProject', 'verifyGate', 'verifyGateOverride'];
       SETTING_FIELD_IDS.forEach(id => {
         const el = $(id);
         if (!el) return;
@@ -2312,7 +2327,11 @@
         if (!jobs.length) { showToast('Add a keyword and tick at least one ASIN.'); return; }
         const res = await fetch('/api/download-inputs', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jobs })
+          body: JSON.stringify({
+            jobs,
+            verifyGate: $('verifyGate').checked,
+            verifyGateOverride: $('verifyGateOverride').checked
+          })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { showToast(data.error || 'Could not start download.'); return; }

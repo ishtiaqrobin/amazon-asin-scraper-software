@@ -83,6 +83,17 @@ ASINs that fail or have no video are listed in `notes.txt` inside
 the zip; the rest of the bundle still completes. Multiple keywords
 can be queued — each gets its own zip. Each zip row has a delete button (removes the zip and its folder), and **Clear All Files** empties the whole `outputs/` folder.
 
+**Verify gate (Dec 2026, ON by default):** before downloading an
+ASIN's media, its dp page is judged live (title match + stock, the
+same verdict as the Verify ASINs badges). Mismatched, unavailable
+or dead ASINs are excluded from the zip and reported in the log
+and `notes.txt`; the "Include ASINs that fail the gate" tick lets
+them through with the verdict recorded. Each zip also carries
+`products.json` (machine-readable twin of `info.txt`, including
+the gate verdict per ASIN) and `youtube-draft.json` (title/tag
+skeleton finalized after render), so downstream video tools never
+depend on parsing the text template.
+
 ### Google Drive upload (optional)
 
 Finished zips can upload straight to Google Drive through the

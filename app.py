@@ -36,6 +36,7 @@ DEFAULT_SETTINGS = {
     "showBrowser": False, "usLocation": True,
     "negativeKeywords": "",
     "driveFolderName": "Video Inputs", "driveAutoUpload": False,
+    "verifyGate": True, "verifyGateOverride": False,
     "drivePrimaryProject": "",
 }
 
@@ -85,7 +86,8 @@ _SETTINGS_NUMERIC = {
 }
 _SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
                   "excludeSponsored", "kitchenRelevance", "showBrowser",
-                  "usLocation", "driveAutoUpload")
+                  "usLocation", "driveAutoUpload", "verifyGate",
+                  "verifyGateOverride")
 
 
 def sanitize_settings(data):
@@ -354,7 +356,16 @@ def api_download_inputs():
     settings = load_settings()
     config = {"jobs": jobs,
               "showBrowser": bool(settings.get("showBrowser", False)),
-              "usLocation": bool(settings.get("usLocation", True))}
+              "usLocation": bool(settings.get("usLocation", True)),
+              "verifyGate": bool(settings.get("verifyGate", True)),
+              "verifyGateOverride": bool(settings.get("verifyGateOverride", False)),
+              "strictRelevance": bool(settings.get("strictRelevance", True)),
+              "strictGender": bool(settings.get("strictGender", True)),
+              "excludeAccessories": bool(settings.get("excludeAccessories", True)),
+              "kitchenRelevance": bool(settings.get("kitchenRelevance", True)),
+              "negativeKeywords": [w.strip() for w in
+                                   str(settings.get("negativeKeywords", "")).split(",")
+                                   if w.strip()]}
     scraper.cancelled = False
     worker = threading.Thread(target=scraper.download_inputs,
                               args=(config,), daemon=True)
