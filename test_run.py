@@ -807,7 +807,7 @@ def run_inputs_tests():
     ran = []
     gate = threading.Event()
     real_run = app_module.drive_upload_one
-    def fake_run(name, channel_id="smart-picks"):
+    def fake_run(name, channel_id="smart-picks", replace=False):
         ran.append(name)
         gate.wait(5)
     app_module.drive_upload_one = fake_run
@@ -1011,6 +1011,20 @@ def run_drive_tests():
                             "application/vnd.google-apps.folder"})
                 return self._send(404, {"error": {"message": "nf"}})
             return self._send(404, {})
+
+        def do_PATCH(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            fid = self.path.rsplit("/", 1)[-1].split("?")[0]
+            try:
+                payload = json.loads(body.decode() or "{}")
+            except Exception:
+                payload = {}
+            if payload.get("trashed"):
+                trashed_ids.add(fid)
+            return self._send(200, {"id": fid,
+                                    "trashed": bool(
+                                        payload.get("trashed"))})
 
         def do_PUT(self):
             length = int(self.headers.get("Content-Length") or 0)
@@ -1218,6 +1232,14 @@ def run_drive_tests():
           sorted(f["name"] for f in listed2) == [
               "smart-picks-2026-12-06.json",
               "smart-picks-2026-12-07.json"], repr(listed2))
+    trashed_n = up.trash_same_name(
+        "Collect Queue", "smart-picks-2026-12-06.json",
+        project_names=["proj-b"])
+    check("trash_same_name trashes matching files only",
+          trashed_n == 1 and "qfile1" in trashed_ids
+          and up.trash_same_name("Collect Queue", "nope.zip",
+                                 project_names=["proj-b"]) == 0,
+          repr((trashed_n, trashed_ids)))
     before = set(up.uploads())
     report_path = os.path.join(tmp, "collect-report-2026-12-06.json")
     with open(report_path, "w") as f:
@@ -1680,6 +1702,50 @@ def run_auto_collect_tests():
     check("settings save refreshes channel state immediately",
           rows_after == {k: not v for k, v in rows_before.items()},
           repr((rows_before, rows_after)))
+
+    # Recollect entries (2026-12-06): a dated queue file may ask
+    # to redo a keyword whose existing zip is bad or missing.
+    # It stays pending despite the collected mark until a
+    # collect dated on/after the queue date satisfies it, with
+    # its own retry budget.
+    _reg = ac.AutoCollectRegistry(
+        os.path.join(os.path.dirname(__file__),
+                     ".test-recollect-registry.json"))
+    try:
+        _reg.record_result("smart-picks", "Molcajete", "collected",
+                           zip_name="molcajete.zip",
+                           date="2026-12-06")
+        _entry = {"keyword": "Molcajete", "recollect": True,
+                  "queue_date": "2026-12-07"}
+        _plain = {"keyword": "Molcajete"}
+        _ok1 = (_reg.entry_pending("smart-picks", _entry)
+                and not _reg.entry_pending("smart-picks", _plain))
+        _reg.note_recollect_attempt("smart-picks", "Molcajete",
+                                    "2026-12-07")
+        _reg.note_recollect_attempt("smart-picks", "Molcajete",
+                                    "2026-12-07")
+        _ok2 = not _reg.entry_pending("smart-picks", _entry)
+        _reg.record_result("smart-picks", "Molcajete",
+                           "collected",
+                           zip_name="molcajete.zip",
+                           date="2026-12-07")
+        _ok3 = not _reg.entry_pending("smart-picks", _entry)
+        _parsed, _notes = ac.parse_queue_payload(
+            {"channel": "smart-picks", "date": "2026-12-07",
+             "keywords": [{"keyword": "Molcajete",
+                           "recollect": True}]},
+            "smart-picks")
+        _ok4 = (_parsed and _parsed[0].get("recollect") is True
+                and _parsed[0].get("queue_date") == "2026-12-07")
+        check("recollect entry pending until satisfied, "
+              "budgeted, parsed",
+              _ok1 and _ok2 and _ok3 and _ok4,
+              repr((_ok1, _ok2, _ok3, _ok4)))
+    finally:
+        try:
+            os.remove(_reg.path)
+        except OSError:
+            pass
 
     print(f"AUTO-COLLECT TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1

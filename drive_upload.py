@@ -589,6 +589,27 @@ class DriveUploader:
             return self._upload_with_project(
                 proj, local_path, folder_name, record_name=record_name)
 
+    def trash_same_name(self, folder_name, filename,
+                        primary_project=None, project_names=None):
+        """Trash every file with this name in the folder (recollect
+        replace: the old zip is the bad one being superseded).
+        Trashing is recoverable for 30 days. Returns how many
+        files were trashed; per-file failures are skipped."""
+        proj = self._channel_primary(primary_project, project_names)
+        trashed = 0
+        for f in self.list_folder_files(
+                folder_name, primary_project=primary_project,
+                project_names=project_names):
+            if f.get("name") != filename or not f.get("id"):
+                continue
+            try:
+                self._api(proj, "PATCH", f"/files/{f['id']}",
+                          json_body={"trashed": True})
+                trashed += 1
+            except DriveError:
+                continue
+        return trashed
+
     def zip_name_exists(self, folder_name, filename,
                         primary_project=None, project_names=None):
         """True when the channel's zip folder already holds a file

@@ -312,11 +312,14 @@ def parse_queue_payload(data, channel_id):
     raw = data.get("keywords")
     if not isinstance(raw, list):
         return [], ["queue file has no keywords list — skipped"]
+    queue_date = str(data.get("date") or "").strip()[:10]
     entries, seen = [], set()
     for item in raw[:200]:
+        recollect = False
         if isinstance(item, dict):
             keyword = str(item.get("keyword") or "").strip()[:200]
             ktype = str(item.get("type") or "").strip()[:40]
+            recollect = bool(item.get("recollect"))
         elif isinstance(item, str):
             keyword = item.strip()[:200]
             ktype = ""
@@ -331,7 +334,9 @@ def parse_queue_payload(data, channel_id):
             notes.append(f"duplicate keyword skipped: {keyword}")
             continue
         seen.add(key)
-        entries.append({"keyword": keyword, "type": ktype})
+        entries.append({"keyword": keyword, "type": ktype,
+                        "recollect": recollect,
+                        "queue_date": queue_date})
     return entries, notes
 
 
@@ -534,28 +539,67 @@ class AutoCollectRegistry:
             return True
         return self.attempts(channel_id, keyword) >= MAX_ATTEMPTS
 
+    def recollect_attempts(self, channel_id, keyword, queue_date):
+        rec = (self.data.get("recollect_attempts", {})
+               .get(channel_id) or {}).get(
+                   (keyword or "").strip().lower()) or {}
+        if rec.get("queue_date") != queue_date:
+            return 0
+        return int(rec.get("count", 0))
+
+    def note_recollect_attempt(self, channel_id, keyword,
+                               queue_date):
+        per = self.data.setdefault(
+            "recollect_attempts", {}).setdefault(channel_id, {})
+        key = (keyword or "").strip().lower()
+        count = self.recollect_attempts(channel_id, keyword,
+                                        queue_date)
+        per[key] = {"queue_date": queue_date, "count": count + 1}
+
+    def entry_pending(self, channel_id, entry):
+        """One queue entry still to attempt. A "recollect" entry
+        (a dated queue file asking to redo a keyword whose old
+        zip is bad or missing) is pending even when the keyword
+        is already collected — until a collect dated on/after
+        the queue file's date satisfies it, with its own retry
+        budget so a failing recollect cannot loop forever."""
+        keyword = (entry or {}).get("keyword")
+        if (entry or {}).get("recollect"):
+            queue_date = (entry or {}).get("queue_date") or ""
+            coll = self.collected_entry(channel_id, keyword)
+            if coll is not None and queue_date \
+                    and (coll.get("date") or "") >= queue_date:
+                return False
+            if not queue_date:
+                return not self.keyword_terminal(channel_id,
+                                                 keyword)
+            return self.recollect_attempts(
+                channel_id, keyword, queue_date) < MAX_ATTEMPTS
+        return not self.keyword_terminal(channel_id, keyword)
+
     def pending_keywords(self, channel_id, entries):
         """Queue entries still to attempt: not collected and with
         retries left. Blocked/not-attempted keywords carry no
         attempt, so they stay pending for the next run."""
         return [e for e in entries or []
-                if not self.keyword_terminal(channel_id,
-                                             e.get("keyword"))]
+                if self.entry_pending(channel_id, e)]
 
     def pending_count(self, channel_id):
         snapshot = self.data["queue_snapshot"].get(channel_id) or {}
-        keywords = []
+        entries = []
         for file_id, kws in snapshot.items():
             if self.queue_file_processed(channel_id, file_id):
                 continue
-            keywords.extend({"keyword": k} for k in kws or [])
+            for k in kws or []:
+                entries.append(k if isinstance(k, dict)
+                               else {"keyword": k})
         seen, pending = set(), 0
-        for entry in keywords:
-            key = entry["keyword"].strip().lower()
-            if key in seen:
+        for entry in entries:
+            key = (entry.get("keyword") or "").strip().lower()
+            if not key or key in seen:
                 continue
             seen.add(key)
-            if not self.keyword_terminal(channel_id, entry["keyword"]):
+            if self.entry_pending(channel_id, entry):
                 pending += 1
         return pending
 

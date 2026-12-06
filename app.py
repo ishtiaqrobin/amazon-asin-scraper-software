@@ -364,7 +364,8 @@ def _upload_cancel_requested(filename):
         return bool(active and active.get("cancel"))
 
 
-def drive_upload_one(relpath, channel_id="smart-picks"):
+def drive_upload_one(relpath, channel_id="smart-picks",
+                     replace=False):
     """Upload one outputs/ zip to its channel's Drive folder
     (queue worker only). Uploads a snapshot copy; every outcome
     ends in a terminal state, never stuck on "uploading"."""
@@ -398,6 +399,18 @@ def drive_upload_one(relpath, channel_id="smart-picks"):
                                           "sent": 0, "total": total,
                                           "project": ""}
     try:
+        if replace:
+            # Recollect: trash the old same-name zip first so the
+            # folder keeps exactly one (the new) zip per keyword.
+            # Best effort — a trash failure still uploads.
+            try:
+                uploader.trash_same_name(
+                    folder, filename,
+                    primary_project=_channel_primary_project(
+                        channel, settings),
+                    project_names=_channel_project_names(channel))
+            except Exception:
+                pass
         result = uploader.upload_file(
             snapshot, folder,
             primary_project=_channel_primary_project(channel,
@@ -443,7 +456,7 @@ def drive_upload_one(relpath, channel_id="smart-picks"):
 
 def _upload_worker():
     while True:
-        relpath, channel_id = _upload_queue.get()
+        relpath, channel_id, replace = _upload_queue.get()
         with _upload_lock:
             _upload_queued.discard(relpath)
             cancelled = relpath in _upload_cancelled
@@ -458,13 +471,14 @@ def _upload_worker():
                 f"{os.path.basename(relpath)}.")
             continue
         try:
-            drive_upload_one(relpath, channel_id)
+            drive_upload_one(relpath, channel_id, replace=replace)
         finally:
             with _upload_lock:
                 _upload_active.pop(relpath, None)
 
 
-def _enqueue_upload(relpath, channel_id="smart-picks"):
+def _enqueue_upload(relpath, channel_id="smart-picks",
+                    replace=False):
     """Queue a zip for Drive upload to its channel's folder.
     Returns False when it is already queued or uploading (never
     uploaded twice at once)."""
@@ -482,7 +496,7 @@ def _enqueue_upload(relpath, channel_id="smart-picks"):
                                           "project": ""}
     if start:
         threading.Thread(target=_upload_worker, daemon=True).start()
-    _upload_queue.put((relpath, channel_id))
+    _upload_queue.put((relpath, channel_id, replace))
     return True
 
 
@@ -694,7 +708,11 @@ def _fetch_channel_queue(channel, settings):
         parsed, parse_notes = ac.parse_queue_payload(
             payload, channel["id"])
         notes.extend(parse_notes)
-        snapshot[file_id] = [e["keyword"] for e in parsed]
+        snapshot[file_id] = [{
+            "keyword": e["keyword"],
+            "recollect": bool(e.get("recollect")),
+            "queue_date": e.get("queue_date") or "",
+        } for e in parsed]
         file_ids.append(file_id)
         for entry in parsed:
             key = entry["keyword"].strip().lower()
@@ -781,6 +799,13 @@ def run_auto_collect():
         kept = []
         for entry in pending:
             zip_name = ac.zip_name_for_keyword(entry["keyword"])
+            # A recollect entry explicitly asks to redo this
+            # keyword — the existing zip is the bad/missing one
+            # being replaced, so the duplicate guard must not
+            # mark it collected.
+            if entry.get("recollect"):
+                kept.append(entry)
+                continue
             if uploader.zip_name_exists(
                     channel.get("zip_folder_name") or "Video Inputs",
                     zip_name,
@@ -820,11 +845,27 @@ def run_auto_collect():
         refresh_auto_collect_state()
         return
 
+    # Recollect bookkeeping: manual-needed outcomes consume the
+    # recollect retry budget, and a recollected zip replaces the
+    # old same-name zip in Drive instead of duplicating it.
+    recollect_by_channel = {}
+    for item in work:
+        recollect_by_channel[item["channel"]["id"]] = {
+            e["keyword"].strip().lower(): e.get("queue_date") or ""
+            for e in item["keywords"] if e.get("recollect")}
+
     def on_keyword(channel, result):
         auto_registry.record_result(
             channel["id"], result.get("keyword"),
             result.get("status"), asins=result.get("asins"),
             zip_name=result.get("zip_name"), date=date)
+        if result.get("status") == "manual-needed":
+            qd = recollect_by_channel.get(
+                channel["id"], {}).get(
+                    (result.get("keyword") or "").strip().lower())
+            if qd:
+                auto_registry.note_recollect_attempt(
+                    channel["id"], result.get("keyword"), qd)
         auto_registry.save()
         _set_auto_status(
             f"Auto Collect [{channel['name']}]: "
@@ -832,7 +873,14 @@ def run_auto_collect():
 
     def on_zip_complete(channel, relpath):
         if relpath:
-            _enqueue_upload(relpath, channel["id"])
+            recollect_zips = {
+                ac.zip_name_for_keyword(kw)
+                for kw in recollect_by_channel.get(
+                    channel["id"], {})}
+            _enqueue_upload(
+                relpath, channel["id"],
+                replace=os.path.basename(relpath)
+                in recollect_zips)
 
     def on_channel_done(channel, results, run_notes):
         notes = list(fetch_notes.get(channel["id"]) or []) \
@@ -866,7 +914,10 @@ def run_auto_collect():
         for file_id in channel_files.get(channel["id"]) or []:
             keywords = snapshot.get(file_id) or []
             if keywords and all(
-                    auto_registry.keyword_terminal(channel["id"], k)
+                    not auto_registry.entry_pending(
+                        channel["id"],
+                        k if isinstance(k, dict)
+                        else {"keyword": k})
                     for k in keywords):
                 auto_registry.mark_queue_file(channel["id"], file_id)
         auto_registry.set_last_report(channel["id"], {
