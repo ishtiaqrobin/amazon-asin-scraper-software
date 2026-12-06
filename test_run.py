@@ -1658,6 +1658,29 @@ def run_auto_collect_tests():
           "channelTogglePending" in html
           and "effEnabled" in html)
 
+    # Toggle visibility (2026-12-06, second report): the card
+    # renders from state.autoCollect.channels, which refreshed
+    # only on scheduler ticks — a saved toggle stayed invisible
+    # until the next tick or an app restart. A settings save
+    # must refresh the state immediately.
+    with app_module.app.test_client() as client:
+        before = client.get("/api/state").get_json()
+        rows_before = {c["id"]: c["enabled"] for c in
+                       before["autoCollect"]["channels"]}
+        flipped = [dict(c, enabled=not c["enabled"])
+                   for c in app_module.load_settings()["channels"]]
+        client.post("/api/settings", json={"channels": flipped})
+        after = client.get("/api/state").get_json()
+        rows_after = {c["id"]: c["enabled"] for c in
+                      after["autoCollect"]["channels"]}
+        # restore
+        client.post("/api/settings", json={
+            "channels": [dict(c, enabled=rows_before[c["id"]])
+                         for c in flipped]})
+    check("settings save refreshes channel state immediately",
+          rows_after == {k: not v for k, v in rows_before.items()},
+          repr((rows_before, rows_after)))
+
     print(f"AUTO-COLLECT TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 

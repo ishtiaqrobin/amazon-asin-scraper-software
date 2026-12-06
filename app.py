@@ -1090,6 +1090,11 @@ def api_settings():
     unknown keys are ignored. No Start press needed."""
     data = request.get_json(force=True, silent=True) or {}
     merged = save_settings_merged(data)
+    # The Auto Collect card renders from state, not from the
+    # settings file — refresh it now so a channel toggle (or a
+    # schedule edit) shows immediately instead of at the next
+    # scheduler tick up to a minute later.
+    refresh_auto_collect_state()
     return jsonify({"success": True, "settings": merged})
 
 
