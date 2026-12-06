@@ -16,6 +16,8 @@ import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import auto_collect as ac  # noqa: E402
+import drive_upload  # noqa: E402
 from drive_upload import DriveError, DriveUploader  # noqa: E402
 from scraper import (  # noqa: E402
     Scraper, build_csv, build_info_txt, build_products_json,
@@ -293,6 +295,9 @@ def _fixture_server():
             pass
 
         def do_GET(self):
+            hits = getattr(self.server, "hits", None)
+            if hits is not None:
+                hits[self.path] = hits.get(self.path, 0) + 1
             base = f"http://127.0.0.1:{self.server.server_address[1]}"
             if self.path.startswith("/dp/B0TEST0001"):
                 body = FIXTURE_DP_FULL.replace("{base}", base).encode()
@@ -320,6 +325,7 @@ def _fixture_server():
             self.wfile.write(body)
 
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    srv.hits = {}
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -540,11 +546,119 @@ def run_inputs_tests():
     if os.path.isfile(zip_path):
         with zipfile.ZipFile(zip_path) as zf:
             names = zf.namelist()
-    check("stop mid-images keeps partial product",
+    check("stop mid-images excludes partial product, no zip",
           prog.get("B0TEST0001", {}).get("status") == "stopped"
-          and "fixture-liners/B0TEST0001/B0TEST0001_img_0.jpg" in names
-          and "fixture-liners/B0TEST0001/B0TEST0001_img_1.jpg" not in names,
+          and not os.path.isfile(zip_path),
           repr(names))
+
+    # -- Audit-fix regressions (2026-12-05): atomic bundles, resume,
+    # load-fail skip, outcome ranks, explicit zip contents. --
+    check("slugify capped", len(slugify("a " * 80)) <= 60)
+    pj2 = build_products_json("K", [{"asin": "B0TEST0001", "title": "T"}],
+                              outcome="partial",
+                              expected_asins=["B0TEST0001", "B0TEST0002"],
+                              skipped=[{"asin": "B0TEST0002",
+                                        "reason": "dp page could not be loaded"}])
+    check("products.json outcome fields",
+          pj2["complete"] is False and pj2["outcome"] == "partial"
+          and pj2["expected_asins"] == ["B0TEST0001", "B0TEST0002"]
+          and pj2["included_asins"] == ["B0TEST0001"]
+          and pj2["skipped"][0]["asin"] == "B0TEST0002", repr(pj2))
+    scraper.cancelled = False
+    ok = scraper._download_file_chunked(
+        _FakeCtx(_FakeReq()), "http://x/v.mp4", dest, chunk_size=3000)
+    check("chunked re-download ok", ok and os.path.getsize(dest) == len(blob))
+    class _FailReq:
+        def get(self, url, headers=None, timeout=None):
+            return _FakeResp(500, b"")
+    scraper.cancelled = False
+    ok = scraper._download_file_chunked(
+        _FakeCtx(_FailReq()), "http://x/v.mp4", dest, chunk_size=3000)
+    check("chunked failure removes partial file",
+          ok is False and not os.path.exists(dest))
+
+    ready = []
+    state2 = {"status": "", "error": None, "block_text": None,
+              "block_url": None, "inputsZips": []}
+    scraper2 = Scraper(state2, threading.Lock(),
+                       on_zip_ready=lambda n, p, c: ready.append((n, c)))
+    srv = _fixture_server()
+    port = srv.server_address[1]
+    for path in (slug_dir, zip_path):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+    cfg2 = {"showBrowser": False, "usLocation": False,
+            "verifyGate": False,
+            "dp_url_template": f"http://127.0.0.1:{port}/dp/{{asin}}"}
+    # B0TEST9999 404s (empty body): skipped after retry, run continues.
+    scraper2.download_inputs({**cfg2, "jobs": [{
+        "keyword": "Fixture Liners",
+        "asins": ["B0TEST0001", "B0TEST9999", "B0TEST0002"]}]})
+    names, pj3 = [], {}
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            pj3 = json.loads(zf.read("fixture-liners/products.json"))
+    prog = {p["asin"]: p for p in state2.get("inputsProgress") or []}
+    check("dp load fail skips ASIN, run continues, partial zip",
+          prog.get("B0TEST9999", {}).get("status") == "failed"
+          and prog.get("B0TEST0002", {}).get("status") == "done"
+          and pj3.get("outcome") == "partial"
+          and pj3.get("complete") is False
+          and not any("B0TEST9999" in n for n in names)
+          and ready == [("fixture-liners.zip", False)],
+          repr((prog, pj3.get("outcome"), ready)))
+    hits_0001 = srv.hits.get("/dp/B0TEST0001", 0)
+    # Resume: completed ASINs reused without new dp hits; dropping
+    # the failed ASIN makes the bundle complete and drops stale files.
+    ready.clear()
+    scraper2.download_inputs({**cfg2, "jobs": [{
+        "keyword": "Fixture Liners",
+        "asins": ["B0TEST0001", "B0TEST0002"]}]})
+    names, pj3 = [], {}
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            pj3 = json.loads(zf.read("fixture-liners/products.json"))
+    prog = {p["asin"]: p for p in state2.get("inputsProgress") or []}
+    check("resume reuses ASINs, stale files excluded, complete",
+          srv.hits.get("/dp/B0TEST0001", 0) == hits_0001
+          and "Reused" in (prog.get("B0TEST0001", {}).get("note") or "")
+          and pj3.get("outcome") == "complete"
+          and ready == [("fixture-liners.zip", True)],
+          repr((srv.hits, prog, pj3.get("outcome"), ready)))
+    # Rank protection: a stopped re-run must not replace the
+    # complete zip (cancel lands during B0TEST0002's images; it is
+    # reused here, so cancel on its first image download instead
+    # by using a fresh ASIN set with a downloadable second ASIN).
+    ready.clear()
+    orig_dl2 = scraper2._download_file
+    calls2 = {"n": 0}
+    def _dl_cancel2(context, url, dest, timeout_ms=60000):
+        ok = orig_dl2(context, url, dest, timeout_ms=timeout_ms)
+        calls2["n"] += 1
+        if calls2["n"] == 1:
+            scraper2.cancelled = True
+        return ok
+    scraper2._download_file = _dl_cancel2
+    scraper2.download_inputs({**cfg2, "jobs": [{
+        "keyword": "Fixture Liners",
+        "asins": ["B0TEST0001", "B0TEST0003"]}]})
+    scraper2._download_file = orig_dl2
+    srv.shutdown()
+    names, pj3 = [], {}
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            pj3 = json.loads(zf.read("fixture-liners/products.json"))
+    check("stopped re-run keeps previous complete zip",
+          pj3.get("outcome") == "complete"
+          and pj3.get("included_asins") == ["B0TEST0001", "B0TEST0002"]
+          and not any("B0TEST0003" in n for n in names)
+          and ready == [],
+          repr((pj3.get("outcome"), pj3.get("included_asins"), ready)))
 
     # Delete endpoints via the Flask test client.
     import app as app_module
@@ -579,10 +693,190 @@ def run_inputs_tests():
           and saved.get("verifyGateOverride") is True, repr(saved))
     client.post("/api/settings",
                 json={"verifyGate": True, "verifyGateOverride": False})
+    # Selected Keywords persistence: inputJobs round-trip through
+    # POST /api/settings so a reload/restart restores the selection.
+    jobs = [{"keyword": "Pie Weights", "asins": [
+                {"asin": "B00004S1BT", "checked": True},
+                {"asin": "B083N9Q761", "checked": False}]},
+            {"keyword": "Granite Cookware Set", "asins": [
+                {"asin": "B0TEST0002", "checked": True}]}]
+    r = client.post("/api/settings", json={"inputJobs": jobs})
+    saved = app_module.load_settings()
+    check("selected keywords persist",
+          r.status_code == 200 and saved.get("inputJobs") == jobs,
+          repr(saved.get("inputJobs")))
+    r = client.post("/api/settings", json={"inputJobs": [
+        {"keyword": "Pie Weights", "asins": [
+            {"asin": "B00004S1BT", "checked": True},
+            {"asin": "B00004S1BT", "checked": False},
+            {"asin": "", "checked": True}]},
+        {"keyword": "Pie Weights", "asins": [
+            {"asin": "B0DUP00001", "checked": True}]},
+        {"keyword": "", "asins": [{"asin": "B0BAD00001", "checked": True}]},
+        "junk", {"keyword": "No ASINs", "asins": []}]})
+    saved = app_module.load_settings()
+    check("selected keywords sanitized",
+          saved.get("inputJobs") == [{"keyword": "Pie Weights", "asins": [
+              {"asin": "B00004S1BT", "checked": True}]}],
+          repr(saved.get("inputJobs")))
+    # The page renders the saved selection so load can restore it.
+    page = client.get("/").get_data(as_text=True)
+    check("saved selection rendered in page",
+          "SAVED_INPUT_JOBS" in page and "Pie Weights" in page
+          and "B00004S1BT" in page)
+    # Drive progress: polling must cover in-flight uploads and the
+    # zip row must show live percentage + MB.
+    check("drive upload keeps polling + shows MB",
+          "hasActiveDriveUpload(state)" in page
+          and "ensurePolling();" in page
+          and "formatMB(up.sent)" in page)
+    client.post("/api/settings", json={"inputJobs": []})
+    # Upload state carries the file total from the start, so the
+    # UI can show MB sent/total before the first chunk lands.
+    with open(os.path.join(outputs, "prog.zip"), "wb") as f:
+        f.write(b"p" * 12345)
+    seen = {}
+    real_upload = app_module.uploader.upload_file
+
+    def fake_upload(path, folder, primary_project=None,
+                    should_cancel=None, record_name=None,
+                    project_names=None, registry_key=None):
+        seen.update(app_module.state["driveUploads"].get("prog.zip") or {})
+        seen["record_name"] = record_name
+        return {"project": "proj-a", "file_id": "x", "fallback": False}
+
+    app_module.uploader.upload_file = fake_upload
+    try:
+        app_module.drive_upload_one("prog.zip")
+    finally:
+        app_module.uploader.upload_file = real_upload
+    check("upload state carries total from start",
+          seen.get("status") == "uploading" and seen.get("total") == 12345
+          and seen.get("record_name") == "prog.zip"
+          and app_module.state["driveUploads"]["prog.zip"]["status"]
+          == "done", repr(seen))
+    # Duplicate keyword jobs merge into one.
+    merged_jobs = app_module._sanitize_jobs({"jobs": [
+        {"keyword": "Pie Weights", "asins": ["B00004S1BT"]},
+        {"keyword": "pie weights", "asins": ["B083N9Q761", "B00004S1BT"]}]})
+    check("duplicate keyword jobs merged",
+          merged_jobs == [{"keyword": "Pie Weights",
+                           "asins": ["B00004S1BT", "B083N9Q761"]}],
+          repr(merged_jobs))
+    # Zip list restores from disk (restart truth).
+    scan_dir = os.path.join(outputs, "scan-kw")
+    os.makedirs(scan_dir, exist_ok=True)
+    with open(os.path.join(scan_dir, "products.json"), "w") as f:
+        json.dump({"keyword": "Scan Kw", "outcome": "partial",
+                   "products": [{"asin": "B0SCAN0001"}]}, f)
+    with zipfile.ZipFile(os.path.join(outputs, "scan-kw.zip"), "w") as zf:
+        zf.writestr("scan-kw/info.txt", "x")
+    scanned = {z["filename"]: z for z in app_module.scan_inputs_zips()}
+    check("zip list restores from disk",
+          scanned.get("scan-kw.zip", {}).get("outcome") == "partial"
+          and scanned["scan-kw.zip"]["products"] == 1
+          and scanned["scan-kw.zip"]["complete"] is False
+          and scanned["scan-kw.zip"]["size"] > 0, repr(scanned))
+    # Delete/clear refuse while that zip is uploading.
+    with open(os.path.join(outputs, "guard.zip"), "wb") as f:
+        f.write(b"zip")
+    app_module._upload_queued.add("guard.zip")
+    r = client.post("/api/delete-input-zip",
+                    json={"filename": "guard.zip"})
+    r2 = client.post("/api/clear-inputs-files")
+    app_module._upload_queued.discard("guard.zip")
+    check("delete/clear blocked during upload",
+          r.status_code == 409 and r2.status_code == 409,
+          repr((r.status_code, r2.status_code)))
+    # Drive currency: registry size must match the file on disk.
+    cur_path = os.path.join(outputs, "cur.zip")
+    with open(cur_path, "wb") as f:
+        f.write(b"c" * 100)
+    st_cur = os.stat(cur_path)
+    app_module.uploader._state["uploads"]["cur.zip"] = {
+        "project": "proj-a", "file_id": "x", "size": 100,
+        "mtime": st_cur.st_mtime}
+    current_before = app_module._upload_is_current("cur.zip")
+    with open(cur_path, "ab") as f:
+        f.write(b"more")
+    check("drive currency tracks zip version",
+          current_before is True
+          and app_module._upload_is_current("cur.zip") is False)
+    del app_module.uploader._state["uploads"]["cur.zip"]
+    # Upload queue: dedupe + cancel-queued.
+    ran = []
+    gate = threading.Event()
+    real_run = app_module.drive_upload_one
+    def fake_run(name, channel_id="smart-picks", replace=False):
+        ran.append(name)
+        gate.wait(5)
+    app_module.drive_upload_one = fake_run
+    try:
+        first = app_module._enqueue_upload("q1.zip")
+        dupe = app_module._enqueue_upload("q1.zip")
+        app_module._enqueue_upload("q2.zip")
+        cancelled = app_module._cancel_upload("q2.zip")
+        gate.set()
+        for _ in range(50):
+            if not app_module._upload_busy():
+                break
+            threading.Event().wait(0.1)
+    finally:
+        app_module.drive_upload_one = real_run
+        gate.set()
+    check("upload queue dedupes + cancels queued",
+          first is True and dupe is False and cancelled is True
+          and ran == ["q1.zip"]
+          and app_module.state["driveUploads"].get(
+              "q2.zip", {}).get("status") == "cancelled",
+          repr((first, dupe, cancelled, ran)))
     r = client.post("/api/clear-inputs-files")
     check("clear all files",
           r.status_code == 200 and os.listdir(outputs) == [],
           r.get_data(as_text=True))
+    template = open(os.path.join(os.path.dirname(__file__),
+                                 "templates", "index.html"),
+                    encoding="utf-8").read()
+    check("selected keywords clear-all button + handler",
+          'id="inputsClearAllBtn"' in template
+          and "Removed all ${removed} keywords." in template
+          and "inputJobs = [];" in template)
+    check("wake-time sync hint in Auto Collect card",
+          "re-run it with a wake time 5 minutes earlier"
+          in template)
+    # A duplicate const in the page script kills every button
+    # (seen 2026-12-06: clearAllBtn declared twice in the
+    # DOMContentLoaded init block). Consts declared directly
+    # in that block (brace depth 1) share one scope and must
+    # be unique; consts inside nested handlers may repeat.
+    import re as _re
+    script = max(_re.findall(r"<script>(.*?)</script>",
+                             template, _re.S), key=len)
+    region = script[script.index(
+        "document.addEventListener('DOMContentLoaded'"):]
+    depth, top_consts = 0, []
+    for line in region.splitlines():
+        m = _re.match(r"\s*const (\w+) =", line)
+        if m and depth == 1:
+            top_consts.append(m.group(1))
+        depth += line.count("{") - line.count("}")
+        if depth == 0 and top_consts:
+            break
+    dupes = sorted({n for n in top_consts
+                    if top_consts.count(n) > 1})
+    check("no duplicate consts in init block",
+          not dupes, f"duplicates: {dupes}")
+    # Batch files need CRLF endings: cmd.exe mis-seeks goto
+    # labels in LF files and executes line fragments
+    # ("'M' is not recognized", seen 2026-12-06).
+    base = os.path.dirname(__file__)
+    crlf_ok = True
+    for bat in ("run.bat", "install-autostart.bat",
+                "uninstall-autostart.bat"):
+        raw = open(os.path.join(base, bat), "rb").read()
+        if raw.count(b"\n") != raw.count(b"\r\n"):
+            crlf_ok = False
+    check("batch files use CRLF line endings", crlf_ok)
     print(f"INPUTS TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
@@ -614,6 +908,8 @@ def run_drive_tests():
     quota_projects = {"proj-a"}
     sessions, folders = {}, {}
     folder_counter, trashed_ids = {}, set()
+    folders_by_name, queue_files, file_bytes = {}, {}, {}
+    extra_folders = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -655,6 +951,12 @@ def run_drive_tests():
                 proj = self._proj()
                 folder_counter[proj] = folder_counter.get(proj, 0) + 1
                 folders[proj] = f"folder-{proj}-{folder_counter[proj]}"
+                try:
+                    fname = json.loads(body or b"{}").get("name", "")
+                except ValueError:
+                    fname = ""
+                folders_by_name.setdefault(proj, {})[fname] = \
+                    folders[proj]
                 return self._send(200, {"id": folders[proj]})
             if path == "/upload/drive/v3/files":
                 sid = f"sess-{len(sessions)}"
@@ -670,10 +972,23 @@ def run_drive_tests():
             if path == "/drive/v3/files":
                 if self._proj() in quota_projects:
                     return self._quota()
-                fid = folders.get(self._proj())
+                q = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query
+                ).get("q", [""])[0]
+                if "in parents" in q:
+                    fid = q.split("'")[1] if "'" in q else ""
+                    return self._send(200, {
+                        "files": queue_files.get(fid, [])})
+                name = q.split("'")[1] if "name = '" in q else ""
+                fid = folders_by_name.get(self._proj(), {}).get(name) \
+                    or folders.get(self._proj())
                 alive = fid and fid not in trashed_ids
-                return self._send(200, {"files": [{"id": fid}] if alive
-                                        else []})
+                found = [{"id": fid}] if alive else []
+                for extra in extra_folders.get(
+                        (self._proj(), name), []):
+                    if extra not in trashed_ids:
+                        found.append({"id": extra})
+                return self._send(200, {"files": found})
             if path.startswith("/drive/v3/files/"):
                 if self._proj() in quota_projects:
                     return self._quota()
@@ -683,7 +998,12 @@ def run_drive_tests():
                         "id": fid, "trashed": True,
                         "mimeType":
                             "application/vnd.google-apps.folder"})
-                if fid in folders.values():
+                if "alt=media" in self.path and fid in file_bytes:
+                    return self._send(200, raw=file_bytes[fid])
+                all_fids = set(folders.values()) | {
+                    v for per in folders_by_name.values()
+                    for v in per.values()}
+                if fid in all_fids:
                     return self._send(200, {
                         "id": fid, "name": "Video Inputs",
                         "trashed": False,
@@ -691,6 +1011,20 @@ def run_drive_tests():
                             "application/vnd.google-apps.folder"})
                 return self._send(404, {"error": {"message": "nf"}})
             return self._send(404, {})
+
+        def do_PATCH(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            fid = self.path.rsplit("/", 1)[-1].split("?")[0]
+            try:
+                payload = json.loads(body.decode() or "{}")
+            except Exception:
+                payload = {}
+            if payload.get("trashed"):
+                trashed_ids.add(fid)
+            return self._send(200, {"id": fid,
+                                    "trashed": bool(
+                                        payload.get("trashed"))})
 
         def do_PUT(self):
             length = int(self.headers.get("Content-Length") or 0)
@@ -736,11 +1070,50 @@ def run_drive_tests():
           repr(res))
     check("resumable progress complete",
           progress and progress[-1][0] == progress[-1][1])
+    check("progress steps smooth + monotonic",
+          len(progress) >= 4
+          and all(progress[i][0] <= progress[i + 1][0]
+                  for i in range(len(progress) - 1)),
+          repr(progress))
+    # Cancel between chunks: UploadCancelled, nothing recorded.
+    from drive_upload import UploadCancelled
+    cancel_flag = {"on": False}
+    def progress_cancel(filename, sent, total, project):
+        cancel_flag["on"] = True
+    up_cancel = DriveUploader(tmp, on_progress=progress_cancel,
+                              token_url=f"{base}/token",
+                              api_base=f"{base}/drive/v3",
+                              upload_base=f"{base}/upload/drive/v3")
+    cancelled_ok = False
+    try:
+        up_cancel.upload_file(
+            zip_path, "Video Inputs", primary_project="proj-b",
+            should_cancel=lambda: cancel_flag["on"],
+            record_name="kw-cancel.zip")
+    except UploadCancelled:
+        cancelled_ok = True
+    check("upload cancel between chunks",
+          cancelled_ok
+          and "kw-cancel.zip" not in up_cancel.uploads(),
+          repr(up_cancel.uploads()))
     st = {p["name"]: p for p in up.projects_status()}
     check("quota project exhausted",
           st["proj-a"]["exhausted"] and not st["proj-b"]["exhausted"])
     check("upload recorded",
           up.uploads().get("kw.zip", {}).get("project") == "proj-b")
+    # Queue scope: tokens granted before drive.readonly report
+    # queue_scope_ok False (UI offers one Re-Connect); a token
+    # carrying the readonly scope reports True.
+    check("queue scope: old token needs re-connect",
+          st["proj-a"]["queue_scope_ok"] is False
+          and "drive.readonly" in drive_upload.SCOPE)
+    proj_a = next(p for p in up._projects() if p.name == "proj-a")
+    tok = proj_a.load_token() or {}
+    tok["scope"] = drive_upload.SCOPE
+    proj_a.save_token(tok)
+    st2 = {p["name"]: p for p in up.projects_status()}
+    check("queue scope: re-connected token ok",
+          st2["proj-a"]["queue_scope_ok"] is True)
     # Primary-first: quota cleared -> consecutive uploads stay on the
     # primary project instead of alternating to the standby.
     quota_projects.discard("proj-a")
@@ -811,8 +1184,865 @@ def run_drive_tests():
           result.get("ok") is True
           and os.path.isfile(os.path.join(cred, "proj-b.token.json")),
           repr(result))
+    # --- Auto Collect Drive routing ---
+    quota_projects.discard("proj-a")
+    up._state["exhausted"] = {}
+    res = up.upload_file(zip_path, "Video Inputs - Neat Habitat",
+                         project_names=["proj-b"],
+                         registry_key="neat-habitat/kw.zip")
+    check("channel project filter + registry key",
+          res["project"] == "proj-b"
+          and up.uploads().get("neat-habitat/kw.zip", {}).get(
+              "folder") == "Video Inputs - Neat Habitat",
+          repr(res))
+    check("channel_connected respects project set",
+          up.channel_connected(["proj-b"])
+          and not up.channel_connected(["nope"]))
+    # Queue folder listing + download through the channel primary.
+    qfid = "folder-proj-b-queue"
+    folders_by_name.setdefault("proj-b", {})["Collect Queue"] = qfid
+    queue_files[qfid] = [{"id": "qfile1",
+                          "name": "smart-picks-2026-12-06.json"}]
+    file_bytes["qfile1"] = json.dumps(
+        {"channel": "smart-picks",
+         "keywords": [{"keyword": "Tea Tray"}]}).encode()
+    listed = up.list_folder_files("Collect Queue",
+                                  project_names=["proj-b"])
+    dest = os.path.join(tmp, "queue-dl.json")
+    up.download_file("qfile1", dest, project_names=["proj-b"])
+    check("queue list + download",
+          [f["name"] for f in listed]
+          == ["smart-picks-2026-12-06.json"]
+          and json.load(open(dest))["keywords"][0]["keyword"]
+          == "Tea Tray", repr(listed))
+    check("zip_name_exists guard",
+          up.zip_name_exists("Collect Queue",
+                             "smart-picks-2026-12-06.json",
+                             project_names=["proj-b"])
+          and not up.zip_name_exists("Collect Queue", "nope.zip",
+                                     project_names=["proj-b"]))
+    # Duplicate same-name folders (Muse's + app-owned fallback):
+    # listing merges files from both.
+    extra_folders[("proj-b", "Collect Queue")] = ["folder-proj-b-queue2"]
+    queue_files["folder-proj-b-queue2"] = [
+        {"id": "qfile2", "name": "smart-picks-2026-12-07.json"}]
+    listed2 = up.list_folder_files("Collect Queue",
+                                   project_names=["proj-b"])
+    check("queue list merges duplicate folders",
+          sorted(f["name"] for f in listed2) == [
+              "smart-picks-2026-12-06.json",
+              "smart-picks-2026-12-07.json"], repr(listed2))
+    trashed_n = up.trash_same_name(
+        "Collect Queue", "smart-picks-2026-12-06.json",
+        project_names=["proj-b"])
+    check("trash_same_name trashes matching files only",
+          trashed_n == 1 and "qfile1" in trashed_ids
+          and up.trash_same_name("Collect Queue", "nope.zip",
+                                 project_names=["proj-b"]) == 0,
+          repr((trashed_n, trashed_ids)))
+    before = set(up.uploads())
+    report_path = os.path.join(tmp, "collect-report-2026-12-06.json")
+    with open(report_path, "w") as f:
+        f.write("{}")
+    fid = up.upload_small_file(report_path, "Collect Queue",
+                               project_names=["proj-b"])
+    check("small report upload skips registry",
+          fid == "file-proj-b" and set(up.uploads()) == before,
+          repr(fid))
+    check("multi-folder cache keeps both folders",
+          set(up._state["folders"].get("proj-b", {}))
+          >= {"Video Inputs - Neat Habitat", "Collect Queue"},
+          repr(up._state["folders"].get("proj-b")))
     srv.shutdown()
     print(f"DRIVE TESTS: {passed}/{total} passed")
+    return 0 if passed == total else 1
+
+
+def run_auto_collect_tests():
+    """Auto Collect logic (no network): queue parsing, gate-fill
+    replacement paths, registry rules, report shape, channel
+    settings migration, channel routing of products.json."""
+    import tempfile
+
+    passed = total = 0
+
+    def check(label, ok, detail=""):
+        nonlocal passed, total
+        total += 1
+        passed += bool(ok)
+        print(f"[{total:02d}] {'PASS' if ok else 'FAIL'} {label}"
+              f"{'' if ok else ' ' + detail}")
+
+    # --- channel settings migration ---
+    chans = ac.sanitize_channels(None)
+    check("channels default migration",
+          [c["id"] for c in chans] == ["smart-picks", "neat-habitat"]
+          and chans[0]["enabled"] is True
+          and chans[1]["enabled"] is False
+          and chans[1]["zip_folder_name"]
+          == "Video Inputs - Neat Habitat", repr(chans))
+    chans = ac.sanitize_channels([
+        {"id": "neat-habitat", "enabled": True, "junk": 1},
+        {"id": "neat-habitat", "enabled": False},
+        "garbage",
+        {"id": "Bad Id!!", "name": "X"}])
+    check("channels sanitized + deduped",
+          [c["id"] for c in chans][:2] == ["smart-picks", "neat-habitat"]
+          and ac.channel_by_id(chans, "neat-habitat")["enabled"] is True
+          and ac.channel_by_id(chans, "bad-id") is not None,
+          repr(chans))
+
+    # --- queue parsing ---
+    entries, notes = ac.parse_queue_payload(
+        {"channel": "smart-picks", "date": "2026-12-06",
+         "keywords": [{"keyword": "Tea Tray", "type": "Generic"},
+                      "Salt Cellar",
+                      {"keyword": "Tea Tray"},
+                      {"keyword": ""}, 42]},
+        "smart-picks")
+    check("queue parse dedupes + skips malformed",
+          [e["keyword"] for e in entries] == ["Tea Tray", "Salt Cellar"]
+          and entries[0]["type"] == "Generic" and notes,
+          repr((entries, notes)))
+    entries, notes = ac.parse_queue_payload(
+        {"channel": "neat-habitat", "keywords": ["Closet Organizer"]},
+        "smart-picks")
+    check("queue wrong channel skipped",
+          entries == [] and notes, repr((entries, notes)))
+    entries, _ = ac.parse_queue_payload({"keywords": "nope"},
+                                        "smart-picks")
+    check("queue malformed payload skipped", entries == [])
+    check("variant queries deterministic",
+          ac.variant_queries("Biscuit Cutter Set")
+          == ["Biscuit Cutter"]
+          and ac.variant_queries("Tea Tray") == ["Tea Tray set"],
+          repr(ac.variant_queries("Biscuit Cutter Set")))
+
+    # --- gate-fill fakes ---
+    def item(asin, title, sales=0):
+        return {"asin": asin, "title": title, "sales": sales,
+                "reviewCount": 0, "rating": 0}
+
+    KW = "Cast Iron Skillet"
+    _brands = ["Lodge", "Victoria", "Utopia", "Bruntmor", "Cuisinel",
+               "Smith", "Overmont", "Kichly", "Jim Beam"]
+    TITLES = {f"B0FILL000{i}": f"{_brands[i - 1]} Cast Iron Skillet "
+              f"{8 + i} Inch" for i in range(1, 10)}
+
+    def search_from(mapping):
+        def search(query):
+            return mapping.get(query, []), False
+        return search
+
+    def verify_from(statuses):
+        def verify(asin, title):
+            status = statuses.get(asin, "ok")
+            return {"status": status,
+                    "reason": "" if status == "ok" else f"{status}!"}
+        return verify
+
+    first_batch = [item(f"B0FILL000{i}", TITLES[f"B0FILL000{i}"],
+                        sales=100 - i) for i in range(1, 8)]
+    fill = ac.gate_fill(KW, "kitchen",
+                        search_from({KW: first_batch}),
+                        verify_from({}))
+    check("gate-fill straight 5",
+          fill["status"] == "filled"
+          and fill["asins"] == [f"B0FILL000{i}" for i in range(1, 6)]
+          and fill["replacements"] == [], repr(fill))
+
+    fill = ac.gate_fill(
+        KW, "kitchen", search_from({KW: first_batch}),
+        verify_from({"B0FILL0002": "unavailable",
+                     "B0FILL0004": "mismatch"}))
+    check("gate-fill replacement from candidates",
+          fill["status"] == "filled"
+          and fill["asins"] == ["B0FILL0001", "B0FILL0003",
+                                "B0FILL0005", "B0FILL0006",
+                                "B0FILL0007"]
+          and [(r["failed_asin"], r["replacement_asin"], r["source"])
+               for r in fill["replacements"]]
+          == [("B0FILL0002", "B0FILL0006", "candidate"),
+              ("B0FILL0004", "B0FILL0007", "candidate")],
+          repr(fill))
+
+    fill = ac.gate_fill(
+        KW, "kitchen",
+        search_from({KW: first_batch[:5],
+                     "Cast Iron Skillet set": [
+                         item("B0FILL0008", TITLES["B0FILL0008"]),
+                         item("B0FILL0009", TITLES["B0FILL0009"])]}),
+        verify_from({"B0FILL0001": "not_found",
+                     "B0FILL0003": "unavailable"}))
+    check("gate-fill replacement from second search",
+          fill["status"] == "filled"
+          and [r["source"] for r in fill["replacements"]]
+          == ["second-search", "second-search"]
+          and fill["asins"][-2:] == ["B0FILL0008", "B0FILL0009"],
+          repr(fill))
+
+    fill = ac.gate_fill(
+        KW, "kitchen", search_from({KW: first_batch[:4]}),
+        verify_from({"B0FILL0002": "unavailable"}))
+    check("gate-fill manual-needed under 5",
+          fill["status"] == "manual-needed"
+          and fill["asins"] == ["B0FILL0001", "B0FILL0003",
+                                "B0FILL0004"], repr(fill))
+
+    fill = ac.gate_fill(
+        KW, "kitchen", search_from({KW: first_batch}),
+        verify_from({"B0FILL0003": "blocked"}))
+    check("gate-fill blocked stops",
+          fill["status"] == "blocked"
+          and fill["asins"] == ["B0FILL0001", "B0FILL0002"],
+          repr(fill))
+
+    weak = [item("B0WEAK0001", "Silicone Spatula Set, 6 Pieces"),
+            item("B0FILL0001", TITLES["B0FILL0001"])]
+    fill = ac.gate_fill(KW, "kitchen", search_from({KW: weak}),
+                        verify_from({}))
+    check("gate-fill weak relevance never examined",
+          fill["asins"] == ["B0FILL0001"] and fill["examined"] == 1,
+          repr(fill))
+
+    many = [item(f"B0MANY{i:04d}", TITLES["B0FILL0001"])
+            for i in range(20)]
+    # Same title -> duplicate signatures collapse to one candidate.
+    fill = ac.gate_fill(KW, "kitchen", search_from({KW: many}),
+                        verify_from({}))
+    check("gate-fill duplicate listings collapse",
+          fill["examined"] == 1, repr(fill))
+
+    # --- home-organization profile ---
+    score, _ = ac.relevance_score_for_profile(
+        "home-organization", "Closet Organizer",
+        "Hanging Closet Organizer with Shelves")
+    weak_score, _ = ac.relevance_score_for_profile(
+        "home-organization", "Closet Organizer",
+        "Replacement Liner for Closet Organizer")
+    check("home-org profile scoring",
+          score >= 2 and weak_score < 2, repr((score, weak_score)))
+
+    def org(kw, title):
+        return ac.relevance_score_for_profile(
+            "home-organization", kw, title)[0]
+
+    check("home-org synonym groups",
+          org("Storage Bins", "4 Pack Storage Boxes with Lids") == 2
+          and org("Shoe Rack", "3 Tier Shoe Shelf") == 2
+          and org("Drawer Organizer", "Bamboo Drawer Divider") == 2)
+    check("home-org consumable cap + keyword exemption",
+          org("Storage Bags", "Trash Bags 13 Gallon") == 1
+          and org("Soap Dispenser",
+                  "Soap Dispenser for Bathroom") == 3
+          and org("Storage Bins",
+                  "Storage Bins with Trash Bags") == 3)
+    check("home-org accessory rules",
+          org("Shoe Rack", "Shoe Rack Cover with Zipper") == 1
+          and org("Storage Box",
+                  "Storage Box with Label Holder") == 3
+          and org("Label Holder",
+                  "Label Holder for Storage Bins") == 3
+          and org("Closet Organizer",
+                  "Replacement Shelves for Closet Organizer") == 1)
+    check("home-org missing token still weak",
+          org("Drawer Organizer", "Drawer Tray") == 1
+          and org("Makeup Organizer",
+                  "Acrylic Makeup Organizer with Drawers") == 3)
+
+    # --- registry ---
+    tmp = tempfile.mkdtemp()
+    reg_path = os.path.join(tmp, "auto_collect_state.json")
+    reg = ac.AutoCollectRegistry(reg_path)
+    entries = [{"keyword": "Tea Tray"}, {"keyword": "Salt Cellar"}]
+    check("registry pending initially",
+          len(reg.pending_keywords("smart-picks", entries)) == 2)
+    reg.record_result("smart-picks", "Tea Tray", "collected",
+                      asins=["B0FILL0001"], zip_name="tea-tray.zip",
+                      date="2026-12-06")
+    reg.record_result("smart-picks", "Salt Cellar", "manual-needed")
+    reg.save()
+    reg2 = ac.AutoCollectRegistry(reg_path)
+    check("registry collected guard + retry once",
+          reg2.is_collected("smart-picks", "tea tray")
+          and [e["keyword"] for e in reg2.pending_keywords(
+              "smart-picks", entries)] == ["Salt Cellar"])
+    reg2.record_result("smart-picks", "Salt Cellar", "manual-needed")
+    check("registry retries exhausted stays flagged",
+          reg2.keyword_terminal("smart-picks", "Salt Cellar")
+          and reg2.pending_keywords("smart-picks", entries) == [])
+    reg2.record_result("smart-picks", "Blocked Kw", "blocked")
+    check("registry blocked records no attempt",
+          reg2.attempts("smart-picks", "Blocked Kw") == 0
+          and not reg2.keyword_terminal("smart-picks", "Blocked Kw"))
+    reg2.set_queue_snapshot("smart-picks",
+                            {"f1": ["Tea Tray", "New Kw"]})
+    reg2.mark_queue_file("smart-picks", "f0")
+    check("registry pending count from snapshot",
+          reg2.pending_count("smart-picks") == 1
+          and reg2.queue_file_processed("smart-picks", "f0"))
+    reg2.mark_queue_file("smart-picks", "f1")
+    check("registry processed file leaves pending",
+          reg2.pending_count("smart-picks") == 0)
+
+    # --- report shape ---
+    channel = ac.channel_by_id(ac.DEFAULT_CHANNELS, "smart-picks")
+    report = ac.build_report(channel, "2026-12-06", [
+        {"keyword": "Tea Tray", "status": "collected",
+         "asins": ["B0FILL0001"], "replacements": [], "failures": [],
+         "notes": [], "zip_name": "tea-tray.zip"},
+        {"keyword": "Salt Cellar",
+         "status": "collected-with-replacements",
+         "asins": ["B0FILL0002"],
+         "replacements": [{"failed_asin": "B0FILL0009",
+                           "gate_status": "unavailable",
+                           "reason": "gone",
+                           "replacement_asin": "B0FILL0002",
+                           "source": "candidate"}],
+         "failures": [], "notes": [], "zip_name": "salt-cellar.zip"},
+        {"keyword": "Blocked Kw", "status": "blocked", "asins": [],
+         "replacements": [], "failures": [], "notes": [],
+         "zip_name": ""}])
+    check("report shape + summary",
+          report["channel"] == "smart-picks"
+          and report["summary"]["total"] == 3
+          and report["summary"]["collected"] == 1
+          and report["keywords"][1]["replacements"][0]
+          ["replacement_asin"] == "B0FILL0002"
+          and ac.report_filename("2026-12-06")
+          == "collect-report-2026-12-06.json"
+          and "2/3 collected" in ac.report_summary_line(report),
+          repr(report["summary"]))
+
+    # --- products.json channel routing ---
+    pj = build_products_json(
+        "Closet Organizer",
+        [{"asin": "B0FILL0001", "title": "T", "about": [],
+          "info_sections": [], "images": [], "video": False,
+          "verify": {"status": "ok", "price": ""}}],
+        channel="Neat Habitat", amazon_tag="")
+    pj_default = build_products_json("Tea Tray", [])
+    check("products.json channel field",
+          pj["channel"] == "Neat Habitat" and pj["amazon_tag"] == ""
+          and pj_default["channel"] == "Smart Picks"
+          and pj_default["amazon_tag"] == "smartpicks36-20",
+          repr((pj["channel"], pj_default["channel"])))
+    check("zip name for keyword",
+          ac.zip_name_for_keyword("Tea Tray") == "tea-tray.zip")
+
+    # --- app integration: settings + run endpoint + routing ---
+    import app as app_module
+    client = app_module.app.test_client()
+    r = client.post("/api/settings", json={"channels": [
+        {"id": "neat-habitat", "enabled": True}]})
+    saved = app_module.load_settings()
+    check("channels settings persist",
+          r.status_code == 200
+          and ac.channel_by_id(saved["channels"],
+                               "neat-habitat")["enabled"] is True
+          and ac.channel_by_id(saved["channels"],
+                               "smart-picks")["enabled"] is True,
+          repr(saved.get("channels")))
+    client.post("/api/settings",
+                json={"channels": ac.DEFAULT_CHANNELS})
+    page = client.get("/").get_data(as_text=True)
+    check("auto collect card rendered",
+          "Auto Collect" in page and "autoCollectRunBtn" in page
+          and "renderAutoCollect(state)" in page)
+
+    # Full run with fakes: local queue file -> fake browser work ->
+    # registry + report + channel-routed upload enqueue.
+    state_backup = None
+    if os.path.isfile(app_module.AUTO_STATE_FILE):
+        state_backup = open(app_module.AUTO_STATE_FILE, "rb").read()
+    queue_dir = os.path.join(app_module.LOCAL_QUEUE_DIR, "smart-picks")
+    os.makedirs(queue_dir, exist_ok=True)
+    queue_path = os.path.join(queue_dir, "test-queue.json")
+    with open(queue_path, "w") as f:
+        json.dump({"channel": "smart-picks", "date": "2026-12-06",
+                   "keywords": [{"keyword": "Tea Tray",
+                                 "type": "Generic"}]}, f)
+    zip_dir = os.path.join(BASE, "outputs", "smart-picks")
+    os.makedirs(zip_dir, exist_ok=True)
+    zip_path = os.path.join(zip_dir, "tea-tray.zip")
+    with open(zip_path, "wb") as f:
+        f.write(b"z" * 2048)
+    uploads_seen = {}
+    real = {name: getattr(app_module.uploader, name) for name in
+            ("channel_connected", "list_folder_files",
+             "zip_name_exists", "upload_small_file", "upload_file")}
+    real_auto = app_module.scraper.auto_collect
+    app_module.uploader.channel_connected = lambda names=None: True
+    app_module.uploader.list_folder_files = (
+        lambda folder, primary_project=None, project_names=None: [])
+    app_module.uploader.zip_name_exists = (
+        lambda folder, name, primary_project=None,
+        project_names=None: False)
+    app_module.uploader.upload_small_file = (
+        lambda path, folder, primary_project=None,
+        project_names=None, record_name=None:
+        uploads_seen.setdefault("report", (folder, record_name))
+        or "report-id")
+
+    def fake_upload_file(path, folder, primary_project=None,
+                         should_cancel=None, record_name=None,
+                         project_names=None, registry_key=None):
+        uploads_seen["zip"] = (folder, record_name, registry_key,
+                               project_names)
+        return {"project": "proj-a", "file_id": "x",
+                "fallback": False}
+
+    app_module.uploader.upload_file = fake_upload_file
+
+    def fake_auto_collect(work, config, callbacks):
+        for item_ in work:
+            channel = item_["channel"]
+            results = []
+            for entry in item_["keywords"]:
+                result = {"keyword": entry["keyword"],
+                          "status": "collected",
+                          "asins": ["B0FILL0001"],
+                          "replacements": [], "failures": [],
+                          "notes": [], "zip_name": "tea-tray.zip"}
+                callbacks["on_zip_complete"](
+                    channel, "smart-picks/tea-tray.zip")
+                callbacks["on_keyword"](channel, result)
+                results.append(result)
+            callbacks["on_channel_done"](channel, results, [])
+
+    app_module.scraper.auto_collect = fake_auto_collect
+    try:
+        r = client.post("/api/auto-collect/run", json={})
+        for _ in range(100):
+            if not app_module.state["autoCollect"].get("running"):
+                break
+            threading.Event().wait(0.1)
+        for _ in range(100):
+            if not app_module._upload_busy():
+                break
+            threading.Event().wait(0.1)
+        reg_now = ac.AutoCollectRegistry(app_module.AUTO_STATE_FILE)
+        report_path = os.path.join(
+            app_module.AUTO_REPORTS_DIR,
+            f"smart-picks-collect-report-"
+            f"{__import__('datetime').date.today().isoformat()}.json")
+        report = json.load(open(report_path)) \
+            if os.path.isfile(report_path) else {}
+        check("auto-collect run end-to-end (fakes)",
+              r.status_code == 200
+              and reg_now.is_collected("smart-picks", "Tea Tray")
+              and report.get("summary", {}).get("collected") == 1
+              and uploads_seen.get("zip") == (
+                  "Video Inputs", "tea-tray.zip",
+                  "smart-picks/tea-tray.zip", None)
+              and uploads_seen.get("report", (None,))[0]
+              == "Collect Queue"
+              and app_module.state["autoCollect"]["channels"][0]
+              ["queuePending"] == 0,
+              repr((r.status_code, uploads_seen, report.get(
+                  "summary"))))
+    finally:
+        app_module.scraper.auto_collect = real_auto
+        for name, fn in real.items():
+            setattr(app_module.uploader, name, fn)
+        for path in (queue_path, zip_path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        if state_backup is None:
+            try:
+                os.remove(app_module.AUTO_STATE_FILE)
+            except OSError:
+                pass
+        else:
+            with open(app_module.AUTO_STATE_FILE, "wb") as f:
+                f.write(state_backup)
+        app_module.auto_registry = ac.AutoCollectRegistry(
+            app_module.AUTO_STATE_FILE)
+        app_module.refresh_auto_collect_state()
+
+    # Channel toggle race (2026-12-06): the toggle handler used a
+    # debounced save plus an immediate state fetch, so the 1s poll
+    # re-rendered the checkbox from the stale server value and the
+    # click looked reverted. The handler must save immediately and
+    # renders must honour the local value while the save is in
+    # flight.
+    html = open(os.path.join(os.path.dirname(__file__),
+                             "templates", "index.html"),
+                encoding="utf-8").read()
+    toggle_at = html.find("auto-channel-toggle")
+    handler = html[toggle_at:toggle_at + 900] if toggle_at >= 0 else ""
+    check("channel toggle saves immediately (no debounce race)",
+          "await saveSettingsNow()" in handler
+          and "saveSettingsSoon()" not in handler)
+    check("channel toggle render honours in-flight local value",
+          "channelTogglePending" in html
+          and "effEnabled" in html)
+
+    # Toggle visibility (2026-12-06, second report): the card
+    # renders from state.autoCollect.channels, which refreshed
+    # only on scheduler ticks — a saved toggle stayed invisible
+    # until the next tick or an app restart. A settings save
+    # must refresh the state immediately.
+    with app_module.app.test_client() as client:
+        before = client.get("/api/state").get_json()
+        rows_before = {c["id"]: c["enabled"] for c in
+                       before["autoCollect"]["channels"]}
+        flipped = [dict(c, enabled=not c["enabled"])
+                   for c in app_module.load_settings()["channels"]]
+        client.post("/api/settings", json={"channels": flipped})
+        after = client.get("/api/state").get_json()
+        rows_after = {c["id"]: c["enabled"] for c in
+                      after["autoCollect"]["channels"]}
+        # restore
+        client.post("/api/settings", json={
+            "channels": [dict(c, enabled=rows_before[c["id"]])
+                         for c in flipped]})
+    check("settings save refreshes channel state immediately",
+          rows_after == {k: not v for k, v in rows_before.items()},
+          repr((rows_before, rows_after)))
+
+    # Recollect entries (2026-12-06): a dated queue file may ask
+    # to redo a keyword whose existing zip is bad or missing.
+    # It stays pending despite the collected mark until a
+    # collect dated on/after the queue date satisfies it, with
+    # its own retry budget.
+    _reg = ac.AutoCollectRegistry(
+        os.path.join(os.path.dirname(__file__),
+                     ".test-recollect-registry.json"))
+    try:
+        _reg.record_result("smart-picks", "Molcajete", "collected",
+                           zip_name="molcajete.zip",
+                           date="2026-12-06")
+        _entry = {"keyword": "Molcajete", "recollect": True,
+                  "queue_date": "2026-12-07"}
+        _plain = {"keyword": "Molcajete"}
+        _ok1 = (_reg.entry_pending("smart-picks", _entry)
+                and not _reg.entry_pending("smart-picks", _plain))
+        _reg.note_recollect_attempt("smart-picks", "Molcajete",
+                                    "2026-12-07")
+        _reg.note_recollect_attempt("smart-picks", "Molcajete",
+                                    "2026-12-07")
+        _ok2 = not _reg.entry_pending("smart-picks", _entry)
+        _reg.record_result("smart-picks", "Molcajete",
+                           "collected",
+                           zip_name="molcajete.zip",
+                           date="2026-12-07")
+        _ok3 = not _reg.entry_pending("smart-picks", _entry)
+        _parsed, _notes = ac.parse_queue_payload(
+            {"channel": "smart-picks", "date": "2026-12-07",
+             "keywords": [{"keyword": "Molcajete",
+                           "recollect": True}]},
+            "smart-picks")
+        _ok4 = (_parsed and _parsed[0].get("recollect") is True
+                and _parsed[0].get("queue_date") == "2026-12-07")
+        check("recollect entry pending until satisfied, "
+              "budgeted, parsed",
+              _ok1 and _ok2 and _ok3 and _ok4,
+              repr((_ok1, _ok2, _ok3, _ok4)))
+    finally:
+        try:
+            os.remove(_reg.path)
+        except OSError:
+            pass
+
+    print(f"AUTO-COLLECT TESTS: {passed}/{total} passed")
+    return 0 if passed == total else 1
+
+
+def run_scheduler_tests():
+    """Auto Collect scheduler (Phase B): fake-clock decision
+    paths (fire / busy-wait / catch-up / missed / disabled),
+    registry persistence, settings round-trip, and app tick
+    integration with a faked run starter."""
+    import datetime as _dt
+    import tempfile
+
+    passed = total = 0
+
+    def check(label, ok, detail=""):
+        nonlocal passed, total
+        total += 1
+        passed += bool(ok)
+        print(f"[{total:02d}] {'PASS' if ok else 'FAIL'} {label}"
+              f"{'' if ok else ' ' + detail}")
+
+    def at(day, hh, mm):
+        return _dt.datetime(2026, 12, day, hh, mm)
+
+    SCHED = {"enabled": True, "time": "21:30", "catch_up": True}
+    STARTED_EVENING = at(6, 18, 0)  # app up before the window
+
+    # --- sanitize ---
+    check("schedule sanitize defaults + bad time fallback",
+          ac.sanitize_schedule(None) == ac.DEFAULT_SCHEDULE
+          and ac.sanitize_schedule({"time": "25:99"})["time"]
+          == "21:30"
+          and ac.sanitize_schedule({"time": "9:05"})["time"]
+          == "09:05"
+          and ac.sanitize_schedule(
+              {"enabled": False})["enabled"] is False,
+          repr(ac.sanitize_schedule({"time": "25:99"})))
+
+    # --- decision paths ---
+    d = ac.scheduler_decision(at(6, 21, 30), SCHED, {},
+                              app_started_at=STARTED_EVENING)
+    check("scheduler fires at time",
+          d["action"] == "fire" and d["source"] == "scheduled"
+          and d["due_date"] == "2026-12-06", repr(d))
+
+    d = ac.scheduler_decision(at(6, 21, 45), SCHED,
+                              {"last_run_date": "2026-12-06"},
+                              app_started_at=STARTED_EVENING)
+    check("scheduler never double-fires",
+          d["action"] == "done", repr(d))
+
+    info = ac.next_run_info(at(6, 10, 0), SCHED,
+                            {"last_run_date": "2026-12-05"},
+                            app_started_at=at(6, 9, 0))
+    check("morning after a run: tonight still scheduled",
+          info["status"] == "scheduled"
+          and info["next_run"] == "2026-12-06T21:30"
+          and info["last_run_date"] == "2026-12-05", repr(info))
+
+    d = ac.scheduler_decision(at(6, 21, 30), SCHED, {}, busy=True,
+                              app_started_at=STARTED_EVENING)
+    d2 = ac.scheduler_decision(at(6, 21, 45), SCHED, {},
+                               app_started_at=STARTED_EVENING)
+    check("busy at run time waits, fires when idle in window",
+          d["action"] == "busy-wait" and d2["action"] == "fire",
+          repr((d, d2)))
+
+    d = ac.scheduler_decision(at(6, 23, 31), SCHED, {}, busy=True,
+                              app_started_at=STARTED_EVENING)
+    info = ac.next_run_info(at(6, 23, 31), SCHED,
+                            {"missed_date": "2026-12-06"},
+                            app_started_at=STARTED_EVENING)
+    check("busy past window marks missed",
+          d["action"] == "missed"
+          and info["status"] == "missed-today"
+          and info["next_run"] == "2026-12-07T21:30",
+          repr((d, info)))
+
+    d = ac.scheduler_decision(at(6, 22, 0), SCHED,
+                              {"missed_date": "2026-12-06"},
+                              app_started_at=STARTED_EVENING)
+    check("missed night never retries",
+          d["action"] == "missed", repr(d))
+
+    d = ac.scheduler_decision(at(6, 23, 46), SCHED, {},
+                              app_started_at=at(6, 23, 45))
+    check("catch-up fires when app starts after window",
+          d["action"] == "fire" and d["source"] == "catch-up",
+          repr(d))
+
+    d = ac.scheduler_decision(at(7, 9, 1), SCHED,
+                              {"last_run_date": "2026-12-05"},
+                              app_started_at=at(7, 9, 0))
+    check("catch-up next morning owes last night's run",
+          d["action"] == "fire" and d["source"] == "catch-up"
+          and d["due_date"] == "2026-12-06", repr(d))
+
+    d = ac.scheduler_decision(
+        at(6, 23, 46), {**SCHED, "catch_up": False}, {},
+        app_started_at=at(6, 23, 45))
+    check("catch-up off: late start is missed",
+          d["action"] == "missed", repr(d))
+
+    d = ac.scheduler_decision(at(7, 2, 0), SCHED, {}, busy=True,
+                              app_started_at=at(6, 23, 45))
+    check("catch-up busy past grace is missed",
+          d["action"] == "missed", repr(d))
+
+    d = ac.scheduler_decision(at(6, 21, 30),
+                              {**SCHED, "enabled": False}, {},
+                              app_started_at=STARTED_EVENING)
+    info = ac.next_run_info(at(6, 21, 30),
+                            {**SCHED, "enabled": False}, {},
+                            app_started_at=STARTED_EVENING)
+    check("disabled schedule never fires",
+          d["action"] == "disabled" and info["status"] == "disabled"
+          and info["next_run"] == "", repr((d, info)))
+
+    info = ac.next_run_info(at(6, 21, 35), SCHED, {},
+                            running=True,
+                            app_started_at=STARTED_EVENING)
+    check("running status wins in UI info",
+          info["status"] == "running", repr(info))
+
+    # --- registry persistence ---
+    tmp = tempfile.mkdtemp()
+    reg_path = os.path.join(tmp, "auto_collect_state.json")
+    reg = ac.AutoCollectRegistry(reg_path)
+    reg.mark_schedule_missed("2026-12-06")
+    reg.mark_schedule_run("2026-12-06", "catch-up",
+                          "2026-12-06T23:46:00")
+    reg.save()
+    reg2 = ac.AutoCollectRegistry(reg_path)
+    check("schedule state persists across reload",
+          reg2.schedule_state() == {
+              "missed_date": "", "last_run_date": "2026-12-06",
+              "last_run_source": "catch-up",
+              "last_run_at": "2026-12-06T23:46:00"},
+          repr(reg2.schedule_state()))
+
+    # --- app integration: settings + tick ---
+    import app as app_module
+    client = app_module.app.test_client()
+    settings_backup = open(app_module.SETTINGS_FILE, "rb").read() \
+        if os.path.isfile(app_module.SETTINGS_FILE) else None
+    state_backup = open(app_module.AUTO_STATE_FILE, "rb").read() \
+        if os.path.isfile(app_module.AUTO_STATE_FILE) else None
+    real_run = app_module.run_auto_collect
+    real_started = app_module.APP_STARTED_AT
+    calls = []
+
+    def fake_run():
+        calls.append(1)
+        with app_module.lock:
+            app_module.state["autoCollect"]["running"] = False
+
+    def wait_idle():
+        for _ in range(100):
+            if not app_module.state["autoCollect"].get("running"):
+                return
+            threading.Event().wait(0.05)
+
+    try:
+        r = client.post("/api/settings", json={
+            "autoCollectSchedule": {"enabled": False,
+                                    "time": "22:15",
+                                    "catch_up": False}})
+        saved = app_module.load_settings()
+        check("schedule settings persist",
+              r.status_code == 200
+              and saved["autoCollectSchedule"] == {
+                  "enabled": False, "time": "22:15",
+                  "catch_up": False},
+              repr(saved.get("autoCollectSchedule")))
+        page = client.get("/").get_data(as_text=True)
+        check("schedule controls rendered",
+              "autoCollectScheduleEnabled" in page
+              and "autoCollectScheduleTime" in page
+              and "renderAutoSchedule(auto, busy)" in page)
+
+        client.post("/api/settings", json={
+            "autoCollectSchedule": SCHED})
+        app_module.auto_registry = ac.AutoCollectRegistry(
+            os.path.join(tmp, "tick_state.json"))
+        app_module.APP_STARTED_AT = STARTED_EVENING
+        app_module.run_auto_collect = fake_run
+
+        # Busy at 21:30 -> wait, no mark; idle 21:45 -> fire once.
+        with app_module.lock:
+            app_module.state["isRunning"] = True
+        d = app_module._scheduler_tick(at(6, 21, 30))
+        busy_ok = d["action"] == "busy-wait" and not calls
+        with app_module.lock:
+            app_module.state["isRunning"] = False
+        d = app_module._scheduler_tick(at(6, 21, 45))
+        wait_idle()
+        reg_now = app_module.auto_registry.schedule_state()
+        d2 = app_module._scheduler_tick(at(6, 21, 50))
+        wait_idle()
+        check("tick: busy-wait, fire once, blocked-night no retry",
+              busy_ok and d["action"] == "fire"
+              and calls == [1]
+              and reg_now.get("last_run_date") == "2026-12-06"
+              and reg_now.get("last_run_source") == "scheduled"
+              and d2["action"] == "done" and calls == [1],
+              repr((d, reg_now, calls)))
+
+        # Missed marking: fresh registry, busy through window.
+        app_module.auto_registry = ac.AutoCollectRegistry(
+            os.path.join(tmp, "tick_state2.json"))
+        with app_module.lock:
+            app_module.state["isRunning"] = True
+        d = app_module._scheduler_tick(at(6, 23, 31))
+        with app_module.lock:
+            app_module.state["isRunning"] = False
+        d2 = app_module._scheduler_tick(at(6, 23, 35))
+        check("tick: missed marked once, no late fire",
+              d["action"] == "missed" and d2["action"] == "missed"
+              and app_module.auto_registry.schedule_state().get(
+                  "missed_date") == "2026-12-06"
+              and calls == [1],
+              repr((d, d2, calls)))
+
+        # Catch-up: app starts after the window, tick fires.
+        app_module.auto_registry = ac.AutoCollectRegistry(
+            os.path.join(tmp, "tick_state3.json"))
+        app_module.APP_STARTED_AT = at(6, 23, 45)
+        d = app_module._scheduler_tick(at(6, 23, 46))
+        wait_idle()
+        check("tick: catch-up fire on late start",
+              d["action"] == "fire" and d["source"] == "catch-up"
+              and calls == [1, 1]
+              and app_module.auto_registry.schedule_state().get(
+                  "last_run_source") == "catch-up",
+              repr((d, calls)))
+        sched_info = app_module.state["autoCollect"].get(
+            "schedule") or {}
+        check("state carries schedule block for UI",
+              sched_info.get("time") == "21:30"
+              and sched_info.get("enabled") is True,
+              repr(sched_info))
+    finally:
+        app_module.run_auto_collect = real_run
+        app_module.APP_STARTED_AT = real_started
+        with app_module.lock:
+            app_module.state["isRunning"] = False
+            app_module.state["autoCollect"]["running"] = False
+        if settings_backup is None:
+            try:
+                os.remove(app_module.SETTINGS_FILE)
+            except OSError:
+                pass
+        else:
+            with open(app_module.SETTINGS_FILE, "wb") as f:
+                f.write(settings_backup)
+        if state_backup is None:
+            try:
+                os.remove(app_module.AUTO_STATE_FILE)
+            except OSError:
+                pass
+        else:
+            with open(app_module.AUTO_STATE_FILE, "wb") as f:
+                f.write(state_backup)
+        app_module.auto_registry = ac.AutoCollectRegistry(
+            app_module.AUTO_STATE_FILE)
+        app_module.refresh_auto_collect_state()
+
+    # Keep-awake hold (2026-12-06): Windows' idle sleep timer
+    # counts from last user input, so a 30-minute sleep setting
+    # would kill a 40-minute run mid-way. The hold must cover
+    # busy work and the wake-timer gap before a pending run,
+    # and release once the run is done or missed.
+    _sched2 = {"enabled": True, "time": "02:00", "catch_up": True}
+    def _w(h, m, state=None, busy=False, sched=_sched2):
+        return ac.keep_awake_wanted(
+            _dt.datetime(2026, 12, 7, h, m), sched,
+            state or {}, busy=busy)
+    check("keep-awake: busy work holds",
+          _w(15, 0, busy=True) is True)
+    check("keep-awake: lead window before pending run holds",
+          _w(1, 52) is True and _w(1, 45) is False)
+    check("keep-awake: schedule window holds, past it releases",
+          _w(2, 30) is True and _w(3, 30) is True
+          and _w(4, 30) is False)
+    check("keep-awake: done/missed/disabled release",
+          _w(2, 30, {"last_run_date": "2026-12-07"}) is False
+          and _w(2, 30, {"missed_date": "2026-12-07"}) is False
+          and _w(1, 52, sched={"enabled": False,
+                               "time": "02:00",
+                               "catch_up": True}) is False)
+    check("keep-awake: execution-state call is a safe no-op "
+          "off Windows",
+          app_module._set_execution_state(True) is None
+          and app_module._set_execution_state(False) is None)
+
+    print(f"SCHEDULER TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
 
@@ -826,6 +2056,10 @@ def main():
         return run_inputs_tests()
     if args and args[0] == "--drive-tests":
         return run_drive_tests()
+    if args and args[0] == "--auto-collect-tests":
+        return run_auto_collect_tests()
+    if args and args[0] == "--scheduler-tests":
+        return run_scheduler_tests()
     keywords = args or ["Sourdough Starter Kit", "Salsa Bowl Set", "Turkey Baster"]
     config = {"keywords": keywords, "count": 5, "minRating": 0, "minReviews": 0,
               "minSales": 0, "minPrice": 0, "maxPrice": 0, "strictRelevance": True,

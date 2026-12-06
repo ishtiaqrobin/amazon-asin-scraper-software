@@ -12,6 +12,10 @@ browser-profile/
 outputs/
 drive-credentials/
 drive_state.json
+auto_collect_state.json
+auto-reports/
+collect-queue/
+.queue-tmp/
 test_result.json
 amazon_products_data.csv
 

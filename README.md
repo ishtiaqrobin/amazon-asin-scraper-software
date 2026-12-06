@@ -83,6 +83,25 @@ ASINs that fail or have no video are listed in `notes.txt` inside
 the zip; the rest of the bundle still completes. Multiple keywords
 can be queued — each gets its own zip. Each zip row has a delete button (removes the zip and its folder), and **Clear All Files** empties the whole `outputs/` folder.
 
+The **Selected Keywords** list is saved automatically (in
+`settings.json`): adding or removing a keyword and ticking or
+unticking ASINs all persist immediately, so a page reload — or
+restarting the software — restores the exact selection.
+
+**Download safety (Dec 2026):** each keyword downloads into a
+temp folder and its zip is swapped in atomically, so re-running a
+keyword can never corrupt or delete the previous good zip — a
+stopped or failed re-run keeps the earlier zip whenever it was
+more complete. ASINs already downloaded completely are reused
+(resume), and a keyword whose ASIN set is unchanged and complete
+is skipped entirely. If one ASIN's dp page fails to load, that
+ASIN is skipped (after one retry) and the run continues; only an
+Amazon block page stops the run. Every zip records its outcome
+in `products.json` (`complete` / `partial` / `stopped` /
+`blocked`); incomplete zips show an **Incomplete** badge and are
+never auto-uploaded. The Zip Files list always reflects the
+`outputs/` folder, including after a restart.
+
 **Verify gate (Dec 2026, ON by default):** before downloading an
 ASIN's media, its dp page is judged live (title match + stock, the
 same verdict as the Verify ASINs badges). Mismatched, unavailable
@@ -106,8 +125,14 @@ folder.
 One-time setup per project (Google Cloud Console):
 
 1. Enable the **Google Drive API** in the project.
-2. OAuth consent screen: External, add the scope
-   `.../auth/drive.file`, and add your own email as a test user.
+2. OAuth consent screen: External, add the scopes
+   `.../auth/drive.file` and `.../auth/drive.readonly` (the
+   read-only scope lets Auto Collect read the queue files Muse
+   writes into your Drive; uploads still only touch files the
+   software created), and add your own email as a test user.
+   Projects connected before the read-only scope existed keep
+   uploading normally — press **Re-Connect for Auto Collect**
+   once in the Drive card so queue reading works too.
 3. Credentials → Create OAuth client ID → **Desktop app** →
    download the JSON.
 4. Put the JSON in the `drive-credentials/` folder next to the
@@ -119,11 +144,20 @@ One-time setup per project (Google Cloud Console):
 Then: set the Drive folder name (default "Video Inputs"), pick
 the primary project, upload
 per zip with its upload icon or all at once with **Upload All to
-Drive**, or tick **Auto-upload new zips** to send every new zip
-automatically. Uploaded zips get a ✓ Drive badge; a project that
+Drive**, or tick **Auto-upload new zips** to send every new
+complete zip automatically (incomplete zips are never
+auto-uploaded). Uploads run one at a time from a queue — each
+zip uploads from a snapshot copy, so re-downloading a keyword
+mid-upload cannot corrupt the upload, and the same zip can never
+upload twice at once. While a zip uploads, its row shows the live
+percentage and MB sent/total, updated every second — no reload
+needed — with a ✕ button to cancel. Uploaded zips get a
+✓ Drive badge (a re-downloaded zip shows "Drive: older version"
+until its new version uploads); a project that
 hits its quota shows "Quota full today" and is skipped until the
-next day. The software only ever touches files it created itself
-(`drive.file` scope). Credential JSONs and tokens stay in
+next day. The software only ever writes files it created itself
+(`drive.file` scope); `drive.readonly` is used solely to read
+Auto Collect queue files. Credential JSONs and tokens stay in
 `drive-credentials/` on your computer and are never committed.
 
 ### CSV format
@@ -399,12 +433,113 @@ collected.
   pages (`amazon.com` only). It does not scrape product detail pages,
   bestseller lists, or other marketplaces.
 
+## Auto Collect (Phase A)
+
+The Video Inputs tab's **Auto Collect** card runs the whole
+collect step hands-off per channel:
+
+1. Each channel reads its keyword queue from its own Drive
+   "Collect Queue" folder (JSON: `{"channel", "date",
+   "keywords": [{"keyword", "type"}]}`; a local
+   `collect-queue/<channel-id>/` drop folder works too).
+2. Per keyword it searches, relevance-ranks candidates and
+   gate-fills 5 dp-verified ASINs — a failed ASIN is replaced
+   automatically from further candidates or a second search,
+   and every replacement is flagged in the report.
+3. The Video Inputs zip is built into `outputs/<channel-id>/`
+   and uploaded to that channel's Drive zip folder.
+4. A `collect-report-<date>.json` lands back in the queue folder
+   (local copy in `auto-reports/`).
+
+Channels live in settings (`channels`): Smart Picks (kitchen,
+existing Drive projects) is enabled by default; Neat Habitat
+(home-organization) ships disabled and unconnected until its
+own Google account project is Connected (Phase D). A keyword
+that cannot reach 5 gate-ok ASINs ends "manual-needed" (no
+upload, retried once next run); an Amazon block page stops the
+run. **Run Auto Collect Now** runs the same flow by hand at any
+time; the nightly scheduler below runs it for you.
+
+## Auto Collect scheduler (Phase B)
+
+The Auto Collect card's schedule controls start one run every
+night by themselves:
+
+- **Run automatically every night** (on by default) + **Nightly
+  run time** (default 21:30). The time is the **PC's local
+  time** — the scheduler follows the Windows clock, so keep
+  the PC timezone correct.
+- The run fires inside a 2-hour window (21:30–23:30 by
+  default). If a scrape, verify, download or Drive upload is
+  busy at run time, the scheduler waits and retries every
+  minute until the window ends. Still busy at window end → the
+  night is marked **missed** in the card (no late-night retry).
+- **Catch up on start** (on by default): if the PC or app was
+  off at run time, one catch-up run fires shortly after the
+  app next starts — even the next morning, it still owes last
+  night's queue. A run that hits an Amazon block page does
+  **not** auto-retry that night; the report flags it.
+- **Stop** cancels a scheduled run exactly like a manual one.
+- The card always shows the honest state: next run, waiting,
+  catch-up, missed, or done, plus the last scheduled run.
+
+### Start with Windows + wake from sleep
+
+The scheduler only runs while the app is open. Two Task
+Scheduler tasks keep it that way. They are **optional helpers,
+not a requirement**: without them, keep the app open at the
+run time, or the catch-up run collects the queue the next
+time the app starts (nothing is lost — the queue file waits
+in Drive).
+
+1. Double-click **`install-autostart.bat`** once. Creating the
+   tasks needs administrator permission on most PCs, so the
+   installer asks Windows for it — click **Yes** on the
+   permission prompt (without it, `schtasks` fails with
+   "Access is denied"). It creates **ASIN Scraper AutoStart**
+   (starts the scraper minimized at every logon) and **ASIN
+   Scraper Wake** (daily 21:25, five minutes before the run,
+   with "Wake the computer to run this task"). If your run
+   time is not 21:30, pass the wake time:
+   `install-autostart.bat 22:55` for a 23:00 run. Re-running
+   the installer safely replaces both tasks. If the installer
+   still cannot create a task, it prints the manual Task
+   Scheduler steps for both.
+2. Allow wake timers in Windows power settings:
+   **Settings → System → Power & battery → Additional power
+   settings → Change plan settings → Change advanced power
+   settings → Sleep → Allow wake timers → Enable** (on
+   Windows 10 the same dialog lives under Control Panel →
+   Power Options).
+3. Verify: set the card's run time a few minutes ahead, put
+   the PC to **sleep** (not shutdown), and wait — the PC
+   should wake, the app should be running minimized, and the
+   run should fire at the set time. `powercfg /lastwake` in a
+   terminal shows what woke the PC last.
+
+Wake timers wake a **sleeping** PC; a fully shut-down PC stays
+off (some BIOSes offer an RTC power-on option). To remove the
+tasks, run **`uninstall-autostart.bat`** — the nightly
+schedule keeps working whenever the app is open.
+
+While work is in flight — a scrape, a download, an upload, or
+an Auto Collect run — the app asks Windows to stay awake, so
+an idle sleep timer (which counts from your last mouse or
+keyboard input, not from app activity) cannot put the PC to
+sleep in the middle of a long run. The hold starts 10 minutes
+before a scheduled run (covering the gap between the wake
+task and the run) and releases as soon as the work ends; the
+PC then sleeps on its normal timer. Your sleep settings need
+no change.
+
 ## Project structure
 
 ```
 amazon-asin-scraper-software/
 ├── app.py             # Flask UI + API (start/stop/state/csv/copy/delete/clear)
 ├── scraper.py         # Core: Playwright driver, relevance engine, ranking, CSV
+├── auto_collect.py    # Auto Collect logic: queues, gate-fill, registry, reports
+├── drive_upload.py    # Google Drive API upload (primary/standby, per-channel)
 ├── test_run.py        # Headless CLI test runner (writes test_result.json)
 ├── templates/
 │   └── index.html     # Web UI (dark theme, mirrors the extension popup)
@@ -412,6 +547,8 @@ amazon-asin-scraper-software/
 │   └── favicon.png    # Browser tab icon (magnifier on orange)
 ├── requirements.txt   # flask, playwright
 ├── run.bat            # Windows launcher: venv + deps + Chromium + start
+├── install-autostart.bat    # Windows: logon autostart + 21:25 wake tasks
+├── uninstall-autostart.bat  # Windows: remove those two tasks
 ├── run.sh             # Linux/Mac launcher: venv + deps + Chromium + start
 ├── .gitignore         # venv/, __pycache__/, settings.json, test outputs
 └── README.md
@@ -445,6 +582,15 @@ change is live.
   stock, price) with ✓/✕/⚠ badges, a `dp Verify` CSV column, and a
   duplicate-ASIN warning banner; 9 unit tests
   (`test_run.py --verify-tests`).
+- **Auto Collect Phase A (6 Dec 2026)** — per-channel keyword
+  queues from Drive, gate-fill with automatic ASIN replacement
+  (flagged in the report), channel-routed zip upload, run
+  reports; 26 tests (`test_run.py --auto-collect-tests`).
+- **Auto Collect scheduler Phase B (6 Dec 2026)** — nightly
+  21:30 PC-local run with a 2-hour busy window, catch-up on
+  start, honest missed marking, Windows autostart + wake
+  tasks (`install-autostart.bat`); 20 tests
+  (`test_run.py --scheduler-tests`).
 
 ---
 

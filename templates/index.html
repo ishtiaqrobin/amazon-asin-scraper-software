@@ -782,6 +782,34 @@
       border-color: rgba(239, 68, 68, 0.4);
     }
 
+    .inputs-list-head-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .inputs-clear-all-btn {
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background-color: var(--card);
+      color: var(--muted-foreground);
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      flex-shrink: 0;
+    }
+
+    .inputs-clear-all-btn:hover {
+      color: var(--destructive);
+      background-color: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+
     .remove-asin-btn {
       width: 17.6px;
       height: 17.6px;
@@ -1368,7 +1396,10 @@
         <div class="inputs-list-wrap" id="inputsJobsWrap" style="display: none;">
           <div class="inputs-list-head">
             <span class="section-title"><span>Selected Keywords</span></span>
-            <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
+            <span class="inputs-list-head-right">
+              <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
+              <button type="button" class="inputs-clear-all-btn" id="inputsClearAllBtn" title="Remove every selected keyword with one click">Clear all</button>
+            </span>
           </div>
           <div class="inputs-list-box" id="inputsJobsBox">
             <div id="inputsJobs"></div>
@@ -1401,13 +1432,45 @@
             </div>
             <select id="drivePrimaryProject" class="shadcn-select"></select>
           </div>
-          <label class="toggle-row" title="Upload each zip to Google Drive as soon as it is created">
+          <label class="toggle-row" title="Upload each complete zip to Google Drive as soon as it is created (incomplete zips are never auto-uploaded)">
             <input type="checkbox" id="driveAutoUpload" {{ 'checked' if settings.driveAutoUpload }}>
             <span>Auto-upload new zips to Drive</span>
           </label>
           <div id="driveProjects"></div>
+          <div id="driveStatus" class="label-sub"></div>
           <button type="button" class="btn btn-outline" id="driveUploadAllBtn">Upload All to Drive</button>
           <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the <strong>drive-credentials</strong> folder next to the software, then Connect. The primary project uploads first; other connected projects stay on standby and upload only if the primary hits its quota or its sign-in fails.</span>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><span>Auto Collect</span></div>
+          <span class="label-sub">Reads each channel's keyword queue from its Drive "Collect Queue" folder, collects 5 gate-verified ASINs per keyword (replacing failed ASINs automatically), downloads the Video Inputs zip and uploads it to that channel's Drive folder. A report JSON lands back in the queue folder after every run.</span>
+          <div id="autoCollectChannels"></div>
+          <label class="toggle-row" title="Start an Auto Collect run automatically every night at the set time (PC local time)">
+            <input type="checkbox" id="autoCollectScheduleEnabled" {{ 'checked' if settings.autoCollectSchedule.enabled }}>
+            <span>Run automatically every night</span>
+          </label>
+          <div class="input-group">
+            <div class="input-label-row">
+              <label for="autoCollectScheduleTime">Nightly run time (PC local time)</label>
+            </div>
+            <input type="time" id="autoCollectScheduleTime" value="{{ settings.autoCollectSchedule.time }}">
+            <span class="label-sub">The PC wake time is set separately by install-autostart.bat — if you change this run time, re-run it with a wake time 5 minutes earlier (e.g. run 21:30 → install-autostart.bat 21:25).</span>
+          </div>
+          <label class="toggle-row" title="If the PC or app was off at run time, run once shortly after the app starts">
+            <input type="checkbox" id="autoCollectScheduleCatchUp" {{ 'checked' if settings.autoCollectSchedule.catch_up }}>
+            <span>Catch up on start if the run was missed</span>
+          </label>
+          <div id="autoCollectScheduleStatus" class="label-sub"></div>
+          <div class="input-group">
+            <div class="input-label-row">
+              <label for="autoCollectMaxKeywords">Max keywords per run</label>
+            </div>
+            <input type="number" id="autoCollectMaxKeywords" min="1" max="100" value="{{ settings.autoCollectMaxKeywords }}">
+          </div>
+          <button type="button" class="btn btn-outline" id="autoCollectRunBtn">Run Auto Collect Now</button>
+          <button type="button" class="btn btn-outline" id="autoCollectRefreshBtn">Refresh Queues</button>
+          <div id="autoCollectStatus" class="label-sub"></div>
         </div>
 
         <div class="inputs-list-wrap" id="inputsLogWrap" style="display: none;">
@@ -1502,6 +1565,7 @@
     const $ = id => document.getElementById(id);
     let currentScrapeState = null;
     let pollInterval = null;
+    let scheduleWatch = null;
     const VERIFY_LABELS = {
       ok: '✓ dp OK', mismatch: '✕ dp mismatch', unavailable: '⚠ unavailable',
       not_found: '✕ not found', blocked: '✕ blocked'
@@ -1613,7 +1677,17 @@
         drivePrimaryProject: $('drivePrimaryProject') ? $('drivePrimaryProject').value : '',
         verifyGate: $('verifyGate') ? $('verifyGate').checked : true,
         verifyGateOverride: $('verifyGateOverride') ? $('verifyGateOverride').checked : false,
-        negativeKeywords: $('negativeKeywords').value.trim()
+        negativeKeywords: $('negativeKeywords').value.trim(),
+        // Selected Keywords ride along with every settings save, so
+        // the selection survives reloads and restarts.
+        inputJobs: inputJobs,
+        channels: currentChannels,
+        autoCollectMaxKeywords: parseInt(($('autoCollectMaxKeywords') || {}).value) || 25,
+        autoCollectSchedule: {
+          enabled: $('autoCollectScheduleEnabled') ? $('autoCollectScheduleEnabled').checked : true,
+          time: $('autoCollectScheduleTime') ? $('autoCollectScheduleTime').value : '21:30',
+          catch_up: $('autoCollectScheduleCatchUp') ? $('autoCollectScheduleCatchUp').checked : true
+        }
       };
     }
 
@@ -1634,6 +1708,62 @@
       }, 500);
     }
 
+    // Immediate settings save for controls whose rendering is
+    // driven by server state (the Auto Collect channel toggles):
+    // a debounced save loses the race against the 1s state poll,
+    // which re-renders the checkbox from the not-yet-saved server
+    // value and makes the click look reverted.
+    async function saveSettingsNow() {
+      if (saveSettingsTimer) clearTimeout(saveSettingsTimer);
+      saveSettingsTimer = null;
+      try {
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg())
+        });
+      } catch (e) { /* server briefly unreachable; next edit retries */ }
+    }
+
+    // While a channel toggle's save is in flight, renders use the
+    // local toggle value instead of the stale server one.
+    let channelTogglePending = false;
+
+    // Drive uploads report progress through state.driveUploads but
+    // set none of the scrape busy flags — polling must also run
+    // while any upload is in flight, or the percentage never moves
+    // until a manual reload fetches a one-off snapshot.
+    function hasActiveDriveUpload(state) {
+      return Object.values((state && state.driveUploads) || {})
+        .some(u => u && (u.status === 'uploading' || u.status === 'queued'));
+    }
+
+    function ensurePolling() {
+      if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
+    }
+
+    function formatMB(bytes) {
+      return (Math.max(0, bytes || 0) / (1024 * 1024)).toFixed(1);
+    }
+
+    // Drive state for one zip row. "done" only when the registry
+    // size matches the zip on disk — a re-downloaded same-name
+    // zip is "stale" (Drive holds an older version), never done.
+    function driveBadgeState(z, state) {
+      const key = z.relpath || z.filename;
+      const up = ((state && state.driveUploads) || {})[key];
+      if (up && up.status === 'uploading') return 'uploading';
+      if (up && up.status === 'queued') return 'queued';
+      const reg = ((state && state.driveUploaded) || {})[key]
+        || ((state && state.driveUploaded) || {})[z.filename];
+      if (reg) {
+        return (z.size == null || reg.size === z.size) ? 'done' : 'stale';
+      }
+      if (up && up.status === 'failed') return 'failed';
+      if (up && up.status === 'cancelled') return 'cancelled';
+      return 'none';
+    }
+
     async function fetchState() {
       try {
         const res = await fetch('/api/state');
@@ -1652,22 +1782,42 @@
       const resultsDiv = $('results');
       const blockBox = $('blockBox');
 
-      if (state.isRunning || state.isVerifying || state.isDownloadingInputs) {
+      const autoRunning = !!(state.autoCollect && state.autoCollect.running);
+      if (state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning) {
         collectBtn.disabled = true;
         stopBtn.style.display = "inline-flex";
         const vb = $('verifyBtn');
         if (vb) vb.disabled = true;
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status)}</span>`;
-        if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
       } else {
         collectBtn.disabled = false;
         stopBtn.style.display = "none";
         const vb = $('verifyBtn');
         if (vb) vb.disabled = false;
-        if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || "Ready to scan...")}</span>`;
         const hasResults = Array.isArray(state.results) && state.results.length > 0;
         if (resultsActions) resultsActions.style.display = hasResults ? "flex" : "none";
+      }
+
+      // Poll while scraping OR while a Drive upload is in flight.
+      // The tick that first sees done/failed renders it, then
+      // polling stops on that same update.
+      if (state.isRunning || state.isVerifying || state.isDownloadingInputs
+          || autoRunning || hasActiveDriveUpload(state)) {
+        ensurePolling();
+      } else if (pollInterval) {
+        clearInterval(pollInterval); pollInterval = null;
+      }
+      // A scheduled run can start while the page sits idle — keep
+      // a slow watch while the nightly schedule is on so the card
+      // notices the run (and the missed/done transitions) without
+      // a manual reload.
+      const schedOn = !!(state.autoCollect && state.autoCollect.schedule
+        && state.autoCollect.schedule.enabled);
+      if (schedOn && !scheduleWatch) {
+        scheduleWatch = setInterval(fetchState, 15000);
+      } else if (!schedOn && scheduleWatch) {
+        clearInterval(scheduleWatch); scheduleWatch = null;
       }
 
       // Duplicate ASIN warning: same ASIN collected under more than
@@ -1790,17 +1940,66 @@
     }
 
     // ---- Video Inputs tab ----
-    let inputJobs = [];           // [{keyword, asins: [{asin, checked}]}]
+    // Selected Keywords persist server-side (settings.json inputJobs,
+    // rendered in by the server) so a hard reload or a software
+    // restart restores the exact selection instead of starting
+    // empty. cfg() carries inputJobs on every settings save.
+    const SAVED_INPUT_JOBS = {{ settings.inputJobs | tojson }};
+    let currentChannels = {{ settings.channels | tojson }};
+
+    function sanitizeInputJobs(value) {
+      if (!Array.isArray(value)) return [];
+      const jobs = [];
+      const seenKw = new Set();
+      for (const item of value.slice(0, 100)) {
+        if (!item || typeof item !== 'object') continue;
+        const keyword = String(item.keyword || '').trim().slice(0, 200);
+        if (!keyword || seenKw.has(keyword)) continue;
+        const asins = [];
+        const seenAsin = new Set();
+        if (Array.isArray(item.asins)) {
+          for (const entry of item.asins.slice(0, 50)) {
+            const asin = String((entry && entry.asin) || '').trim().slice(0, 20);
+            if (!asin || seenAsin.has(asin)) continue;
+            seenAsin.add(asin);
+            asins.push({ asin, checked: !!(entry && entry.checked) });
+          }
+        }
+        if (!asins.length) continue;
+        seenKw.add(keyword);
+        jobs.push({ keyword, asins });
+      }
+      return jobs;
+    }
+
+    let inputJobs = sanitizeInputJobs(SAVED_INPUT_JOBS);
     let lastResultsSig = '';
 
+    function saveInputJobsSoon() {
+      // The shared debounced settings save persists inputJobs
+      // alongside every other field (see cfg()).
+      saveSettingsSoon();
+    }
+
+    function updateInputJobsBadge() {
+      const badge = $('inputsJobsCount');
+      if (!badge) return;
+      const ticked = inputJobs.reduce(
+        (n, j) => n + j.asins.filter(a => a.checked).length, 0);
+      badge.textContent = `${inputJobs.length} Keywords · ${ticked} ASINs`;
+    }
+
     function renderInputs(state) {
-      const busy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs);
+      const autoRunning = !!(state.autoCollect && state.autoCollect.running);
+      const busy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning);
       const dlBtn = $('inputsDownloadBtn');
       const stopBtn = $('inputsStopBtn');
       if (dlBtn) dlBtn.disabled = busy;
       if (stopBtn) {
-        stopBtn.style.display = state.isDownloadingInputs ? "inline-flex" : "none";
-        stopBtn.disabled = !state.isDownloadingInputs;
+        // Stop also cancels an Auto Collect run (shared stop flag).
+        const stoppable = state.isDownloadingInputs || autoRunning;
+        stopBtn.style.display = stoppable ? "inline-flex" : "none";
+        stopBtn.disabled = !stoppable;
       }
       // 6) Clear All Files appears only once downloading has finished
       // (completed or stopped) and there are files to clear.
@@ -1863,6 +2062,7 @@
         if (logBox) logBox.scrollTop = stickBottom ? logBox.scrollHeight : prevScroll;
       }
       renderDrive(state);
+      renderAutoCollect(state);
       const zips = $('inputsZips');
       const zipsWrap = $('inputsZipsWrap');
       if (zipsWrap) zipsWrap.style.display =
@@ -1872,38 +2072,92 @@
         `${(state.inputsZips || []).length} Files`;
       if (zips) {
         zips.innerHTML = (state.inputsZips || []).map(z => {
-          const up = (state.driveUploads || {})[z.filename];
-          const doneUp = (state.driveUploaded || {})[z.filename];
+          const zkey = z.relpath || z.filename;
+          const up = (state.driveUploads || {})[zkey];
+          const doneUp = (state.driveUploaded || {})[zkey]
+            || (state.driveUploaded || {})[z.filename];
+          const badge = driveBadgeState(z, state);
+          const uploadBtn = (title) => `<button type="button" class="remove-keyword-btn upload-zip-btn" data-relpath="${escapeHtml(zkey)}" title="${title}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"></path><path d="M12 12v9"></path><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg></button>`;
+          const cancelBtn = `<button type="button" class="remove-keyword-btn cancel-upload-btn" data-relpath="${escapeHtml(zkey)}" title="Cancel Drive upload">✕</button>`;
           let driveSlot = '';
-          if (doneUp) {
+          if (badge === 'done') {
             driveSlot = `<span class="verify-badge verify-ok" title="Uploaded via ${escapeHtml(doneUp.project)}">✓ Drive</span>`;
-          } else if (up && up.status === 'uploading') {
-            const pct = up.total ? Math.round(100 * up.sent / up.total) : 0;
-            driveSlot = `<span class="drive-upload-progress">Uploading ${pct}%…</span>`;
+          } else if (badge === 'uploading') {
+            const pct = up.total ? Math.min(100, Math.round(100 * up.sent / up.total)) : 0;
+            const mb = up.total ? ` · ${formatMB(up.sent)}/${formatMB(up.total)} MB` : '';
+            driveSlot = `<span class="drive-upload-progress">Uploading ${pct}%${mb}…</span>${cancelBtn}`;
+          } else if (badge === 'queued') {
+            driveSlot = `<span class="drive-upload-progress">Queued…</span>${cancelBtn}`;
+          } else if (badge === 'stale') {
+            driveSlot = `<span class="verify-badge verify-unavailable" title="Drive holds an older version of this zip">Drive: older version</span>${uploadBtn('Upload new version to Google Drive')}`;
+          } else if (badge === 'failed') {
+            driveSlot = uploadBtn('Retry Drive upload — ' + escapeHtml((up && up.error) || ''));
+          } else if (badge === 'cancelled') {
+            driveSlot = uploadBtn('Upload cancelled — upload to Google Drive');
           } else {
-            driveSlot = `<button type="button" class="remove-keyword-btn upload-zip-btn" data-filename="${escapeHtml(z.filename)}" title="${up && up.status === 'failed' ? 'Retry Drive upload — ' + escapeHtml(up.error || '') : 'Upload to Google Drive'}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"></path><path d="M12 12v9"></path><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg></button>`;
+            driveSlot = uploadBtn('Upload to Google Drive');
           }
-          return `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions">${driveSlot}<a class="remove-keyword-btn" href="/api/download-zip/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
+          const incomplete = ['partial', 'stopped', 'blocked'].includes(z.outcome)
+            ? `<span class="verify-badge verify-unavailable" title="This zip is incomplete (${escapeHtml(z.outcome)}) — it is not auto-uploaded">Incomplete</span>` : '';
+          const chanBadge = (z.relpath && z.relpath.includes('/'))
+            ? `<span class="verify-badge" title="Auto Collect channel">${escapeHtml(z.channel || '')}</span>` : '';
+          return `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions">${chanBadge}${incomplete}${driveSlot}<a class="remove-keyword-btn" href="/api/download-zip/${zkey.split('/').map(encodeURIComponent).join('/')}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-relpath="${escapeHtml(zkey)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
         }).join('');
+        zips.querySelectorAll('.cancel-upload-btn').forEach(btn => {
+          btn.onclick = async () => {
+            const filename = btn.getAttribute('data-relpath');
+            const res = await fetch('/api/drive/cancel', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ relpath: filename })
+            });
+            if (!res.ok) {
+              const d = await res.json().catch(() => ({}));
+              showToast(d.error || `Could not cancel upload for ${filename}.`);
+            } else {
+              showToast(`Cancelling upload for ${filename}...`);
+            }
+            ensurePolling();
+            fetchState();
+          };
+        });
         zips.querySelectorAll('.upload-zip-btn').forEach(btn => {
           btn.onclick = async () => {
-            const filename = btn.getAttribute('data-filename');
-            await fetch('/api/drive/upload', {
+            const filename = btn.getAttribute('data-relpath');
+            const res = await fetch('/api/drive/upload', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ filename })
+              body: JSON.stringify({ relpath: filename })
             });
-            showToast(`Uploading ${filename} to Google Drive...`);
+            if (!res.ok) {
+              const d = await res.json().catch(() => ({}));
+              showToast(d.error || `Could not start upload for ${filename}.`);
+            } else {
+              showToast(`Uploading ${filename} to Google Drive...`);
+            }
+            // Start polling now so the percentage moves live; the
+            // state handler keeps it running until the upload ends.
+            ensurePolling();
             fetchState();
           };
         });
         zips.querySelectorAll('.remove-zip-btn').forEach(btn => {
+          // No deleting a zip out from under its own Drive upload.
+          const upNow = (state.driveUploads || {})[btn.getAttribute('data-relpath')];
+          if (upNow && (upNow.status === 'uploading' || upNow.status === 'queued')) {
+            btn.style.display = 'none';
+            return;
+          }
           btn.onclick = async () => {
-            const filename = btn.getAttribute('data-filename');
-            await fetch('/api/delete-input-zip', {
+            const filename = btn.getAttribute('data-relpath');
+            const res = await fetch('/api/delete-input-zip', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ filename })
+              body: JSON.stringify({ relpath: filename })
             });
-            showToast(`Deleted ${filename}`);
+            if (!res.ok) {
+              const d = await res.json().catch(() => ({}));
+              showToast(d.error || `Could not delete ${filename}.`);
+            } else {
+              showToast(`Deleted ${filename}`);
+            }
             fetchState();
           };
         });
@@ -1938,8 +2192,10 @@
             : (p.connected
               ? '<span class="verify-badge verify-ok">✓ Connected</span>'
               : '<span class="verify-badge verify-not_found">Not connected</span>');
-          const btn = p.connected ? '' :
-            `<button type="button" class="btn btn-outline drive-connect-btn" data-project="${escapeHtml(p.name)}">Connect</button>`;
+          const btn = !p.connected
+            ? `<button type="button" class="btn btn-outline drive-connect-btn" data-project="${escapeHtml(p.name)}">Connect</button>`
+            : (p.queue_scope_ok ? ''
+              : `<button type="button" class="btn btn-outline drive-connect-btn" data-project="${escapeHtml(p.name)}" title="One-time re-connect so Auto Collect can read queue files written by Muse (adds read-only Drive permission)">Re-Connect for Auto Collect</button>`);
           const primaryBadge = p.primary
             ? '<span class="verify-badge verify-ok">Primary</span>' : '';
           return `<div class="drive-project-row"><span><strong>${escapeHtml(p.name)}</strong></span><span class="inputs-zip-actions">${primaryBadge}${badge}${btn}</span></div>`;
@@ -1956,7 +2212,104 @@
         });
       }
       const allBtn = $('driveUploadAllBtn');
+      // Upload All enqueues whatever is pending; the backend
+      // queue dedupes, so it stays enabled during uploads.
       if (allBtn) allBtn.disabled = !projects.some(p => p.connected);
+      const dStatus = $('driveStatus');
+      if (dStatus) dStatus.textContent = state.driveStatus || '';
+    }
+
+    function renderAutoCollect(state) {
+      const box = $('autoCollectChannels');
+      if (!box) return;
+      const auto = state.autoCollect || {};
+      const channels = auto.channels || [];
+      const busy = !!(state.isRunning || state.isVerifying
+        || state.isDownloadingInputs || auto.running);
+      box.innerHTML = channels.map(ch => {
+        const connBadge = ch.connected
+          ? '<span class="verify-badge verify-ok">✓ Drive connected</span>'
+          : '<span class="verify-badge verify-not_found">Not connected</span>';
+        const pendingBadge = `<span class="kw-count-badge">${ch.queuePending || 0} queued</span>`;
+        const lastRun = ch.lastRun
+          ? `<div class="label-sub">Last run (${escapeHtml(ch.lastRunDate)}): ${escapeHtml(ch.lastRun)}</div>` : '';
+        // Mid-save, the server still holds the old toggle value;
+        // render the local one so the click never looks reverted.
+        const local = channelTogglePending
+          ? currentChannels.find(c => c.id === ch.id) : null;
+        const effEnabled = local ? !!local.enabled : ch.enabled;
+        return `<div class="drive-project-row"><span><label class="toggle-row" title="Include this channel in Auto Collect runs"><input type="checkbox" class="auto-channel-toggle" data-channel="${escapeHtml(ch.id)}" ${effEnabled ? 'checked' : ''} ${busy ? 'disabled' : ''}><span><strong>${escapeHtml(ch.name)}</strong></span></label><div class="label-sub">${escapeHtml(ch.accountLabel || '')} · queue "${escapeHtml(ch.queueFolder)}" → zips "${escapeHtml(ch.zipFolder)}"</div>${lastRun}</span><span class="inputs-zip-actions">${pendingBadge}${connBadge}</span></div>`;
+      }).join('');
+      box.querySelectorAll('.auto-channel-toggle').forEach(cb => {
+        cb.onchange = async () => {
+          const ch = currentChannels.find(c => c.id === cb.dataset.channel);
+          if (ch) ch.enabled = cb.checked;
+          channelTogglePending = true;
+          await saveSettingsNow();
+          channelTogglePending = false;
+          fetchState();
+        };
+      });
+      const runBtn = $('autoCollectRunBtn');
+      if (runBtn) runBtn.disabled = busy
+        || !channels.some(c => c.enabled && c.connected);
+      const refreshBtn = $('autoCollectRefreshBtn');
+      if (refreshBtn) refreshBtn.disabled = busy;
+      const status = $('autoCollectStatus');
+      if (status) status.textContent = auto.status || '';
+      renderAutoSchedule(auto, busy);
+    }
+
+    // Scheduler line under the schedule controls: honest states
+    // (off / scheduled / waiting / catch-up / missed / done)
+    // from state.autoCollect.schedule. The inputs themselves are
+    // only disabled while a run is in flight — polling never
+    // rewrites their values, so an edit is never clobbered.
+    function renderAutoSchedule(auto, busy) {
+      const sched = (auto && auto.schedule) || {};
+      ['autoCollectScheduleEnabled', 'autoCollectScheduleTime',
+       'autoCollectScheduleCatchUp'].forEach(id => {
+        const el = $(id);
+        if (el) el.disabled = !!(auto && auto.running);
+      });
+      const line = $('autoCollectScheduleStatus');
+      if (!line) return;
+      const fmtRun = iso => {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d)) return iso;
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+      let text;
+      switch (sched.status) {
+        case 'running':
+          text = 'Scheduled run in progress...';
+          break;
+        case 'waiting':
+          text = `Run due — waiting for current work to finish (retries until ${fmtRun(sched.window_end)}).`;
+          break;
+        case 'catch-up':
+          text = 'Tonight\'s window passed while the app was off — catch-up run starting shortly.';
+          break;
+        case 'missed-today':
+          text = `Tonight's run was missed (PC busy or off past the window). Next run: ${fmtRun(sched.next_run)} (PC local time).`;
+          break;
+        case 'done':
+          text = `Tonight's run is done. Next run: ${fmtRun(sched.next_run)} (PC local time).`;
+          break;
+        case 'scheduled':
+          text = `Next run: ${fmtRun(sched.next_run)} (PC local time).`;
+          break;
+        default:
+          text = 'Nightly schedule is off — use Run Auto Collect Now.';
+      }
+      if (sched.last_run_date) {
+        const src = sched.last_run_source === 'catch-up'
+          ? 'catch-up' : 'scheduled';
+        text += ` Last ${src} run: ${sched.last_run_date}${sched.last_run_at ? ' ' + fmtRun(sched.last_run_at).slice(11) : ''}.`;
+      }
+      line.textContent = text;
     }
 
     function renderInputJobs() {
@@ -1964,12 +2317,7 @@
       if (!box) return;
       const wrap = $('inputsJobsWrap');
       if (wrap) wrap.style.display = inputJobs.length ? '' : 'none';
-      const badge = $('inputsJobsCount');
-      if (badge) {
-        const ticked = inputJobs.reduce(
-          (n, j) => n + j.asins.filter(a => a.checked).length, 0);
-        badge.textContent = `${inputJobs.length} Keywords · ${ticked} ASINs`;
-      }
+      updateInputJobsBadge();
       box.innerHTML = inputJobs.map((job, ji) => `
         <div class="inputs-job">
           <div class="inputs-job-head">
@@ -1983,10 +2331,18 @@
       box.querySelectorAll('input[type=checkbox]').forEach(cb => {
         cb.onchange = () => {
           inputJobs[+cb.dataset.job].asins[+cb.dataset.asin].checked = cb.checked;
+          // Badge only (no full re-render, so the list keeps its
+          // scroll position), then persist the new tick state.
+          updateInputJobsBadge();
+          saveInputJobsSoon();
         };
       });
       box.querySelectorAll('[data-job].remove-keyword-btn').forEach(btn => {
-        btn.onclick = () => { inputJobs.splice(+btn.dataset.job, 1); renderInputJobs(); };
+        btn.onclick = () => {
+          inputJobs.splice(+btn.dataset.job, 1);
+          renderInputJobs();
+          saveInputJobsSoon();
+        };
       });
     }
 
@@ -2046,7 +2402,9 @@
         'excludeAccessories', 'excludeSponsored', 'kitchenRelevance', 'showBrowser', 'usLocation',
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
         'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload',
-        'drivePrimaryProject', 'verifyGate', 'verifyGateOverride'];
+        'drivePrimaryProject', 'verifyGate', 'verifyGateOverride',
+        'autoCollectMaxKeywords', 'autoCollectScheduleEnabled',
+        'autoCollectScheduleTime', 'autoCollectScheduleCatchUp'];
       SETTING_FIELD_IDS.forEach(id => {
         const el = $(id);
         if (!el) return;
@@ -2291,6 +2649,16 @@
         if (inputJobs.some(j => j.keyword === kw)) { showToast('Keyword already added.'); return; }
         inputJobs.push({ keyword: kw, asins: (grp.items || []).map((it, i) => ({ asin: it.asin, checked: i < 5 })) });
         renderInputJobs();
+        saveInputJobsSoon();
+      };
+      const inputsClearAllBtn = $('inputsClearAllBtn');
+      if (inputsClearAllBtn) inputsClearAllBtn.onclick = () => {
+        if (!inputJobs.length) return;
+        const removed = inputJobs.length;
+        inputJobs = [];
+        renderInputJobs();
+        saveInputJobsSoon();
+        showToast(`Removed all ${removed} keywords.`);
       };
       const selectAllBtn = $('inputsSelectAllBtn');
       if (selectAllBtn) selectAllBtn.onclick = () => {
@@ -2306,6 +2674,7 @@
           }
         });
         renderInputJobs();
+        saveInputJobsSoon();
         showToast('All keywords and ASINs selected.');
       };
       const addManualBtn = $('inputsAddManualBtn');
@@ -2314,9 +2683,18 @@
         const asins = ($('manualAsins').value || '').split(/[\n,\s]+/)
           .map(a => a.trim().toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
         if (!kw || !asins.length) { showToast('Enter a keyword and at least one valid ASIN.'); return; }
-        inputJobs.push({ keyword: kw, asins: asins.map(a => ({ asin: a, checked: true })) });
+        const existingJob = inputJobs.find(j => j.keyword.toLowerCase() === kw.toLowerCase());
+        if (existingJob) {
+          const have = new Set(existingJob.asins.map(a => a.asin));
+          asins.filter(a => !have.has(a)).forEach(a =>
+            existingJob.asins.push({ asin: a, checked: true }));
+          showToast(`Merged into existing keyword "${existingJob.keyword}".`);
+        } else {
+          inputJobs.push({ keyword: kw, asins: asins.map(a => ({ asin: a, checked: true })) });
+        }
         $('manualKeyword').value = ''; $('manualAsins').value = '';
         renderInputJobs();
+        saveInputJobsSoon();
       };
       const dlBtn = $('inputsDownloadBtn');
       if (dlBtn) dlBtn.onclick = async () => {
@@ -2325,6 +2703,12 @@
           asins: j.asins.filter(a => a.checked).map(a => a.asin)
         })).filter(j => j.asins.length);
         if (!jobs.length) { showToast('Add a keyword and tick at least one ASIN.'); return; }
+        const skippedKw = inputJobs
+          .filter(j => !j.asins.some(a => a.checked))
+          .map(j => j.keyword);
+        if (skippedKw.length) {
+          showToast(`Skipped (no ASIN ticked): ${skippedKw.join(', ')}`);
+        }
         const res = await fetch('/api/download-inputs', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2343,12 +2727,33 @@
         await fetch('/api/stop', { method: 'POST' });
         fetchState();
       };
+      const autoRunBtn = $('autoCollectRunBtn');
+      if (autoRunBtn) autoRunBtn.onclick = async () => {
+        const res = await fetch('/api/auto-collect/run', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg())
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { showToast(data.error || 'Could not start Auto Collect.'); return; }
+        showToast('Auto Collect started...');
+        ensurePolling();
+        fetchState();
+      };
+      const autoRefreshBtn = $('autoCollectRefreshBtn');
+      if (autoRefreshBtn) autoRefreshBtn.onclick = async () => {
+        const res = await fetch('/api/auto-collect/refresh-queues', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { showToast(data.error || 'Could not refresh queues.'); return; }
+        showToast('Queues refreshed.');
+        fetchState();
+      };
       const driveAllBtn = $('driveUploadAllBtn');
       if (driveAllBtn) driveAllBtn.onclick = async () => {
         const res = await fetch('/api/drive/upload-all', { method: 'POST' });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { showToast(data.error || 'Nothing to upload.'); return; }
         showToast(`Uploading ${data.count} zip(s) to Google Drive...`);
+        ensurePolling();
         fetchState();
       };
       const clearFilesBtn = $('clearInputsFilesBtn');
@@ -2378,7 +2783,9 @@
         };
       }
 
-      // Load the current state on page load, then poll every 1s while running.
+      // Restore the saved Selected Keywords, then load the current
+      // state (polling runs while scraping or uploading).
+      renderInputJobs();
       fetchState();
       window.addEventListener('beforeunload', () => {
         if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }

@@ -4,8 +4,22 @@ REM First run creates the virtual environment, installs dependencies and
 REM downloads Playwright Chromium. Later runs reuse them and start fast.
 REM Usage: run.bat            (normal start, skips installs when already done)
 REM        run.bat --setup    (force a full dependency + Chromium reinstall)
+REM        run.bat --autostart (Task Scheduler mode: minimized, no browser
+REM                            tab, no pause — used by install-autostart.bat)
 setlocal
 cd /d %~dp0
+
+REM --- Autostart mode: minimize self once, skip the browser tab --------------
+set "AUTOSTART=0"
+if /i "%~1"=="--autostart" (
+  set "AUTOSTART=1"
+  set "ASIN_SCRAPER_NO_BROWSER=1"
+  if not "%ASIN_SCRAPER_MINIMIZED%"=="1" (
+    set "ASIN_SCRAPER_MINIMIZED=1"
+    start /min cmd /c "%~f0" --autostart
+    exit /b 0
+  )
+)
 
 REM --- Optional forced setup -------------------------------------------------
 set "FORCE_SETUP=0"
@@ -84,4 +98,5 @@ REM Set ASIN_SCRAPER_NO_BROWSER=1 to stop the app opening the tab.
 echo Starting Amazon ASIN Scraper Software at http://127.0.0.1:%ASIN_SCRAPER_PORT%
 echo Keep this window open while you use the app. Press Ctrl+C to stop it.
 venv\Scripts\python.exe app.py
+if "%AUTOSTART%"=="1" exit /b 0
 pause

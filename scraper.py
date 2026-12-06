@@ -20,6 +20,7 @@ import json
 import math
 import os
 import re
+import shutil
 import threading
 import time
 from urllib.parse import quote
@@ -971,9 +972,19 @@ DETAILS_JS = r"""
 
 def slugify(keyword):
     """Keyword -> zip/folder slug ('Air Fryer Paper Liners' ->
-    'air-fryer-paper-liners')."""
+    'air-fryer-paper-liners'). Capped at 60 chars so nested
+    outputs/<slug>/<ASIN>/... paths stay well inside Windows
+    path limits."""
     slug = re.sub(r"[^a-z0-9]+", "-", (keyword or "").lower()).strip("-")
-    return slug or "keyword"
+    return slug[:60].strip("-") or "keyword"
+
+
+def outcome_rank(outcome):
+    """How good a finished job outcome is; a re-run only replaces
+    the previous zip when its outcome ranks at least as high, so a
+    stopped re-run can never destroy a complete zip."""
+    return {"complete": 3, "partial": 2, "stopped": 1,
+            "blocked": 1}.get(outcome or "", 2)
 
 
 def _image_core(url):
@@ -1107,9 +1118,18 @@ def gate_decision(verdict_status, override=False):
     return False, f"Verify gate: {verdict_status}"
 
 
-def build_products_json(keyword, products):
+def build_products_json(keyword, products, outcome="complete",
+                        expected_asins=None, skipped=None,
+                        channel="Smart Picks",
+                        amazon_tag="smartpicks36-20"):
     """products.json: machine-readable twin of info.txt, so downstream
-    tools never depend on parsing the text template."""
+    tools never depend on parsing the text template.
+
+    Carries the job outcome (complete / partial / stopped / blocked)
+    plus expected vs included ASINs, so an incomplete zip can never
+    be mistaken for a finished one. Each product keeps its raw
+    info_sections alongside the flattened specs, so a later resume
+    run can rebuild info.txt exactly."""
     out_products = []
     for prod in products:
         specs = {}
@@ -1122,13 +1142,21 @@ def build_products_json(keyword, products):
             "title": prod.get("title", ""),
             "about": prod.get("about") or [],
             "specs": specs,
+            "info_sections": prod.get("info_sections") or [],
             "images": prod.get("images") or [],
             "video": bool(prod.get("video")),
             "verify": {"status": verify.get("status", ""),
                        "price": verify.get("price", "")},
         })
-    return {"keyword": keyword, "channel": "Smart Picks",
-            "amazon_tag": "smartpicks36-20", "products": out_products}
+    included = [p["asin"] for p in out_products]
+    return {"keyword": keyword, "channel": channel,
+            "amazon_tag": amazon_tag,
+            "complete": outcome == "complete",
+            "outcome": outcome,
+            "expected_asins": list(expected_asins or included),
+            "included_asins": included,
+            "skipped": list(skipped or []),
+            "products": out_products}
 
 
 def build_youtube_draft(keyword, products):
@@ -1165,8 +1193,9 @@ class Scraper:
         # app can persist it to disk (results.json) promptly — after each
         # finished keyword group, not only at the end of the whole run.
         self.on_results_changed = on_results_changed
-        # Called with (filename, zip_path) after each Video Inputs
-        # zip is written — the app uses it for Drive auto-upload.
+        # Called with (filename, zip_path, complete) after each
+        # Video Inputs zip is swapped into place — the app uses it
+        # for Drive auto-upload (complete zips only).
         self.on_zip_ready = on_zip_ready
 
     def _set(self, **kw):
@@ -1324,7 +1353,10 @@ class Scraper:
     # ------------------------------------------------------------------
     def _download_file(self, context, url, dest, timeout_ms=60000):
         """Download url to dest via the browser context (same session).
-        Returns True only on a 200 with a non-trivial body."""
+        Returns True only on a 200 with a non-trivial body. Writes to
+        a .part file first and renames on success, so a failed write
+        never leaves a corrupt file at the real path."""
+        part = dest + ".part"
         try:
             resp = context.request.get(url, timeout=timeout_ms)
             if not resp.ok:
@@ -1332,10 +1364,15 @@ class Scraper:
             body = resp.body()
             if not body or len(body) < 1024:
                 return False
-            with open(dest, "wb") as f:
+            with open(part, "wb") as f:
                 f.write(body)
+            os.replace(part, dest)
             return True
         except Exception:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
             return False
 
     def _download_file_chunked(self, context, url, dest,
@@ -1347,6 +1384,7 @@ class Scraper:
         download when the server ignores Range (200). A cancelled
         download removes the partial file and returns False."""
         offset = 0
+        ok = False
         try:
             with open(dest, "wb") as f:
                 while True:
@@ -1361,48 +1399,273 @@ class Scraper:
                         f.seek(0)
                         f.truncate()
                         f.write(body)
-                        return len(body) >= 1024
+                        ok = len(body) >= 1024
+                        break
                     if resp.status == 416 and offset > 0:
-                        return True  # range past EOF: already complete
+                        ok = True  # range past EOF: already complete
+                        break
                     if resp.status != 206:
-                        return False
+                        break
                     body = resp.body()
                     if not body:
                         break
                     f.write(body)
                     offset += len(body)
                     if len(body) < chunk_size:
-                        return offset >= 1024
+                        ok = offset >= 1024
+                        break
         except Exception:
-            return False
-        # Cancelled mid-download: drop the partial file.
+            ok = False
+        if not ok:
+            # Cancelled or failed mid-download: never leave a
+            # partial file behind for the zip to pick up.
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
+        return ok
+
+    # -- Video Inputs helpers -------------------------------------------
+
+    def _read_existing_job(self, final_dir):
+        """Previous bundle for this slug, from its products.json.
+
+        Returns {keyword, outcome, rank, by_asin} or None. Legacy
+        bundles (written before outcome tracking) rank as partial:
+        a new complete run replaces them, a stopped one does not."""
+        path = os.path.join(final_dir, "products.json")
         try:
-            os.remove(dest)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        by_asin = {}
+        for prod in data.get("products") or []:
+            if isinstance(prod, dict) and prod.get("asin"):
+                by_asin[str(prod["asin"]).upper()] = prod
+        if not by_asin:
+            return None
+        outcome = data.get("outcome") or "legacy"
+        return {"keyword": data.get("keyword") or "",
+                "outcome": outcome,
+                "rank": outcome_rank(outcome),
+                "by_asin": by_asin}
+
+    @staticmethod
+    def _product_files_ok(prod, final_dir, asin):
+        """True when a recorded product's media is provably on disk
+        (title present, every listed image present, video present
+        when recorded) — the resume/reuse precondition."""
+        if not prod or not (prod.get("title") or "").strip():
+            return False
+        images = [str(i) for i in (prod.get("images") or []) if i]
+        if not images:
+            return False
+        src_dir = os.path.join(final_dir, asin)
+        for name in images:
+            path = os.path.join(src_dir, name)
+            if not (os.path.isfile(path) and os.path.getsize(path) >= 1024):
+                return False
+        if prod.get("video") and not os.path.isfile(
+                os.path.join(src_dir, f"{asin}_video.mp4")):
+            return False
+        return True
+
+    def _reusable_product(self, existing, asin, final_dir, tmp_dir):
+        """Copy a previously downloaded ASIN into the temp bundle
+        when it is complete on disk. Returns the product dict for
+        info.txt/products.json, or None to download it fresh."""
+        if not existing:
+            return None
+        prod = existing["by_asin"].get(asin)
+        if not self._product_files_ok(prod, final_dir, asin):
+            return None
+        images = [str(i) for i in (prod.get("images") or []) if i]
+        video = bool(prod.get("video"))
+        src_dir = os.path.join(final_dir, asin)
+        dst_dir = os.path.join(tmp_dir, asin)
+        os.makedirs(dst_dir, exist_ok=True)
+        for name in images:
+            shutil.copyfile(os.path.join(src_dir, name),
+                            os.path.join(dst_dir, name))
+        if video:
+            shutil.copyfile(os.path.join(src_dir, f"{asin}_video.mp4"),
+                            os.path.join(dst_dir, f"{asin}_video.mp4"))
+        sections = prod.get("info_sections") or []
+        if not sections and prod.get("specs"):
+            sections = [{"heading": "Product information",
+                         "rows": [[k, v] for k, v in
+                                  prod["specs"].items()]}]
+        return {"asin": asin, "title": prod.get("title", ""),
+                "about": prod.get("about") or [],
+                "info_sections": sections, "images": images,
+                "video": video, "verify": prod.get("verify") or None}
+
+    def _allocate_slug(self, keyword, outputs_dir, used_slugs):
+        """Zip/folder slug for a keyword, suffixed (-2, -3, ...)
+        when a different keyword already owns the base slug in
+        this run or on disk, so two keywords can never overwrite
+        each other's bundle."""
+        base = slugify(keyword)
+        slug = base
+        n = 2
+        while True:
+            owner = used_slugs.get(slug)
+            if owner is None:
+                existing = self._read_existing_job(
+                    os.path.join(outputs_dir, slug))
+                if existing:
+                    owner = existing["keyword"]
+            if owner is None or owner.strip().lower() == \
+                    keyword.strip().lower():
+                used_slugs[slug] = keyword
+                return slug
+            slug = f"{base}-{n}"[:60].strip("-")
+            n += 1
+
+    @staticmethod
+    def _upsert_zip_entry(zips, entry):
+        key = entry.get("relpath") or entry["filename"]
+        for i, z in enumerate(zips):
+            if (z.get("relpath") or z.get("filename")) == key:
+                zips[i] = entry
+                return
+        zips.append(entry)
+
+    @staticmethod
+    def _zip_entry(keyword, slug, zip_path, products, outcome,
+                   relpath=None, channel=None):
+        try:
+            size = os.path.getsize(zip_path)
         except OSError:
-            pass
-        return False
+            size = 0
+        entry = {"keyword": keyword, "filename": f"{slug}.zip",
+                 "products": products,
+                 "complete": outcome == "complete",
+                 "outcome": outcome, "size": size}
+        if relpath:
+            entry["relpath"] = relpath
+        if channel:
+            entry["channel"] = channel
+        return entry
+
+    def _load_dp_page(self, page, url):
+        """Open a dp page with one retry. Returns (body_text,
+        error); body_text is empty only when both attempts fail
+        to produce a page body."""
+        body_text = ""
+        load_error = ""
+        for attempt in range(2):
+            try:
+                page.goto(url, timeout=15000,
+                          wait_until="domcontentloaded")
+            except Exception as exc:
+                load_error = str(exc)[:300]
+            time.sleep(2.5)
+            try:
+                page.wait_for_selector("#productTitle", timeout=5000)
+            except Exception:
+                pass
+            try:
+                body_text = page.evaluate(
+                    "() => document.body ? "
+                    "document.body.innerText : ''") or ""
+            except Exception:
+                body_text = ""
+            if body_text.strip():
+                return body_text, ""
+            if self.cancelled:
+                break
+            if attempt == 0:
+                time.sleep(1.0)
+        return body_text, load_error or "empty page"
+
+    @staticmethod
+    def _swap_bundle(tmp_dir, tmp_zip, final_dir, final_zip,
+                     outputs_dir, slug, run_id):
+        """Move a finished temp bundle into place. The zip swap is
+        an atomic rename; the folder swap parks the old folder
+        aside first, so the final paths never hold half a bundle."""
+        old_tmp = os.path.join(outputs_dir, f".old-{slug}-{run_id}")
+        shutil.rmtree(old_tmp, ignore_errors=True)
+        if os.path.isdir(final_dir):
+            os.replace(final_dir, old_tmp)
+        os.replace(tmp_dir, final_dir)
+        os.replace(tmp_zip, final_zip)
+        shutil.rmtree(old_tmp, ignore_errors=True)
 
     def download_inputs(self, config):
         """config: {"jobs": [{"keyword", "asins": [...]}...],
         "showBrowser", "usLocation", optional "dp_url_template"
-        (test seam; default Amazon dp URL)}."""
+        (test seam; default Amazon dp URL)}.
+
+        Data-safety rules (2026-12-05 audit fixes):
+        * Each keyword downloads into a temp folder; the zip is
+          built to a temp file and swapped in atomically, so a
+          failed re-run never destroys the previous good zip.
+        * A re-run replaces the old zip only when its outcome
+          (complete > partial > stopped/blocked) ranks at least
+          as high.
+        * Already-complete ASINs are reused (resume); a keyword
+          whose ASIN set is unchanged and complete is skipped.
+        * One dp page failing to load skips that ASIN (after one
+          retry) and the run continues; only an Amazon block
+          page stops the run.
+        * The zip is built from an explicit file list, never a
+          folder walk, so stale files cannot leak in.
+        * on_zip_ready(filename, zip_path, complete) fires only
+          for a swapped-in zip; auto-upload keys off `complete`.
+        """
         import zipfile
 
         from playwright.sync_api import sync_playwright
 
-        jobs = [j for j in (config.get("jobs") or [])
-                if j.get("keyword") and j.get("asins")]
+        # Merge duplicate keywords defensively (the API sanitizer
+        # already merges; direct callers may not).
+        merged, order = {}, []
+        for j in (config.get("jobs") or []):
+            kw = str(j.get("keyword") or "").strip()
+            if not kw:
+                continue
+            key = kw.lower()
+            if key not in merged:
+                merged[key] = {"keyword": kw, "asins": []}
+                order.append(key)
+            seen = set(merged[key]["asins"])
+            for a in j.get("asins") or []:
+                a = str(a or "").strip().upper()
+                if a and a not in seen:
+                    seen.add(a)
+                    merged[key]["asins"].append(a)
+        jobs = [merged[k] for k in order if merged[k]["asins"]]
         total = sum(len(j["asins"]) for j in jobs)
         if not total:
             self._set(isDownloadingInputs=False,
                       status="No keyword/ASINs selected for Video Inputs.")
             return
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        outputs_dir = os.path.join(base_dir, "outputs")
+        outputs_root = os.path.join(base_dir, "outputs")
+        # Auto Collect writes each channel's bundles under
+        # outputs/<channel-id>/; the manual flow keeps the flat
+        # outputs/ layout it has always used.
+        subdir_raw = str(config.get("outputs_subdir") or "").strip()
+        subdir = slugify(subdir_raw) if subdir_raw else ""
+        outputs_dir = os.path.join(outputs_root, subdir) \
+            if subdir else outputs_root
         os.makedirs(outputs_dir, exist_ok=True)
+        channel_id = str(config.get("zip_ready_channel") or "")
+        channel_name = str(config.get("channel_name") or "Smart Picks")
+        amazon_tag = str(config.get("amazon_tag")
+                         or "smartpicks36-20")
         url_template = config.get("dp_url_template",
                                   "https://www.amazon.com/dp/{asin}")
-        progress, zips = [], []
+        run_id = (time.strftime("%Y%m%d%H%M%S")
+                  + f"-{int(time.time() * 1000) % 100000:05d}")
+        progress = []
+        with self.lock:
+            zips = list(self.state.get("inputsZips") or [])
         self.cancelled = False
         self._set(isDownloadingInputs=True, inputsProgress=progress,
                   inputsZips=zips, error=None, block_text=None,
@@ -1410,105 +1673,138 @@ class Scraper:
                   status=f"Downloading video inputs for {total} ASINs...")
         done = 0
         stopped = None
+        us_ok = True
+        run_zips = []
         try:
             with sync_playwright() as pw:
                 context, page = self._open_browser(pw, config)
                 if config.get("usLocation", True):
                     self._set(status="Checking US location (New York 10001)...")
-                    self._ensure_us_location(page)
+                    us_ok = self._ensure_us_location(page)
                 try:
+                    used_slugs = {}
                     for job in jobs:
                         if stopped or self.cancelled:
                             break
                         keyword = job["keyword"]
-                        slug = slugify(keyword)
-                        job_dir = os.path.join(outputs_dir, slug)
-                        os.makedirs(job_dir, exist_ok=True)
-                        products, notes = [], []
-                        for asin in job["asins"]:
-                            if self.cancelled:
-                                stopped = "cancelled"
-                                break
-                            asin = (asin or "").strip().upper()
-                            done += 1
-                            entry = {"keyword": keyword, "asin": asin,
-                                     "status": "running", "note": "",
-                                     "steps": {"title": False, "about": False,
-                                               "info": False, "images": 0,
-                                               "video": False}}
-                            progress.append(entry)
-                            url = url_template.format(asin=asin)
+                        job_asins = job["asins"]
+                        slug = self._allocate_slug(keyword, outputs_dir,
+                                                   used_slugs)
+                        final_dir = os.path.join(outputs_dir, slug)
+                        final_zip = os.path.join(outputs_dir, f"{slug}.zip")
+                        existing = self._read_existing_job(final_dir)
+                        # Fast path: unchanged ASIN set + complete
+                        # bundle on disk -> nothing to download.
+                        if (existing and existing["outcome"] == "complete"
+                                and set(existing["by_asin"]) == set(job_asins)
+                                and all(self._product_files_ok(
+                                    existing["by_asin"][a], final_dir, a)
+                                    for a in job_asins)):
+                            for asin in job_asins:
+                                done += 1
+                                prod = existing["by_asin"][asin]
+                                progress.append({
+                                    "keyword": keyword, "asin": asin,
+                                    "status": "done",
+                                    "note": "Already complete — reused",
+                                    "steps": {
+                                        "title": True,
+                                        "about": bool(prod.get("about")),
+                                        "info": bool(prod.get("info_sections")
+                                                     or prod.get("specs")),
+                                        "images": len(prod.get("images") or []),
+                                        "video": bool(prod.get("video"))}})
+                            self._upsert_zip_entry(zips, self._zip_entry(
+                                keyword, slug, final_zip,
+                                len(job_asins), "complete",
+                                relpath=os.path.relpath(
+                                    final_zip, outputs_root),
+                                channel=channel_id or None))
                             self._set(
                                 inputsProgress=list(progress),
-                                status=(f"[{done}/{total}] {asin} "
-                                        f"(\"{keyword}\"): opening dp page..."))
-                            load_error = None
-                            try:
-                                page.goto(url, timeout=15000,
-                                          wait_until="domcontentloaded")
-                            except Exception as exc:
-                                load_error = str(exc)[:300]
-                            time.sleep(2.5)
-                            try:
-                                page.wait_for_selector("#productTitle",
-                                                       timeout=5000)
-                            except Exception:
-                                pass
-                            body_text = ""
-                            try:
-                                body_text = page.evaluate(
-                                    "() => document.body ? "
-                                    "document.body.innerText : ''")
-                            except Exception:
-                                pass
-                            if load_error and not body_text.strip():
-                                entry["status"] = "failed"
-                                entry["note"] = f"dp page could not be loaded: {load_error}"
-                                notes.append(f"{asin}: dp page could not be loaded ({load_error})")
-                                self._set(block_url=url,
-                                          inputsProgress=list(progress))
-                                stopped = "load_error"
-                                break
-                            if is_blocked_page(body_text):
-                                entry["status"] = "failed"
-                                entry["note"] = "Amazon block page"
-                                notes.append(f"{asin}: Amazon block page — run stopped")
-                                self._set(block_text=body_text[:2000],
-                                          block_url=url,
-                                          inputsProgress=list(progress))
-                                stopped = "blocked"
-                                break
-                            details = {}
-                            try:
-                                details = page.evaluate(DETAILS_JS) or {}
-                            except Exception:
-                                details = {}
-                            title = (details.get("title") or "").strip()
-                            about = details.get("about") or []
-                            sections = clean_info_sections(
-                                details.get("info_sections"))
-                            entry["steps"]["title"] = bool(title)
-                            entry["steps"]["about"] = bool(about)
-                            entry["steps"]["info"] = bool(sections)
-                            # dp-Verify gate: judge this dp page before
-                            # spending download time on its media. A
-                            # mismatch / unavailable / dead ASIN is
-                            # excluded from the zip (override tick in
-                            # the UI lets it through, noted).
-                            verdict = None
-                            if config.get("verifyGate", True):
-                                dp = {}
-                                try:
-                                    dp = page.evaluate(DP_JS) or {}
-                                except Exception:
-                                    dp = {}
-                                verdict = verdict_from_dp(
-                                    keyword, title, body_text,
-                                    config=config,
-                                    dp_price_candidates=dp.get(
-                                        "price_candidates"),
-                                    dp_availability=dp.get("availability"))
-                                if verdict["status"] == "blocked":
+                                inputsZips=list(zips),
+                                status=(f'"{keyword}" already complete — '
+                                        f"reused existing zip."))
+                            continue
+                        tmp_dir = os.path.join(
+                            outputs_dir, f".tmp-{slug}-{run_id}")
+                        tmp_zip = os.path.join(
+                            outputs_dir, f".tmp-{slug}-{run_id}.zip")
+                        shutil.rmtree(tmp_dir, ignore_errors=True)
+                        os.makedirs(tmp_dir, exist_ok=True)
+                        products, notes, skipped = [], [], []
+                        job_failed = False
+                        if not us_ok:
+                            notes.append(
+                                "US location (New York 10001) could not "
+                                "be confirmed for this run — "
+                                "availability may differ.")
+                        try:
+                            for asin in job_asins:
+                                if self.cancelled:
+                                    stopped = "cancelled"
+                                    break
+                                done += 1
+                                entry = {"keyword": keyword, "asin": asin,
+                                         "status": "running", "note": "",
+                                         "steps": {"title": False,
+                                                   "about": False,
+                                                   "info": False,
+                                                   "images": 0,
+                                                   "video": False}}
+                                progress.append(entry)
+                                reused = self._reusable_product(
+                                    existing, asin, final_dir, tmp_dir)
+                                if reused is not None:
+                                    products.append(reused)
+                                    entry["status"] = "done"
+                                    entry["note"] = ("Reused from previous "
+                                                     "download")
+                                    entry["steps"] = {
+                                        "title": True,
+                                        "about": bool(reused["about"]),
+                                        "info": bool(reused["info_sections"]),
+                                        "images": len(reused["images"]),
+                                        "video": reused["video"]}
+                                    self._set(
+                                        inputsProgress=list(progress),
+                                        status=(f"[{done}/{total}] {asin} "
+                                                f"(\"{keyword}\"): reused "
+                                                f"previous download"))
+                                    continue
+                                url = url_template.format(asin=asin)
+                                self._set(
+                                    inputsProgress=list(progress),
+                                    status=(f"[{done}/{total}] {asin} "
+                                            f"(\"{keyword}\"): opening dp page..."))
+                                body_text, load_error = self._load_dp_page(
+                                    page, url)
+                                if self.cancelled:
+                                    entry["status"] = "stopped"
+                                    entry["note"] = "Stopped by user"
+                                    stopped = "cancelled"
+                                    self._set(inputsProgress=list(progress))
+                                    break
+                                if not body_text.strip():
+                                    entry["status"] = "failed"
+                                    entry["note"] = (
+                                        f"dp page could not be loaded: "
+                                        f"{load_error}")
+                                    notes.append(
+                                        f"{asin}: dp page could not be "
+                                        f"loaded ({load_error}) — skipped")
+                                    skipped.append({
+                                        "asin": asin,
+                                        "reason": "dp page could not be loaded"})
+                                    job_failed = True
+                                    self._set(
+                                        block_url=url,
+                                        inputsProgress=list(progress),
+                                        status=(f"[{done}/{total}] {asin} "
+                                                f"dp page failed — skipped, "
+                                                f"continuing"))
+                                    continue
+                                if is_blocked_page(body_text):
                                     entry["status"] = "failed"
                                     entry["note"] = "Amazon block page"
                                     notes.append(
@@ -1518,131 +1814,270 @@ class Scraper:
                                               inputsProgress=list(progress))
                                     stopped = "blocked"
                                     break
-                                allow, gate_note = gate_decision(
-                                    verdict["status"],
-                                    override=bool(config.get(
-                                        "verifyGateOverride", False)))
-                                if not allow:
-                                    entry["status"] = "skipped"
-                                    entry["note"] = (
-                                        f"{gate_note} — {verdict['reason']}")
-                                    notes.append(
-                                        f"{asin}: excluded by Verify gate "
-                                        f"({verdict['status']}: "
-                                        f"{verdict['reason']})")
-                                    self._set(
-                                        inputsProgress=list(progress),
-                                        status=(f"[{done}/{total}] {asin} "
-                                                f"skipped by Verify gate "
-                                                f"({verdict['status']})"))
+                                details = {}
+                                for _attempt in range(2):
+                                    try:
+                                        details = page.evaluate(
+                                            DETAILS_JS) or {}
+                                    except Exception:
+                                        details = {}
+                                    if (details.get("title") or "").strip():
+                                        break
                                     time.sleep(1.0)
+                                title = (details.get("title") or "").strip()
+                                about = details.get("about") or []
+                                sections = clean_info_sections(
+                                    details.get("info_sections"))
+                                entry["steps"]["title"] = bool(title)
+                                entry["steps"]["about"] = bool(about)
+                                entry["steps"]["info"] = bool(sections)
+                                verdict = None
+                                if config.get("verifyGate", True):
+                                    dp = {}
+                                    try:
+                                        dp = page.evaluate(DP_JS) or {}
+                                    except Exception:
+                                        dp = {}
+                                    verdict = verdict_from_dp(
+                                        keyword, title, body_text,
+                                        config=config,
+                                        dp_price_candidates=dp.get(
+                                            "price_candidates"),
+                                        dp_availability=dp.get(
+                                            "availability"))
+                                    if verdict["status"] == "blocked":
+                                        entry["status"] = "failed"
+                                        entry["note"] = "Amazon block page"
+                                        notes.append(
+                                            f"{asin}: Amazon block page — run stopped")
+                                        self._set(
+                                            block_text=body_text[:2000],
+                                            block_url=url,
+                                            inputsProgress=list(progress))
+                                        stopped = "blocked"
+                                        break
+                                    allow, gate_note = gate_decision(
+                                        verdict["status"],
+                                        override=bool(config.get(
+                                            "verifyGateOverride", False)))
+                                    if not allow:
+                                        entry["status"] = "skipped"
+                                        entry["note"] = (
+                                            f"{gate_note} — {verdict['reason']}")
+                                        notes.append(
+                                            f"{asin}: excluded by Verify gate "
+                                            f"({verdict['status']}: "
+                                            f"{verdict['reason']})")
+                                        skipped.append({
+                                            "asin": asin,
+                                            "reason": (f"Verify gate: "
+                                                       f"{verdict['status']}")})
+                                        self._set(
+                                            inputsProgress=list(progress),
+                                            status=(f"[{done}/{total}] {asin} "
+                                                    f"skipped by Verify gate "
+                                                    f"({verdict['status']})"))
+                                        time.sleep(1.0)
+                                        continue
+                                    if gate_note:
+                                        notes.append(f"{asin}: {gate_note}")
+                                if self.cancelled:
+                                    entry["status"] = "stopped"
+                                    entry["note"] = "Stopped by user"
+                                    stopped = "cancelled"
+                                    self._set(inputsProgress=list(progress))
+                                    break
+                                if not title:
+                                    entry["status"] = "failed"
+                                    entry["note"] = "no title found"
+                                    notes.append(
+                                        f"{asin}: no title found — skipped")
+                                    skipped.append({
+                                        "asin": asin,
+                                        "reason": "no title found"})
+                                    job_failed = True
+                                    self._set(inputsProgress=list(progress))
                                     continue
-                                if gate_note:
-                                    notes.append(f"{asin}: {gate_note}")
-                            if self.cancelled:
-                                entry["status"] = "stopped"
-                                entry["note"] = "Stopped by user"
-                                stopped = "cancelled"
-                                self._set(inputsProgress=list(progress))
-                                break
-                            asin_dir = os.path.join(job_dir, asin)
-                            os.makedirs(asin_dir, exist_ok=True)
-                            images_ok = 0
-                            image_files = []
-                            cancelled_mid = False
-                            for n, img_url in enumerate(
-                                    pick_image_urls(details.get("images"))):
+                                asin_dir = os.path.join(tmp_dir, asin)
+                                os.makedirs(asin_dir, exist_ok=True)
+                                images_ok = 0
+                                image_files = []
+                                cancelled_mid = False
+                                for n, img_url in enumerate(
+                                        pick_image_urls(details.get("images"))):
+                                    if self.cancelled:
+                                        cancelled_mid = True
+                                        break
+                                    dest = os.path.join(
+                                        asin_dir, f"{asin}_img_{n}.jpg")
+                                    if self._download_file(context, img_url, dest):
+                                        images_ok += 1
+                                        image_files.append(f"{asin}_img_{n}.jpg")
+                                entry["steps"]["images"] = images_ok
+                                video_url = pick_video_url(details.get("videos"))
+                                video_ok = False
+                                if video_url and not cancelled_mid \
+                                        and not self.cancelled:
+                                    video_ok = self._download_file_chunked(
+                                        context, video_url,
+                                        os.path.join(asin_dir,
+                                                     f"{asin}_video.mp4"))
                                 if self.cancelled:
                                     cancelled_mid = True
+                                entry["steps"]["video"] = video_ok
+                                if cancelled_mid:
+                                    entry["status"] = "stopped"
+                                    entry["note"] = "stopped during download"
+                                    notes.append(
+                                        f"{asin}: stopped during download "
+                                        f"— excluded from zip")
+                                    skipped.append({
+                                        "asin": asin,
+                                        "reason": "stopped during download"})
+                                    stopped = "cancelled"
+                                    self._set(inputsProgress=list(progress))
                                     break
-                                dest = os.path.join(
-                                    asin_dir, f"{asin}_img_{n}.jpg")
-                                if self._download_file(context, img_url, dest):
-                                    images_ok += 1
-                                    image_files.append(f"{asin}_img_{n}.jpg")
-                            entry["steps"]["images"] = images_ok
-                            video_url = pick_video_url(details.get("videos"))
-                            video_ok = False
-                            if video_url and not cancelled_mid \
-                                    and not self.cancelled:
-                                video_ok = self._download_file_chunked(
-                                    context, video_url,
-                                    os.path.join(asin_dir,
-                                                 f"{asin}_video.mp4"))
-                            if self.cancelled:
-                                cancelled_mid = True
-                            entry["steps"]["video"] = video_ok
-                            problems = []
-                            if not title:
-                                problems.append("no title found")
-                            if not about:
-                                problems.append("no About bullets")
-                            if not sections:
-                                problems.append("no Product information")
-                            if not images_ok:
-                                problems.append("no images downloaded")
-                            if not video_ok:
-                                problems.append("no video")
-                            if cancelled_mid:
-                                problems.append("stopped during download")
-                            entry["status"] = ("stopped" if cancelled_mid
-                                               else "failed" if not title
-                                               else "done")
-                            entry["note"] = "; ".join(problems)
-                            if problems:
-                                notes.append(f"{asin}: " + "; ".join(problems))
-                            products.append({"asin": asin, "title": title,
-                                             "about": about,
-                                             "info_sections": sections,
-                                             "images": image_files,
-                                             "video": video_ok,
-                                             "verify": verdict})
-                            self._set(inputsProgress=list(progress),
-                                      status=(f"[{done}/{total}] {asin} "
-                                              f"{'stopped' if cancelled_mid else 'done'} "
-                                              f"({images_ok} images"
-                                              f"{', video' if video_ok else ''})"))
-                            if cancelled_mid:
-                                stopped = "cancelled"
-                                break
-                            time.sleep(1.0)
-                        # info.txt + zip for this keyword (even a stopped
-                        # run keeps what it already downloaded).
-                        if products:
-                            with open(os.path.join(job_dir, "info.txt"),
-                                      "w", encoding="utf-8") as f:
-                                f.write(build_info_txt(keyword, products))
-                            with open(os.path.join(job_dir, "products.json"),
-                                      "w", encoding="utf-8") as f:
-                                json.dump(build_products_json(keyword, products),
-                                          f, indent=1)
-                            with open(os.path.join(job_dir, "youtube-draft.json"),
-                                      "w", encoding="utf-8") as f:
-                                json.dump(build_youtube_draft(keyword, products),
-                                          f, indent=1)
-                        if notes:
-                            with open(os.path.join(job_dir, "notes.txt"),
-                                      "w", encoding="utf-8") as f:
-                                f.write("\n".join(notes) + "\n")
-                        zip_name = f"{slug}.zip"
-                        zip_path = os.path.join(outputs_dir, zip_name)
-                        with zipfile.ZipFile(zip_path, "w",
-                                             zipfile.ZIP_DEFLATED) as zf:
-                            for root, _dirs, files in os.walk(job_dir):
-                                for name in sorted(files):
-                                    full = os.path.join(root, name)
-                                    arc = os.path.relpath(full, outputs_dir)
-                                    zf.write(full, arc)
-                        zips.append({"keyword": keyword,
-                                     "filename": zip_name,
-                                     "products": len(products)})
-                        self._set(inputsZips=list(zips),
-                                  status=f'Zip ready: {zip_name}')
-                        if self.on_zip_ready:
+                                if not images_ok:
+                                    entry["status"] = "failed"
+                                    entry["note"] = "no images downloaded"
+                                    notes.append(
+                                        f"{asin}: no images downloaded "
+                                        f"— skipped")
+                                    skipped.append({
+                                        "asin": asin,
+                                        "reason": "no images downloaded"})
+                                    job_failed = True
+                                    self._set(inputsProgress=list(progress))
+                                    continue
+                                problems = []
+                                if not about:
+                                    problems.append("no About bullets")
+                                if not sections:
+                                    problems.append("no Product information")
+                                if not video_ok:
+                                    problems.append("no video")
+                                entry["status"] = "done"
+                                entry["note"] = "; ".join(problems)
+                                if problems:
+                                    notes.append(
+                                        f"{asin}: " + "; ".join(problems))
+                                products.append({
+                                    "asin": asin, "title": title,
+                                    "about": about,
+                                    "info_sections": sections,
+                                    "images": image_files,
+                                    "video": video_ok,
+                                    "verify": verdict})
+                                self._set(
+                                    inputsProgress=list(progress),
+                                    status=(f"[{done}/{total}] {asin} done "
+                                            f"({images_ok} images"
+                                            f"{', video' if video_ok else ''})"))
+                                time.sleep(1.0)
+                            outcome = (stopped if stopped in
+                                       ("cancelled", "blocked")
+                                       else ("partial" if job_failed
+                                             else "complete"))
+                            if outcome == "cancelled":
+                                outcome = "stopped"
+                            if products:
+                                with open(os.path.join(tmp_dir, "info.txt"),
+                                          "w", encoding="utf-8") as f:
+                                    f.write(build_info_txt(keyword, products))
+                                with open(os.path.join(tmp_dir, "products.json"),
+                                          "w", encoding="utf-8") as f:
+                                    json.dump(build_products_json(
+                                        keyword, products, outcome=outcome,
+                                        expected_asins=job_asins,
+                                        skipped=skipped,
+                                        channel=channel_name,
+                                        amazon_tag=amazon_tag), f, indent=1)
+                                with open(os.path.join(tmp_dir, "youtube-draft.json"),
+                                          "w", encoding="utf-8") as f:
+                                    json.dump(build_youtube_draft(
+                                        keyword, products), f, indent=1)
+                                files = ["info.txt", "products.json",
+                                         "youtube-draft.json"]
+                                if notes:
+                                    with open(os.path.join(tmp_dir, "notes.txt"),
+                                              "w", encoding="utf-8") as f:
+                                        f.write("\n".join(notes) + "\n")
+                                    files.append("notes.txt")
+                                for prod in products:
+                                    for img in prod["images"]:
+                                        files.append(f"{prod['asin']}/{img}")
+                                    if prod["video"]:
+                                        files.append(
+                                            f"{prod['asin']}/{prod['asin']}_video.mp4")
+                                with zipfile.ZipFile(
+                                        tmp_zip, "w",
+                                        zipfile.ZIP_DEFLATED) as zf:
+                                    for rel in files:
+                                        zf.write(os.path.join(tmp_dir, rel),
+                                                 f"{slug}/{rel}")
+                                old_rank = existing["rank"] if existing else 0
+                                if outcome_rank(outcome) >= old_rank:
+                                    self._swap_bundle(
+                                        tmp_dir, tmp_zip, final_dir,
+                                        final_zip, outputs_dir, slug,
+                                        run_id)
+                                    zip_name = f"{slug}.zip"
+                                    self._upsert_zip_entry(
+                                        zips, self._zip_entry(
+                                            keyword, slug, final_zip,
+                                            len(products), outcome,
+                                            relpath=os.path.relpath(
+                                                final_zip, outputs_root),
+                                            channel=channel_id or None))
+                                    run_zips.append((zip_name, outcome))
+                                    self._set(
+                                        inputsZips=list(zips),
+                                        status=(f"Zip ready: {zip_name} "
+                                                f"({outcome})"))
+                                    if self.on_zip_ready:
+                                        try:
+                                            self.on_zip_ready(
+                                                zip_name, final_zip,
+                                                outcome == "complete",
+                                                channel_id)
+                                        except TypeError:
+                                            # Older 3-arg callbacks.
+                                            try:
+                                                self.on_zip_ready(
+                                                    zip_name, final_zip,
+                                                    outcome == "complete")
+                                            except Exception:
+                                                pass
+                                        except Exception:
+                                            pass
+                                else:
+                                    self._upsert_zip_entry(
+                                        zips, self._zip_entry(
+                                            keyword, slug, final_zip,
+                                            len(existing["by_asin"]),
+                                            existing["outcome"],
+                                            relpath=os.path.relpath(
+                                                final_zip, outputs_root),
+                                            channel=channel_id or None))
+                                    self._set(
+                                        inputsZips=list(zips),
+                                        status=(
+                                            f'Kept previous '
+                                            f'{existing["outcome"]} zip for '
+                                            f'"{keyword}" (new run '
+                                            f"{outcome})"))
+                            else:
+                                kept = (" — previous zip kept"
+                                        if existing else "")
+                                self._set(
+                                    status=(f'No usable products for '
+                                            f'"{keyword}"{kept}'))
+                        finally:
+                            shutil.rmtree(tmp_dir, ignore_errors=True)
                             try:
-                                self.on_zip_ready(zip_name, zip_path)
-                            except Exception:
-                                pass  # upload layer reports its own errors
+                                os.remove(tmp_zip)
+                            except OSError:
+                                pass
                 finally:
                     context.close()
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI
@@ -1650,15 +2085,15 @@ class Scraper:
                       status=f"Video Inputs error: {exc}")
             return
 
-        zip_note = (f" {len(zips)} zip(s) ready in outputs/."
-                    if zips else "")
+        zip_note = (f" {len(run_zips)} zip(s) ready in outputs/."
+                    if run_zips else "")
+        incomplete = [n for n, o in run_zips if o != "complete"]
+        if incomplete:
+            zip_note += (f" Incomplete (not auto-uploaded): "
+                         f"{', '.join(incomplete)}.")
         if stopped == "blocked":
             self._set(isDownloadingInputs=False, error="Amazon block page",
                       status=(f"STOPPED: Amazon block page "
-                              f"({done}/{total} ASINs).{zip_note}"))
-        elif stopped == "load_error":
-            self._set(isDownloadingInputs=False,
-                      status=(f"STOPPED: a dp page could not be loaded "
                               f"({done}/{total} ASINs).{zip_note}"))
         elif stopped == "cancelled" or self.cancelled:
             self._set(isDownloadingInputs=False,
@@ -1668,6 +2103,7 @@ class Scraper:
             self._set(isDownloadingInputs=False,
                       status=(f"Video Inputs complete: {done}/{total} "
                               f"ASINs.{zip_note}"))
+
 
     # ------------------------------------------------------------------
     # Browser session: persistent profile + US location (2026-12-03).
@@ -1779,6 +2215,365 @@ class Scraper:
                 return page.evaluate(COLLECT_JS)
             except Exception:
                 return None
+
+    # ------------------------------------------------------------------
+    # Auto Collect: queue keywords -> search -> gate-fill (with ASIN
+    # replacement) -> Download Video Inputs -> channel zip upload.
+    # Decision logic lives in auto_collect.py; this class only
+    # drives the browser and the existing download path.
+    # ------------------------------------------------------------------
+    def _search_candidates(self, page, keyword, config, limit=25):
+        """Search one query and return (items, blocked).
+
+        Mirrors run()'s page loop: block page or a page that never
+        loads stops (blocked=True); relevance/metric filtering uses
+        the same config as the Scraper tab."""
+        from urllib.parse import quote as _quote
+        items, seen = [], set()
+        max_pages = 6
+        page_no = 1
+        while page_no <= max_pages and not self.cancelled:
+            url = (f"https://www.amazon.com/s?k={_quote(keyword)}"
+                   f"&page={page_no}")
+            load_error = None
+            try:
+                page.goto(url, timeout=12000,
+                          wait_until="domcontentloaded")
+            except Exception as exc:
+                load_error = str(exc)[:300]
+            time.sleep(3.5)
+            if self.cancelled:
+                break
+            body_text = ""
+            try:
+                body_text = page.evaluate(
+                    "() => document.body ? document.body.innerText : ''")
+            except Exception:
+                pass
+            if load_error and not body_text.strip():
+                self._set(block_url=url)
+                return items, True
+            if is_blocked_page(body_text):
+                self._set(block_text=body_text[:2000], block_url=url)
+                return items, True
+            page_data = self._extract_page(page)
+            if not page_data:
+                try:
+                    page.goto(url, timeout=12000,
+                              wait_until="domcontentloaded")
+                except Exception:
+                    pass
+                time.sleep(3.5)
+                page_data = self._extract_page(page)
+            if not page_data:
+                break
+            for item in page_data:
+                asin = (item.get("asin") or "").strip().upper()
+                if not asin or asin in seen:
+                    continue
+                if config.get("excludeSponsored", True) \
+                        and item.get("isSponsored"):
+                    continue
+                valid, _reason = check_relevance(
+                    keyword, item.get("title") or "",
+                    strict_relevance=config.get("strictRelevance", True),
+                    strict_gender=config.get("strictGender", True),
+                    exclude_accessories=config.get(
+                        "excludeAccessories", True),
+                    negative_keywords=config.get("negativeKeywords", []),
+                    kitchen_relevance=config.get("kitchenRelevance", True))
+                if not valid:
+                    continue
+                pval = _price_value(item.get("price"))
+                if item.get("rating", 0) < config.get("minRating", 0):
+                    continue
+                if item.get("reviewCount", 0) \
+                        < config.get("minReviews", 0):
+                    continue
+                if item.get("sales", 0) < config.get("minSales", 0):
+                    continue
+                if config.get("minPrice", 0) > 0 \
+                        and pval < config["minPrice"]:
+                    continue
+                if config.get("maxPrice", 0) > 0 \
+                        and pval > config["maxPrice"]:
+                    continue
+                seen.add(asin)
+                items.append({**item, "asin": asin})
+            if len(items) >= limit:
+                break
+            page_no += 1
+        return items, False
+
+    def _verify_one(self, page, keyword, asin, config):
+        """dp verdict for one ASIN (gate-fill). A page that fails to
+        load after the retry is a load_error (the ASIN is skipped
+        and replaced), never a silent pass; a block page returns
+        the blocked verdict so the run stops."""
+        url = f"https://www.amazon.com/dp/{asin}"
+        body_text, load_error = self._load_dp_page(page, url)
+        if not body_text.strip():
+            return {"status": "load_error",
+                    "reason": f"dp page could not be loaded: "
+                              f"{load_error}",
+                    "title": "", "price": ""}
+        dp = {}
+        try:
+            dp = page.evaluate(DP_JS) or {}
+        except Exception:
+            dp = {}
+        verdict = verdict_from_dp(
+            keyword, dp.get("title"), body_text, config=config,
+            dp_price_candidates=dp.get("price_candidates"),
+            dp_availability=dp.get("availability"))
+        if verdict.get("status") == "blocked":
+            self._set(block_text=body_text[:2000], block_url=url)
+        return verdict
+
+    def _zip_outcome_on_disk(self, channel_id, keyword):
+        """(outcome, relpath, zip_name) for a keyword's bundle in
+        outputs/<channel-id>/, read from products.json. outcome is
+        '' when no bundle exists."""
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        outputs_root = os.path.join(base_dir, "outputs")
+        chan_dir = os.path.join(outputs_root, channel_id) \
+            if channel_id else outputs_root
+        if not os.path.isdir(chan_dir):
+            return "", "", ""
+        for name in sorted(os.listdir(chan_dir)):
+            if not name.endswith(".zip") or name.startswith("."):
+                continue
+            slug = name[:-4]
+            try:
+                with open(os.path.join(chan_dir, slug,
+                                       "products.json"),
+                          encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if (data.get("keyword") or "").strip().lower() \
+                    == keyword.strip().lower():
+                relpath = os.path.relpath(
+                    os.path.join(chan_dir, name), outputs_root)
+                return data.get("outcome") or "", relpath, name
+        return "", "", ""
+
+    def auto_collect(self, work, config, callbacks):
+        """Run Auto Collect for prepared work.
+
+        work: [{channel: {...}, keywords: [{keyword, type}]}...]
+        callbacks: on_keyword(channel, result), on_channel_done(
+        channel, results, run_notes), on_zip_complete(channel,
+        relpath). US Location is verified first; failure aborts
+        the whole run with a report flag (never collect against
+        the wrong storefront). A block page stops the run; the
+        remaining keywords are reported not-attempted."""
+        from playwright.sync_api import sync_playwright
+
+        import auto_collect as ac
+
+        self.cancelled = False
+        self._set(error=None, block_text=None, block_url=None,
+                  status="Auto Collect: checking US location...")
+        us_ok = True
+        try:
+            with sync_playwright() as pw:
+                context, page = self._open_browser(pw, config)
+                try:
+                    if config.get("usLocation", True):
+                        us_ok = self._ensure_us_location(page)
+                finally:
+                    context.close()
+        except Exception as exc:  # noqa: BLE001 - surfaced to UI
+            self._set(error=str(exc),
+                      status=f"Auto Collect error: {exc}")
+            us_ok = False
+        if not us_ok:
+            for item in work:
+                channel = item["channel"]
+                results = [{
+                    "keyword": e["keyword"], "status": "not-attempted",
+                    "asins": [], "replacements": [], "failures": [],
+                    "notes": ["US location (New York 10001) could "
+                              "not be confirmed — run aborted"],
+                    "zip_name": ""} for e in item["keywords"]]
+                for result in results:
+                    callbacks["on_keyword"](channel, result)
+                callbacks["on_channel_done"](
+                    channel, results,
+                    ["US location check failed — no keywords "
+                     "attempted"])
+            self._set(status="Auto Collect aborted: US location "
+                             "could not be confirmed.")
+            return
+
+        stopped = None  # "blocked" | "cancelled"
+        for item in work:
+            channel = item["channel"]
+            profile = channel.get("niche_profile") or "kitchen"
+            chan_config = dict(config)
+            if profile != "kitchen":
+                chan_config["kitchenRelevance"] = False
+            results = []
+            run_notes = []
+            for entry in item["keywords"]:
+                keyword = entry["keyword"]
+                if stopped or self.cancelled:
+                    result = {
+                        "keyword": keyword,
+                        "status": "not-attempted", "asins": [],
+                        "replacements": [], "failures": [],
+                        "notes": [f"not attempted — "
+                                  f"{stopped or 'cancelled'}"],
+                        "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                self._set(status=f"Auto Collect [{channel['name']}]: "
+                                 f"searching \"{keyword}\"...")
+                fill = None
+                try:
+                    with sync_playwright() as pw:
+                        context, page = self._open_browser(
+                            pw, chan_config)
+                        try:
+                            if chan_config.get("usLocation", True):
+                                self._ensure_us_location(page)
+                            fill = ac.gate_fill(
+                                keyword, profile,
+                                search_fn=lambda q: (
+                                    self._search_candidates(
+                                        page, q, chan_config)),
+                                verify_fn=lambda a, t: (
+                                    self._verify_one(
+                                        page, keyword, a,
+                                        chan_config)),
+                                target=int(config.get(
+                                    "autoTarget", ac.TARGET_ASINS)),
+                                max_examine=int(config.get(
+                                    "autoMaxExamine",
+                                    ac.MAX_EXAMINE)),
+                                cancelled_fn=lambda: self.cancelled)
+                        finally:
+                            context.close()
+                except Exception as exc:  # noqa: BLE001
+                    fill = {"status": "manual-needed", "asins": [],
+                            "replacements": [], "failures": [],
+                            "examined": 0,
+                            "notes": [f"search/verify error: {exc}"]}
+                if self.cancelled:
+                    stopped = "cancelled"
+                    result = {
+                        "keyword": keyword,
+                        "status": "not-attempted",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"]
+                        + ["stopped by user before download"],
+                        "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                if fill["status"] == "blocked":
+                    stopped = "blocked"
+                    result = {
+                        "keyword": keyword, "status": "blocked",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"]
+                        + ["Amazon block page — run stopped"],
+                        "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                if fill["status"] != "filled":
+                    result = {
+                        "keyword": keyword,
+                        "status": "manual-needed",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"], "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                # 5 gate-ok ASINs: download through the existing
+                # Video Inputs path (gate on, override off), into
+                # the channel's outputs folder.
+                self._set(status=f"Auto Collect [{channel['name']}]: "
+                                 f"downloading \"{keyword}\"...")
+                self.download_inputs({
+                    "jobs": [{"keyword": keyword,
+                              "asins": fill["asins"]}],
+                    "showBrowser": bool(config.get("showBrowser")),
+                    "usLocation": bool(config.get("usLocation", True)),
+                    "verifyGate": True, "verifyGateOverride": False,
+                    "strictRelevance": chan_config.get(
+                        "strictRelevance", True),
+                    "strictGender": chan_config.get(
+                        "strictGender", True),
+                    "excludeAccessories": chan_config.get(
+                        "excludeAccessories", True),
+                    "kitchenRelevance": chan_config.get(
+                        "kitchenRelevance", True),
+                    "negativeKeywords": chan_config.get(
+                        "negativeKeywords", []),
+                    "outputs_subdir": channel["id"],
+                    "zip_ready_channel": channel["id"],
+                    "channel_name": channel.get("name") or "",
+                    "amazon_tag": channel.get("amazon_tag") or "",
+                })
+                if self.cancelled:
+                    stopped = "cancelled"
+                outcome, relpath, zip_name = \
+                    self._zip_outcome_on_disk(channel["id"], keyword)
+                if outcome == "complete":
+                    status = "collected-with-replacements" \
+                        if fill["replacements"] else "collected"
+                    callbacks["on_zip_complete"](channel, relpath)
+                    result = {
+                        "keyword": keyword, "status": status,
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"], "zip_name": zip_name}
+                elif outcome == "blocked":
+                    stopped = "blocked"
+                    result = {
+                        "keyword": keyword, "status": "blocked",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"]
+                        + ["Amazon block page during download — "
+                           "run stopped"],
+                        "zip_name": ""}
+                else:
+                    result = {
+                        "keyword": keyword,
+                        "status": "manual-needed",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"] + [
+                            f"download outcome: "
+                            f"{outcome or 'no zip produced'} — "
+                            f"incomplete zip not uploaded"],
+                        "zip_name": ""}
+                results.append(result)
+                callbacks["on_keyword"](channel, result)
+            if stopped == "blocked":
+                run_notes.append(
+                    "Amazon block page stopped the run — remaining "
+                    "keywords were not attempted")
+            callbacks["on_channel_done"](channel, results, run_notes)
+            if stopped:
+                break
+        self._set(status="Auto Collect finished."
+                  if not stopped else
+                  f"Auto Collect stopped ({stopped}).")
 
     def run(self, config):
         from playwright.sync_api import sync_playwright

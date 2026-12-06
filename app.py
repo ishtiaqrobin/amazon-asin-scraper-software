@@ -8,18 +8,23 @@ Run:  ./run.sh        (or: venv/bin/python app.py)
 Then open http://127.0.0.1:7504 in a browser.
 """
 
+import datetime
 import json
 import os
+import queue as _queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
+import time
 import webbrowser
 
 from flask import (Flask, jsonify, render_template, request, Response,
                    send_from_directory)
 
-from drive_upload import DriveError, DriveUploader
+import auto_collect as ac
+from drive_upload import DriveError, DriveUploader, UploadCancelled
 from scraper import Scraper, build_csv, copy_text, find_duplicate_asins
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -38,7 +43,25 @@ DEFAULT_SETTINGS = {
     "driveFolderName": "Video Inputs", "driveAutoUpload": False,
     "verifyGate": True, "verifyGateOverride": False,
     "drivePrimaryProject": "",
+    "inputJobs": [],
+    # Auto Collect (Phase A): per-channel config + per-run keyword
+    # cap. A pre-auto-collect settings.json has neither key and
+    # migrates to the defaults (Smart Picks enabled, Neat Habitat
+    # present but disabled/not connected).
+    "channels": ac.DEFAULT_CHANNELS,
+    "autoCollectMaxKeywords": 25,
+    # Auto Collect scheduler (Phase B): nightly run at a PC-local
+    # time (default 21:30, after the 21:00 keyword cron) with
+    # catch-up on start. A pre-Phase-B settings.json migrates to
+    # these defaults.
+    "autoCollectSchedule": ac.DEFAULT_SCHEDULE,
 }
+
+# When this process started — the scheduler's catch-up rule keys
+# off it (an app that only started after tonight's window may
+# still fire once; an app that sat busy through the window may
+# not). Tests monkeypatch it.
+APP_STARTED_AT = datetime.datetime.now()
 
 state = {
     "isRunning": False, "isCancelled": False, "status": "Ready to scan...",
@@ -48,7 +71,9 @@ state = {
     "isVerifying": False, "duplicateAsins": {},
     "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
     "driveProjects": [], "driveUploads": {}, "driveUploaded": {},
-    "drivePrimaryProject": "",
+    "drivePrimaryProject": "", "driveStatus": "",
+    "autoCollect": {"running": False, "status": "", "channels": [],
+                    "schedule": {}},
 }
 lock = threading.Lock()
 worker = None
@@ -67,6 +92,23 @@ def load_settings():
             value = merged.get(key)
             if isinstance(value, str):
                 merged[key] = value.strip().lower() == "true"
+        merged["channels"] = ac.sanitize_channels(
+            merged.get("channels"))
+        # Migration: a pre-channel install's custom Drive folder
+        # name becomes the Smart Picks channel's zip folder.
+        if "channels" not in saved:
+            smart = ac.channel_by_id(merged["channels"],
+                                     "smart-picks")
+            if smart and merged.get("driveFolderName"):
+                smart["zip_folder_name"] = merged["driveFolderName"]
+        try:
+            merged["autoCollectMaxKeywords"] = max(
+                1, min(100, int(merged.get(
+                    "autoCollectMaxKeywords") or 25)))
+        except (TypeError, ValueError):
+            merged["autoCollectMaxKeywords"] = 25
+        merged["autoCollectSchedule"] = ac.sanitize_schedule(
+            merged.get("autoCollectSchedule"))
         return merged
     except (OSError, ValueError):
         return dict(DEFAULT_SETTINGS)
@@ -90,6 +132,44 @@ _SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
                   "verifyGateOverride")
 
 
+def _sanitize_input_jobs(value):
+    """Selected Video Inputs jobs: [{keyword, asins: [{asin, checked}]}].
+
+    Malformed entries are dropped, duplicate keywords/ASINs removed
+    and sizes capped, so settings.json stays small and loadable no
+    matter what the UI (or anything else) posts."""
+    jobs = []
+    seen_keywords = set()
+    if not isinstance(value, list):
+        return jobs
+    for item in value[:100]:
+        if not isinstance(item, dict):
+            continue
+        keyword = str(item.get("keyword") or "").strip()[:200]
+        if not keyword or keyword in seen_keywords:
+            continue
+        asins = []
+        seen_asins = set()
+        raw_asins = item.get("asins")
+        if isinstance(raw_asins, list):
+            for entry in raw_asins[:50]:
+                if isinstance(entry, dict):
+                    asin = str(entry.get("asin") or "").strip()[:20]
+                    checked = bool(entry.get("checked"))
+                else:
+                    asin = str(entry or "").strip()[:20]
+                    checked = True
+                if not asin or asin in seen_asins:
+                    continue
+                seen_asins.add(asin)
+                asins.append({"asin": asin, "checked": checked})
+        if not asins:
+            continue
+        seen_keywords.add(keyword)
+        jobs.append({"keyword": keyword, "asins": asins})
+    return jobs
+
+
 def sanitize_settings(data):
     """Keep only known DEFAULT_SETTINGS keys, coerced to their types.
     Unknown keys and unparseable values are dropped, never crash."""
@@ -104,6 +184,17 @@ def sanitize_settings(data):
                 continue
         elif key in _SETTINGS_BOOL:
             out[key] = bool(value)
+        elif key == "inputJobs":
+            out[key] = _sanitize_input_jobs(value)
+        elif key == "channels":
+            out[key] = ac.sanitize_channels(value)
+        elif key == "autoCollectMaxKeywords":
+            try:
+                out[key] = max(1, min(100, int(value)))
+            except (TypeError, ValueError):
+                continue
+        elif key == "autoCollectSchedule":
+            out[key] = ac.sanitize_schedule(value)
         else:  # keyword, negativeKeywords: strings
             out[key] = "" if value is None else str(value)
     if "count" in out:
@@ -149,8 +240,15 @@ state["totalCollected"] = sum(len(g.get("items") or [])
                               for g in state["results"])
 state["duplicateAsins"] = find_duplicate_asins(state["results"])
 def _drive_progress(filename, sent, total, project):
+    # The uploader reports the Drive filename; upload state is
+    # keyed by outputs-relative path (channel zips live in
+    # subfolders), so resolve to the active upload's key.
+    with _upload_lock:
+        key = next((k for k in _upload_active
+                    if k == filename
+                    or k.endswith("/" + filename)), filename)
     with lock:
-        state["driveUploads"][filename] = {
+        state["driveUploads"][key] = {
             "status": "uploading", "sent": sent, "total": total,
             "project": project}
 
@@ -169,48 +267,830 @@ def refresh_drive_state():
             (p["name"] for p in projects if p.get("primary")), "")
 
 
-def drive_upload_one(filename):
-    """Upload one outputs/ zip to Drive; progress + result in state."""
-    path = os.path.join(BASE_DIR, "outputs", filename)
-    settings = load_settings()
-    folder = (settings.get("driveFolderName") or "Video Inputs").strip() \
-        or "Video Inputs"
-    with lock:
-        state["driveUploads"][filename] = {"status": "uploading",
-                                           "sent": 0, "total": 0,
-                                           "project": ""}
+# -- Drive upload queue -------------------------------------------------
+# One worker thread uploads zips one at a time, each from a snapshot
+# copy, so a re-download can atomically replace a zip without
+# corrupting an in-flight upload and the same zip can never upload
+# twice at once. Uploads are cancellable between chunks.
+_upload_queue = _queue.Queue()
+_upload_lock = threading.Lock()
+_upload_active = {}       # filename -> {"cancel": bool}
+_upload_queued = set()
+_upload_cancelled = set()
+_upload_worker_started = False
+
+
+def _outputs_root():
+    return os.path.join(BASE_DIR, "outputs")
+
+
+def _zip_abspath(relpath):
+    """Absolute path for an outputs-relative zip path
+    ("foo.zip" legacy root, "smart-picks/foo.zip" channel).
+    Returns None for anything escaping outputs/."""
+    rel = str(relpath or "").replace("\\", "/").strip("/")
+    if not rel or ".." in rel.split("/"):
+        return None
+    path = os.path.normpath(os.path.join(_outputs_root(), rel))
+    if os.path.commonpath([path, _outputs_root()]) != _outputs_root():
+        return None
+    return path
+
+
+def _channel_settings(channel_id, settings=None):
+    settings = settings or load_settings()
+    return ac.channel_by_id(settings.get("channels") or [],
+                            channel_id or "smart-picks")
+
+
+def _channel_project_names(channel):
+    projects = (channel or {}).get("drive_projects") or []
+    return projects or None
+
+
+def _channel_primary_project(channel, settings=None):
+    settings = settings or load_settings()
+    if (channel or {}).get("id") == "smart-picks":
+        return settings.get("drivePrimaryProject") or None
+    return None
+
+
+def _channel_for_relpath(relpath, settings=None):
+    parts = str(relpath or "").replace("\\", "/").strip("/").split("/")
+    if len(parts) > 1:
+        channel = _channel_settings(parts[0], settings)
+        if channel:
+            return channel
+    return _channel_settings("smart-picks", settings)
+
+
+def _upload_is_current(relpath):
+    """True when Drive already holds this exact zip version
+    (registry size + mtime match the file on disk), so a
+    re-downloaded same-name zip is never mistaken for uploaded.
+    Legacy root zips keep their filename registry key."""
+    reg = uploader.uploads().get(relpath) \
+        or uploader.uploads().get(os.path.basename(relpath or ""))
+    if not reg:
+        return False
+    path = _zip_abspath(relpath)
+    if not path:
+        return False
     try:
-        result = uploader.upload_file(
-            path, folder,
-            primary_project=settings.get("drivePrimaryProject") or None)
+        st = os.stat(path)
+    except OSError:
+        return False
+    if reg.get("size") != st.st_size:
+        return False
+    mtime = reg.get("mtime")
+    return mtime is None or abs(float(mtime) - st.st_mtime) < 1.0
+
+
+def _upload_busy(relpath=None):
+    with _upload_lock:
+        if relpath is None:
+            return bool(_upload_active or _upload_queued)
+        return relpath in _upload_active or relpath in _upload_queued
+
+
+def _set_drive_status(text):
+    with lock:
+        state["driveStatus"] = text
+
+
+def _upload_cancel_requested(filename):
+    with _upload_lock:
+        active = _upload_active.get(filename)
+        return bool(active and active.get("cancel"))
+
+
+def drive_upload_one(relpath, channel_id="smart-picks",
+                     replace=False):
+    """Upload one outputs/ zip to its channel's Drive folder
+    (queue worker only). Uploads a snapshot copy; every outcome
+    ends in a terminal state, never stuck on "uploading"."""
+    filename = os.path.basename(relpath or "")
+    path = _zip_abspath(relpath)
+    settings = load_settings()
+    channel = _channel_settings(channel_id, settings) \
+        or _channel_for_relpath(relpath, settings)
+    folder = ((channel or {}).get("zip_folder_name")
+              or settings.get("driveFolderName")
+              or "Video Inputs").strip() or "Video Inputs"
+    snapshot = os.path.join(
+        os.path.dirname(path) if path else _outputs_root(),
+        f".upload-snapshot-{filename}")
+    try:
+        st = os.stat(path)
+        total, mtime = st.st_size, st.st_mtime
+        shutil.copyfile(path, snapshot)
+    except (OSError, TypeError) as exc:
         with lock:
-            state["driveUploads"][filename] = {
+            state["driveUploads"][relpath] = {
+                "status": "failed", "error": f"Zip not readable: {exc}"}
+        _set_drive_status(
+            f"Drive upload failed for {filename}: zip not readable.")
+        refresh_drive_state()
+        return
+    with lock:
+        # Total from the start so the UI can show MB sent/total
+        # immediately, before the first chunk reports progress.
+        state["driveUploads"][relpath] = {"status": "uploading",
+                                          "sent": 0, "total": total,
+                                          "project": ""}
+    try:
+        if replace:
+            # Recollect: trash the old same-name zip first so the
+            # folder keeps exactly one (the new) zip per keyword.
+            # Best effort — a trash failure still uploads.
+            try:
+                uploader.trash_same_name(
+                    folder, filename,
+                    primary_project=_channel_primary_project(
+                        channel, settings),
+                    project_names=_channel_project_names(channel))
+            except Exception:
+                pass
+        result = uploader.upload_file(
+            snapshot, folder,
+            primary_project=_channel_primary_project(channel,
+                                                     settings),
+            should_cancel=lambda: _upload_cancel_requested(relpath),
+            record_name=filename,
+            project_names=_channel_project_names(channel),
+            registry_key=relpath)
+        uploader.record_upload_meta(relpath, mtime)
+        with lock:
+            state["driveUploads"][relpath] = {
                 "status": "done", "project": result["project"],
                 "fallback": bool(result.get("fallback"))}
-            if result.get("fallback"):
-                state["status"] = (
-                    f"Uploaded {filename} to Google Drive via standby "
-                    f"project {result['project']} (primary "
-                    f"{result.get('primary')} unavailable).")
-            else:
-                state["status"] = (f"Uploaded {filename} to Google Drive "
-                                   f"({result['project']}).")
+        if result.get("fallback"):
+            _set_drive_status(
+                f"Uploaded {filename} to Google Drive via standby "
+                f"project {result['project']} (primary "
+                f"{result.get('primary')} unavailable).")
+        else:
+            _set_drive_status(f"Uploaded {filename} to Google Drive "
+                              f"({result['project']}).")
+    except UploadCancelled:
+        with lock:
+            state["driveUploads"][relpath] = {"status": "cancelled"}
+        _set_drive_status(f"Drive upload cancelled for {filename}.")
     except DriveError as exc:
         with lock:
-            state["driveUploads"][filename] = {"status": "failed",
-                                               "error": str(exc)}
-            state["status"] = f"Drive upload failed for {filename}: {exc}"
+            state["driveUploads"][relpath] = {"status": "failed",
+                                              "error": str(exc)}
+        _set_drive_status(f"Drive upload failed for {filename}: {exc}")
+    except Exception as exc:  # noqa: BLE001 - terminal state, never stuck
+        with lock:
+            state["driveUploads"][relpath] = {"status": "failed",
+                                              "error": str(exc)}
+        _set_drive_status(f"Drive upload failed for {filename}: {exc}")
+    finally:
+        try:
+            os.remove(snapshot)
+        except OSError:
+            pass
     refresh_drive_state()
 
 
-def _on_zip_ready(filename, zip_path):
-    if load_settings().get("driveAutoUpload"):
-        drive_upload_one(filename)
+def _upload_worker():
+    while True:
+        relpath, channel_id, replace = _upload_queue.get()
+        with _upload_lock:
+            _upload_queued.discard(relpath)
+            cancelled = relpath in _upload_cancelled
+            _upload_cancelled.discard(relpath)
+            if not cancelled:
+                _upload_active[relpath] = {"cancel": False}
+        if cancelled:
+            with lock:
+                state["driveUploads"][relpath] = {"status": "cancelled"}
+            _set_drive_status(
+                f"Drive upload cancelled for "
+                f"{os.path.basename(relpath)}.")
+            continue
+        try:
+            drive_upload_one(relpath, channel_id, replace=replace)
+        finally:
+            with _upload_lock:
+                _upload_active.pop(relpath, None)
+
+
+def _enqueue_upload(relpath, channel_id="smart-picks",
+                    replace=False):
+    """Queue a zip for Drive upload to its channel's folder.
+    Returns False when it is already queued or uploading (never
+    uploaded twice at once)."""
+    global _upload_worker_started
+    with _upload_lock:
+        if relpath in _upload_active or relpath in _upload_queued:
+            return False
+        _upload_queued.add(relpath)
+        _upload_cancelled.discard(relpath)
+        start = not _upload_worker_started
+        _upload_worker_started = True
+    with lock:
+        state["driveUploads"][relpath] = {"status": "queued",
+                                          "sent": 0, "total": 0,
+                                          "project": ""}
+    if start:
+        threading.Thread(target=_upload_worker, daemon=True).start()
+    _upload_queue.put((relpath, channel_id, replace))
+    return True
+
+
+def _cancel_upload(relpath):
+    with _upload_lock:
+        if relpath in _upload_queued:
+            _upload_cancelled.add(relpath)
+        elif relpath in _upload_active:
+            _upload_active[relpath]["cancel"] = True
+            return True
+        else:
+            return False
+    with lock:
+        state["driveUploads"][relpath] = {"status": "cancelled"}
+    _set_drive_status(
+        f"Drive upload cancelled for {os.path.basename(relpath)}.")
+    return True
+
+
+def _on_zip_ready(filename, zip_path, complete=True, channel_id=""):
+    """Auto-upload hook. Manual downloads honour the Auto-upload
+    toggle exactly as before; Auto Collect zips (channel_id set)
+    always upload when complete — that is the point of the run."""
+    relpath = os.path.relpath(zip_path, _outputs_root())
+    if not complete:
+        _set_drive_status(
+            f"Auto-upload skipped for {filename} (incomplete zip).")
+        return
+    if not channel_id and not load_settings().get("driveAutoUpload"):
+        return
+    if _enqueue_upload(relpath, channel_id or "smart-picks"):
+        _set_drive_status(f"Queued {filename} for Google Drive upload.")
+
+
+def scan_inputs_zips():
+    """Zip list from disk truth: every zip in outputs/ (legacy
+    flat layout) and outputs/<channel-id>/ (Auto Collect), each
+    with its products.json outcome, so restarts and re-runs never
+    hide existing bundles. Entries carry relpath + channel."""
+    outputs = _outputs_root()
+    entries = []
+    if not os.path.isdir(outputs):
+        return entries
+    channel_ids = {c["id"] for c in
+                   load_settings().get("channels") or []}
+    dirs = [("", outputs)]
+    for name in sorted(os.listdir(outputs)):
+        path = os.path.join(outputs, name)
+        if os.path.isdir(path) and not name.startswith(".") \
+                and name in channel_ids:
+            dirs.append((name, path))
+    for channel_id, folder in dirs:
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith(".zip") or name.startswith("."):
+                continue
+            slug = name[:-4]
+            keyword, products, outcome = slug, 0, "legacy"
+            try:
+                with open(os.path.join(folder, slug,
+                                       "products.json"),
+                          encoding="utf-8") as f:
+                    data = json.load(f)
+                keyword = data.get("keyword") or slug
+                products = len(data.get("products") or [])
+                outcome = data.get("outcome") or "legacy"
+            except (OSError, ValueError):
+                pass
+            try:
+                size = os.path.getsize(os.path.join(folder, name))
+            except OSError:
+                size = 0
+            relpath = f"{channel_id}/{name}" if channel_id else name
+            entries.append({"keyword": keyword, "filename": name,
+                            "relpath": relpath,
+                            "channel": channel_id or "smart-picks",
+                            "products": products,
+                            "complete": outcome == "complete",
+                            "outcome": outcome, "size": size})
+    return entries
+
+
+def _cleanup_temp_bundles():
+    """Remove temp bundle leftovers from a crashed run; restore a
+    parked .old folder when its slug folder never came back.
+    Runs over outputs/ and each channel subfolder."""
+    outputs = _outputs_root()
+    if not os.path.isdir(outputs):
+        return
+    channel_ids = {c["id"] for c in
+                   load_settings().get("channels") or []}
+    folders = [outputs] + [
+        os.path.join(outputs, name) for name in os.listdir(outputs)
+        if name in channel_ids
+        and os.path.isdir(os.path.join(outputs, name))]
+    for outputs in folders:
+        _cleanup_temp_in(outputs)
+
+
+def _cleanup_temp_in(outputs):
+    for name in list(os.listdir(outputs)):
+        path = os.path.join(outputs, name)
+        if name.startswith(".upload-snapshot-"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        elif name.startswith(".tmp-"):
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        elif name.startswith(".old-"):
+            m = re.match(r"^\.old-(.+)-\d{14}-\d+$", name)
+            final = os.path.join(outputs, m.group(1)) if m else None
+            if final and not os.path.isdir(final):
+                try:
+                    os.replace(path, final)
+                    continue
+                except OSError:
+                    pass
+            shutil.rmtree(path, ignore_errors=True)
 
 
 scraper = Scraper(state, lock, on_results_changed=save_results,
                   on_zip_ready=_on_zip_ready)
 refresh_drive_state()
+_cleanup_temp_bundles()
+with lock:
+    state["inputsZips"] = scan_inputs_zips()
+
+# -- Auto Collect ---------------------------------------------------
+AUTO_STATE_FILE = os.path.join(BASE_DIR, "auto_collect_state.json")
+AUTO_REPORTS_DIR = os.path.join(BASE_DIR, "auto-reports")
+LOCAL_QUEUE_DIR = os.path.join(BASE_DIR, "collect-queue")
+auto_registry = ac.AutoCollectRegistry(AUTO_STATE_FILE)
+
+
+def _channel_connected(channel):
+    return uploader.channel_connected(
+        _channel_project_names(channel))
+
+
+def _scheduler_busy():
+    """Anything that must finish before a scheduled Auto Collect
+    run may start: a scrape, a verify, a Video Inputs download,
+    an Auto Collect run, or a Drive upload in flight."""
+    with lock:
+        busy = bool(state["isRunning"] or state.get("isVerifying")
+                    or state.get("isDownloadingInputs")
+                    or state["autoCollect"].get("running"))
+    return busy or _upload_busy()
+
+
+def refresh_auto_collect_state():
+    """Channel rows for the Auto Collect card: Drive connection,
+    pending queue keywords (registry snapshot), last run result,
+    plus the scheduler's honest next/last-run block."""
+    settings = load_settings()
+    rows = []
+    for channel in settings.get("channels") or []:
+        last = auto_registry.last_report(channel["id"])
+        rows.append({
+            "id": channel["id"], "name": channel["name"],
+            "enabled": bool(channel.get("enabled")),
+            "connected": _channel_connected(channel),
+            "accountLabel": channel.get("drive_account_label") or "",
+            "queueFolder": channel.get("queue_folder_name") or "",
+            "zipFolder": channel.get("zip_folder_name") or "",
+            "nicheProfile": channel.get("niche_profile") or "",
+            "queuePending": auto_registry.pending_count(
+                channel["id"]),
+            "lastRun": last.get("summary_line") or "",
+            "lastRunDate": last.get("date") or "",
+        })
+    with lock:
+        running = state["autoCollect"].get("running", False)
+        status = state["autoCollect"].get("status", "")
+    schedule_info = ac.next_run_info(
+        datetime.datetime.now(),
+        settings.get("autoCollectSchedule"),
+        auto_registry.schedule_state(),
+        busy=_scheduler_busy(), running=running,
+        app_started_at=APP_STARTED_AT)
+    with lock:
+        state["autoCollect"] = {"running": running, "status": status,
+                                "channels": rows,
+                                "schedule": schedule_info}
+
+
+def _set_auto_status(text):
+    with lock:
+        state["autoCollect"]["status"] = text
+        state["status"] = text
+
+
+def _fetch_channel_queue(channel, settings):
+    """Queue entries for one channel: Drive queue folder files
+    plus any local collect-queue/<channel-id>/*.json drop files
+    (manual fallback). Returns (entries, file_ids, notes) with
+    entries deduped by keyword. Updates the registry snapshot."""
+    entries, file_ids, notes = [], [], []
+    snapshot = {}
+    seen = set()
+
+    def absorb(file_id, payload):
+        parsed, parse_notes = ac.parse_queue_payload(
+            payload, channel["id"])
+        notes.extend(parse_notes)
+        snapshot[file_id] = [{
+            "keyword": e["keyword"],
+            "recollect": bool(e.get("recollect")),
+            "queue_date": e.get("queue_date") or "",
+        } for e in parsed]
+        file_ids.append(file_id)
+        for entry in parsed:
+            key = entry["keyword"].strip().lower()
+            if key not in seen:
+                seen.add(key)
+                entries.append(entry)
+
+    try:
+        files = uploader.list_folder_files(
+            channel.get("queue_folder_name") or "Collect Queue",
+            primary_project=_channel_primary_project(channel,
+                                                     settings),
+            project_names=_channel_project_names(channel))
+    except DriveError as exc:
+        files = []
+        notes.append(f"Drive queue listing failed: {exc}")
+    tmp_dir = os.path.join(BASE_DIR, ".queue-tmp")
+    for f in files:
+        name = f.get("name") or ""
+        if not name.endswith(".json") or name.startswith(
+                "collect-report-"):
+            continue
+        file_id = f.get("id") or name
+        try:
+            os.makedirs(tmp_dir, exist_ok=True)
+            dest = os.path.join(tmp_dir, f"{channel['id']}-{name}")
+            uploader.download_file(
+                file_id, dest,
+                primary_project=_channel_primary_project(channel,
+                                                         settings),
+                project_names=_channel_project_names(channel))
+            with open(dest, encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (DriveError, OSError, ValueError) as exc:
+            notes.append(f"queue file {name} unreadable: {exc}")
+            continue
+        absorb(file_id, payload)
+    local_dir = os.path.join(LOCAL_QUEUE_DIR, channel["id"])
+    if os.path.isdir(local_dir):
+        for name in sorted(os.listdir(local_dir)):
+            if not name.endswith(".json") or name.startswith(
+                    "collect-report-"):
+                continue
+            try:
+                with open(os.path.join(local_dir, name),
+                          encoding="utf-8") as fh:
+                    payload = json.load(fh)
+            except (OSError, ValueError) as exc:
+                notes.append(f"local queue file {name} unreadable: "
+                             f"{exc}")
+                continue
+            absorb(f"local:{name}", payload)
+    auto_registry.set_queue_snapshot(channel["id"], snapshot)
+    auto_registry.save()
+    return entries, file_ids, notes
+
+
+def run_auto_collect():
+    """One Auto Collect run: fetch queues, gate-fill + download
+    per keyword (Scraper), record results, write reports.
+    Runs in the worker thread; Stop cancels via scraper.stop()."""
+    import datetime as _dt
+    settings = load_settings()
+    date = _dt.date.today().isoformat()
+    max_keywords = int(settings.get("autoCollectMaxKeywords") or 25)
+    work, channel_files, fetch_notes = [], {}, {}
+    remaining = max_keywords
+    for channel in settings.get("channels") or []:
+        if not channel.get("enabled"):
+            continue
+        if not _channel_connected(channel):
+            fetch_notes[channel["id"]] = [
+                "Drive not connected for this channel — skipped"]
+            continue
+        entries, file_ids, notes = _fetch_channel_queue(channel,
+                                                        settings)
+        channel_files[channel["id"]] = file_ids
+        fetch_notes[channel["id"]] = notes
+        pending = auto_registry.pending_keywords(channel["id"],
+                                                 entries)
+        # Duplicate guard (Drive side): a zip with this keyword's
+        # slug already in the channel folder means it was
+        # collected before the registry existed.
+        kept = []
+        for entry in pending:
+            zip_name = ac.zip_name_for_keyword(entry["keyword"])
+            # A recollect entry explicitly asks to redo this
+            # keyword — the existing zip is the bad/missing one
+            # being replaced, so the duplicate guard must not
+            # mark it collected.
+            if entry.get("recollect"):
+                kept.append(entry)
+                continue
+            if uploader.zip_name_exists(
+                    channel.get("zip_folder_name") or "Video Inputs",
+                    zip_name,
+                    primary_project=_channel_primary_project(
+                        channel, settings),
+                    project_names=_channel_project_names(channel)):
+                auto_registry.record_result(
+                    channel["id"], entry["keyword"], "collected",
+                    zip_name=zip_name, date=date)
+                fetch_notes[channel["id"]].append(
+                    f"{entry['keyword']}: zip already in Drive "
+                    f"folder — marked collected")
+                continue
+            kept.append(entry)
+        auto_registry.save()
+        if remaining <= 0:
+            fetch_notes[channel["id"]].append(
+                f"run cap ({max_keywords}) reached — "
+                f"{len(kept)} keyword(s) left for next run")
+            kept = []
+        elif len(kept) > remaining:
+            fetch_notes[channel["id"]].append(
+                f"run cap ({max_keywords}) — "
+                f"{len(kept) - remaining} keyword(s) left for "
+                f"next run")
+            kept = kept[:remaining]
+        remaining -= len(kept)
+        if kept:
+            work.append({"channel": channel, "keywords": kept})
+    refresh_auto_collect_state()
+    if not work:
+        with lock:
+            state["autoCollect"]["running"] = False
+        _set_auto_status(
+            "Auto Collect: no pending keywords in any connected "
+            "channel queue.")
+        refresh_auto_collect_state()
+        return
+
+    # Recollect bookkeeping: manual-needed outcomes consume the
+    # recollect retry budget, and a recollected zip replaces the
+    # old same-name zip in Drive instead of duplicating it.
+    recollect_by_channel = {}
+    for item in work:
+        recollect_by_channel[item["channel"]["id"]] = {
+            e["keyword"].strip().lower(): e.get("queue_date") or ""
+            for e in item["keywords"] if e.get("recollect")}
+
+    def on_keyword(channel, result):
+        auto_registry.record_result(
+            channel["id"], result.get("keyword"),
+            result.get("status"), asins=result.get("asins"),
+            zip_name=result.get("zip_name"), date=date)
+        if result.get("status") == "manual-needed":
+            qd = recollect_by_channel.get(
+                channel["id"], {}).get(
+                    (result.get("keyword") or "").strip().lower())
+            if qd:
+                auto_registry.note_recollect_attempt(
+                    channel["id"], result.get("keyword"), qd)
+        auto_registry.save()
+        _set_auto_status(
+            f"Auto Collect [{channel['name']}]: "
+            f"\"{result.get('keyword')}\" — {result.get('status')}")
+
+    def on_zip_complete(channel, relpath):
+        if relpath:
+            recollect_zips = {
+                ac.zip_name_for_keyword(kw)
+                for kw in recollect_by_channel.get(
+                    channel["id"], {})}
+            _enqueue_upload(
+                relpath, channel["id"],
+                replace=os.path.basename(relpath)
+                in recollect_zips)
+
+    def on_channel_done(channel, results, run_notes):
+        notes = list(fetch_notes.get(channel["id"]) or []) \
+            + list(run_notes or [])
+        report = ac.build_report(channel, date, results, notes)
+        os.makedirs(AUTO_REPORTS_DIR, exist_ok=True)
+        local_path = os.path.join(
+            AUTO_REPORTS_DIR,
+            f"{channel['id']}-{ac.report_filename(date)}")
+        try:
+            with open(local_path, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=1)
+        except OSError:
+            pass
+        try:
+            uploader.upload_small_file(
+                local_path,
+                channel.get("queue_folder_name") or "Collect Queue",
+                primary_project=_channel_primary_project(channel,
+                                                         settings),
+                project_names=_channel_project_names(channel),
+                record_name=ac.report_filename(date))
+        except DriveError as exc:
+            notes.append(f"report upload failed: {exc} "
+                         f"(local copy kept)")
+            report["run_notes"] = notes
+        # A queue file is processed once every keyword in it is
+        # terminal (collected or retries exhausted).
+        snapshot = auto_registry.data["queue_snapshot"].get(
+            channel["id"]) or {}
+        for file_id in channel_files.get(channel["id"]) or []:
+            keywords = snapshot.get(file_id) or []
+            if keywords and all(
+                    not auto_registry.entry_pending(
+                        channel["id"],
+                        k if isinstance(k, dict)
+                        else {"keyword": k})
+                    for k in keywords):
+                auto_registry.mark_queue_file(channel["id"], file_id)
+        auto_registry.set_last_report(channel["id"], {
+            "date": date,
+            "summary_line": ac.report_summary_line(report),
+            "summary": report["summary"]})
+        auto_registry.save()
+        refresh_auto_collect_state()
+
+    config = {
+        "showBrowser": bool(settings.get("showBrowser", False)),
+        "usLocation": bool(settings.get("usLocation", True)),
+        "strictRelevance": bool(settings.get("strictRelevance", True)),
+        "strictGender": bool(settings.get("strictGender", True)),
+        "excludeAccessories": bool(settings.get(
+            "excludeAccessories", True)),
+        "excludeSponsored": bool(settings.get(
+            "excludeSponsored", True)),
+        "kitchenRelevance": bool(settings.get(
+            "kitchenRelevance", True)),
+        "minRating": float(settings.get("minRating") or 0),
+        "minReviews": int(settings.get("minReviews") or 0),
+        "minSales": int(settings.get("minSales") or 0),
+        "minPrice": float(settings.get("minPrice") or 0),
+        "maxPrice": float(settings.get("maxPrice") or 0),
+        "negativeKeywords": [w.strip() for w in
+                             str(settings.get(
+                                 "negativeKeywords", "")).split(",")
+                             if w.strip()],
+    }
+    try:
+        scraper.auto_collect(work, config, {
+            "on_keyword": on_keyword,
+            "on_zip_complete": on_zip_complete,
+            "on_channel_done": on_channel_done})
+    finally:
+        with lock:
+            state["autoCollect"]["running"] = False
+            state["inputsZips"] = scan_inputs_zips()
+        refresh_auto_collect_state()
+
+
+refresh_auto_collect_state()
+
+
+def _claim_auto_collect_start(status_text, respect_uploads=False):
+    """Atomically claim the Auto Collect slot and start the run
+    thread. False when anything is already busy — the manual
+    endpoint turns that into a 400, the scheduler retries on
+    its next tick. Stop cancels the run through the shared
+    scraper stop flag, exactly like a manual run."""
+    global worker
+    if respect_uploads and _upload_busy():
+        return False
+    with lock:
+        if (state["isRunning"] or state.get("isVerifying")
+                or state.get("isDownloadingInputs")
+                or state["autoCollect"].get("running")):
+            return False
+        # Busy flag preset here, not in the worker, so a second
+        # rapid start can never slip through the guard.
+        state["autoCollect"]["running"] = True
+        state["autoCollect"]["status"] = status_text
+        state["status"] = status_text
+    scraper.cancelled = False
+    worker = threading.Thread(target=run_auto_collect, daemon=True)
+    worker.start()
+    return True
+
+
+# -- Auto Collect scheduler (Phase B) --------------------------------
+_scheduler_started = False
+
+
+def _scheduler_tick(now=None):
+    """One scheduler check. The loop calls this every minute;
+    tests call it with a fake clock. Returns the decision."""
+    now = now or datetime.datetime.now()
+    settings = load_settings()
+    decision = ac.scheduler_decision(
+        now, settings.get("autoCollectSchedule"),
+        auto_registry.schedule_state(), busy=_scheduler_busy(),
+        app_started_at=APP_STARTED_AT)
+    if decision["action"] == "fire":
+        source = decision["source"]
+        label = ("catch-up run" if source == "catch-up"
+                 else "scheduled run")
+        if _claim_auto_collect_start(
+                f"Auto Collect {label} starting...",
+                respect_uploads=True):
+            # Mark at start: a blocked (CAPTCHA) or crashed run
+            # must not auto-retry tonight — its pending keywords
+            # wait for tomorrow night or a manual run.
+            auto_registry.mark_schedule_run(
+                decision["due_date"], source,
+                now.isoformat(timespec="seconds"))
+            auto_registry.save()
+    elif decision["action"] == "missed":
+        if auto_registry.schedule_state().get(
+                "missed_date") != decision["due_date"]:
+            auto_registry.mark_schedule_missed(
+                decision["due_date"])
+            auto_registry.save()
+            sched_time = ac.sanitize_schedule(
+                settings.get("autoCollectSchedule"))["time"]
+            _set_auto_status(
+                "Auto Collect: the scheduled run was missed "
+                "(PC busy or off past the window). Next run "
+                f"tomorrow at {sched_time}.")
+    refresh_auto_collect_state()
+    return decision
+
+
+def _scheduler_loop():
+    time.sleep(20)  # let startup scans settle before first tick
+    while True:
+        try:
+            _scheduler_tick()
+        except Exception as exc:  # never let the scheduler die
+            print(f"Auto Collect scheduler tick failed: {exc}")
+        # Tick on minute boundaries so a 21:30 run starts at 21:30.
+        time.sleep(max(1, 61 - datetime.datetime.now().second))
+
+
+def start_scheduler():
+    global _scheduler_started
+    if _scheduler_started:
+        return
+    _scheduler_started = True
+    threading.Thread(target=_scheduler_loop, daemon=True).start()
+    threading.Thread(target=_keep_awake_loop, daemon=True).start()
+
+
+# -- Keep-awake hold (Windows) ----------------------------------------
+# Windows' idle sleep timer counts from the last user input, not
+# from app activity, so a 30-minute sleep setting would put the
+# PC to sleep in the middle of a 40-minute Auto Collect run.
+# While work is in flight — or a scheduled run is about to start
+# (the wake-timer gap) — the app asks Windows to stay awake via
+# SetThreadExecutionState; the hold releases as soon as the work
+# ends and the PC sleeps on its normal timer. No-op off Windows.
+def _set_execution_state(hold):
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        es_continuous = 0x80000000
+        es_system_required = 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            es_continuous | (es_system_required if hold else 0))
+    except Exception:
+        pass  # never let power management break the app
+
+
+def _keep_awake_loop():
+    holding = False
+    while True:
+        try:
+            settings = load_settings()
+            wanted = ac.keep_awake_wanted(
+                datetime.datetime.now(),
+                settings.get("autoCollectSchedule"),
+                auto_registry.schedule_state(),
+                busy=_scheduler_busy())
+        except Exception:
+            wanted = False
+        if wanted:
+            _set_execution_state(True)
+            holding = True
+        elif holding:
+            _set_execution_state(False)
+            holding = False
+        time.sleep(20)
 
 
 def parse_config(data):
@@ -261,6 +1141,11 @@ def api_settings():
     unknown keys are ignored. No Start press needed."""
     data = request.get_json(force=True, silent=True) or {}
     merged = save_settings_merged(data)
+    # The Auto Collect card renders from state, not from the
+    # settings file — refresh it now so a channel toggle (or a
+    # schedule edit) shows immediately instead of at the next
+    # scheduler tick up to a minute later.
+    refresh_auto_collect_state()
     return jsonify({"success": True, "settings": merged})
 
 
@@ -269,7 +1154,8 @@ def api_start():
     global worker
     with lock:
         if (state["isRunning"] or state.get("isVerifying")
-                or state.get("isDownloadingInputs")):
+                or state.get("isDownloadingInputs")
+                or state["autoCollect"].get("running")):
             return jsonify({"error": "Scraping is already running."}), 400
     data = request.get_json(force=True) or {}
     save_settings_merged(data)
@@ -277,6 +1163,10 @@ def api_start():
     if not config["keywords"]:
         return jsonify({"error": "Please enter at least one keyword."}), 400
     scraper.cancelled = False
+    with lock:
+        # Set the busy flag here, not in the worker thread, so a
+        # second rapid start can never slip through the guard.
+        state["isRunning"] = True
     worker = threading.Thread(target=scraper.run, args=(config,), daemon=True)
     worker.start()
     return jsonify({"success": True})
@@ -299,7 +1189,8 @@ def api_verify():
     global worker
     with lock:
         if (state["isRunning"] or state.get("isVerifying")
-                or state.get("isDownloadingInputs")):
+                or state.get("isDownloadingInputs")
+                or state["autoCollect"].get("running")):
             return jsonify({"error": "A run is already in progress."}), 400
         if not state.get("results"):
             return jsonify({"error": "No collected ASINs to verify."}), 400
@@ -307,6 +1198,8 @@ def api_verify():
     save_settings_merged(data)
     config = parse_config({**load_settings(), **data})
     scraper.cancelled = False
+    with lock:
+        state["isVerifying"] = True
     worker = threading.Thread(target=scraper.verify, args=(config,),
                               daemon=True)
     worker.start()
@@ -315,9 +1208,10 @@ def api_verify():
 
 def _sanitize_jobs(data):
     """Video Inputs jobs from the UI: [{keyword, asins}...]. ASINs are
-    validated to the 10-char form and deduped per job; jobs without a
-    keyword or any valid ASIN are dropped."""
-    jobs = []
+    validated to the 10-char form and deduped per job; duplicate
+    keywords merge into one job; jobs without a keyword or any
+    valid ASIN are dropped."""
+    merged, order = {}, []
     raw = data.get("jobs")
     if not isinstance(raw, list):
         raw = [{"keyword": data.get("keyword", ""),
@@ -326,15 +1220,19 @@ def _sanitize_jobs(data):
         if not isinstance(job, dict):
             continue
         keyword = str(job.get("keyword") or "").strip()
-        seen, asins = set(), []
+        if not keyword:
+            continue
+        key = keyword.lower()
+        if key not in merged:
+            merged[key] = {"keyword": keyword, "asins": []}
+            order.append(key)
+        seen = set(merged[key]["asins"])
         for a in job.get("asins") or []:
             asin = str(a or "").strip().upper()
             if re.fullmatch(r"[A-Z0-9]{10}", asin) and asin not in seen:
                 seen.add(asin)
-                asins.append(asin)
-        if keyword and asins:
-            jobs.append({"keyword": keyword, "asins": asins})
-    return jobs
+                merged[key]["asins"].append(asin)
+    return [merged[k] for k in order if merged[k]["asins"]]
 
 
 @app.route("/api/download-inputs", methods=["POST"])
@@ -346,7 +1244,8 @@ def api_download_inputs():
     global worker
     with lock:
         if (state["isRunning"] or state.get("isVerifying")
-                or state.get("isDownloadingInputs")):
+                or state.get("isDownloadingInputs")
+                or state["autoCollect"].get("running")):
             return jsonify({"error": "A run is already in progress."}), 400
     data = request.get_json(force=True, silent=True) or {}
     jobs = _sanitize_jobs(data)
@@ -367,6 +1266,9 @@ def api_download_inputs():
                                    str(settings.get("negativeKeywords", "")).split(",")
                                    if w.strip()]}
     scraper.cancelled = False
+    with lock:
+        state["isDownloadingInputs"] = True
+        state["status"] = "Starting Video Inputs download..."
     worker = threading.Thread(target=scraper.download_inputs,
                               args=(config,), daemon=True)
     worker.start()
@@ -379,8 +1281,11 @@ def api_clear_inputs_files():
     """Delete every Video Inputs file in outputs/ (zips + their
     folders) and clear the tab's progress/zip lists."""
     with lock:
-        if state.get("isDownloadingInputs"):
+        if state.get("isDownloadingInputs") \
+                or state["autoCollect"].get("running"):
             return jsonify({"error": "A download is running — stop it first."}), 400
+    if _upload_busy():
+        return jsonify({"error": "A Drive upload is running — cancel it first."}), 409
     outputs = os.path.join(BASE_DIR, "outputs")
     removed = 0
     if os.path.isdir(outputs):
@@ -398,6 +1303,7 @@ def api_clear_inputs_files():
         state["inputsZips"] = []
         state["inputsProgress"] = []
         state["driveUploads"] = {}
+        state["driveStatus"] = ""
         state["status"] = "All Video Inputs files cleared."
     for name in list(uploader.uploads()):
         uploader.forget_upload(name)
@@ -405,20 +1311,37 @@ def api_clear_inputs_files():
     return jsonify({"success": True, "removed": removed})
 
 
+def _request_relpath(data):
+    """Outputs-relative zip path from a request body (relpath, or
+    legacy filename). None when invalid or escaping outputs/."""
+    rel = str((data or {}).get("relpath")
+              or (data or {}).get("filename") or "")
+    rel = rel.replace("\\", "/").strip("/")
+    if ".." in rel.split("/"):
+        # Legacy behaviour: a path-y filename degrades to its
+        # basename inside outputs/, never escapes it.
+        rel = rel.rsplit("/", 1)[-1]
+    if not rel.endswith(".zip") or not _zip_abspath(rel):
+        return None
+    return rel
+
+
 @app.route("/api/delete-input-zip", methods=["POST"])
 def api_delete_input_zip():
     """Delete one Video Inputs bundle: the zip and its extracted
-    folder in outputs/."""
+    folder in outputs/ (or outputs/<channel-id>/)."""
     with lock:
         if state.get("isDownloadingInputs"):
             return jsonify({"error": "A download is running — stop it first."}), 400
     data = request.get_json(force=True, silent=True) or {}
-    name = os.path.basename(str(data.get("filename") or ""))
-    if not name.endswith(".zip"):
+    relpath = _request_relpath(data)
+    if not relpath:
         return jsonify({"error": "Not a zip file."}), 400
-    outputs = os.path.join(BASE_DIR, "outputs")
-    zip_path = os.path.join(outputs, name)
-    folder = os.path.join(outputs, name[:-4])
+    name = os.path.basename(relpath)
+    if _upload_busy(relpath):
+        return jsonify({"error": "That zip is uploading to Drive — cancel the upload first."}), 409
+    zip_path = _zip_abspath(relpath)
+    folder = zip_path[:-4]
     deleted = False
     try:
         if os.path.isfile(zip_path):
@@ -429,32 +1352,36 @@ def api_delete_input_zip():
             deleted = True
     except OSError as exc:
         return jsonify({"error": f"Could not delete: {exc}"}), 500
+    uploader.forget_upload(relpath)
     uploader.forget_upload(name)
     refresh_drive_state()
     with lock:
-        state["inputsZips"] = [z for z in (state.get("inputsZips") or [])
-                               if z.get("filename") != name]
+        state["inputsZips"] = [
+            z for z in (state.get("inputsZips") or [])
+            if (z.get("relpath") or z.get("filename")) != relpath]
         state["status"] = (f"Deleted {name}." if deleted
                            else f"{name} was already gone.")
     return jsonify({"success": True, "deleted": deleted})
 
 
-@app.route("/api/download-zip/<filename>")
-def api_download_zip(filename):
-    """Serve a finished Video Inputs zip from outputs/ (basename only,
-    .zip only — never a path escape)."""
-    name = os.path.basename(filename)
-    if not name.endswith(".zip"):
+@app.route("/api/download-zip/<path:relpath>")
+def api_download_zip(relpath):
+    """Serve a finished Video Inputs zip from outputs/ (.zip only,
+    never a path escape — channel subfolders included)."""
+    rel = str(relpath or "").replace("\\", "/").strip("/")
+    path = _zip_abspath(rel)
+    if not rel.endswith(".zip") or not path:
         return jsonify({"error": "Not a zip file."}), 400
-    outputs = os.path.join(BASE_DIR, "outputs")
-    if not os.path.isfile(os.path.join(outputs, name)):
+    if not os.path.isfile(path):
         return jsonify({"error": "Zip not found."}), 404
-    return send_from_directory(outputs, name, as_attachment=True)
+    return send_from_directory(_outputs_root(), rel,
+                               as_attachment=True)
 
 
 @app.route("/api/drive/status")
 def api_drive_status():
     refresh_drive_state()
+    refresh_auto_collect_state()
     settings = load_settings()
     with lock:
         return jsonify({
@@ -499,32 +1426,69 @@ def api_drive_connect():
 @app.route("/api/drive/upload", methods=["POST"])
 def api_drive_upload():
     data = request.get_json(force=True, silent=True) or {}
-    name = os.path.basename(str(data.get("filename") or ""))
-    if not name.endswith(".zip") or not os.path.isfile(
-            os.path.join(BASE_DIR, "outputs", name)):
+    relpath = _request_relpath(data)
+    if not relpath or not os.path.isfile(_zip_abspath(relpath)):
         return jsonify({"error": "Zip not found."}), 404
-    threading.Thread(target=drive_upload_one, args=(name,),
-                     daemon=True).start()
-    return jsonify({"success": True})
+    channel = _channel_for_relpath(relpath)
+    queued = _enqueue_upload(relpath, (channel or {}).get(
+        "id", "smart-picks"))
+    return jsonify({"success": True, "already": not queued})
 
 
 @app.route("/api/drive/upload-all", methods=["POST"])
 def api_drive_upload_all():
-    outputs = os.path.join(BASE_DIR, "outputs")
-    done = uploader.uploads()
-    pending = []
-    if os.path.isdir(outputs):
-        pending = [n for n in sorted(os.listdir(outputs))
-                   if n.endswith(".zip") and n not in done]
+    pending = [z for z in scan_inputs_zips()
+               if not _upload_is_current(z.get("relpath")
+                                         or z["filename"])
+               and not _upload_busy(z.get("relpath")
+                                    or z["filename"])]
     if not pending:
         return jsonify({"error": "No zip waiting for Drive upload."}), 400
+    count = sum(1 for z in pending
+                if _enqueue_upload(z.get("relpath") or z["filename"],
+                                   z.get("channel", "smart-picks")))
+    return jsonify({"success": True, "count": count})
 
-    def run():
-        for name in pending:
-            drive_upload_one(name)
 
-    threading.Thread(target=run, daemon=True).start()
-    return jsonify({"success": True, "count": len(pending)})
+@app.route("/api/drive/cancel", methods=["POST"])
+def api_drive_cancel():
+    data = request.get_json(force=True, silent=True) or {}
+    relpath = _request_relpath(data)
+    if not relpath or not _cancel_upload(relpath):
+        return jsonify({"error": "That zip is not uploading."}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/auto-collect/run", methods=["POST"])
+def api_auto_collect_run():
+    """Start one Auto Collect run manually (queue -> gate-fill ->
+    download -> channel Drive upload -> report). A manual run
+    does not consume tonight's scheduled run; Stop cancels
+    through the shared scraper stop flag."""
+    data = request.get_json(force=True, silent=True) or {}
+    save_settings_merged(data)
+    if not _claim_auto_collect_start("Auto Collect starting..."):
+        return jsonify(
+            {"error": "A run is already in progress."}), 400
+    return jsonify({"success": True})
+
+
+@app.route("/api/auto-collect/refresh-queues", methods=["POST"])
+def api_auto_collect_refresh():
+    """Re-list channel queues (Drive + local) so pending counts
+    are current without starting a run."""
+    with lock:
+        if state["autoCollect"].get("running"):
+            return jsonify(
+                {"error": "Auto Collect is running."}), 400
+    settings = load_settings()
+    for channel in settings.get("channels") or []:
+        if channel.get("enabled") and _channel_connected(channel):
+            _fetch_channel_queue(channel, settings)
+    refresh_auto_collect_state()
+    with lock:
+        return jsonify({"success": True,
+                        "autoCollect": state["autoCollect"]})
 
 
 @app.route("/api/csv")
@@ -628,5 +1592,13 @@ def open_browser():
 if __name__ == "__main__":
     if not os.environ.get("ASIN_SCRAPER_NO_BROWSER"):
         threading.Timer(1.2, open_browser).start()
+    start_scheduler()
     print(f"Amazon ASIN Scraper Software running at http://127.0.0.1:{PORT}")
-    app.run(host="127.0.0.1", port=PORT, debug=False)
+    try:
+        app.run(host="127.0.0.1", port=PORT, debug=False)
+    except OSError:
+        # The wake task starts run.bat --autostart blindly; when
+        # the app is already running this second copy must exit
+        # quietly instead of crashing.
+        print(f"Port {PORT} is already in use — the scraper is "
+              f"probably already running. Exiting this copy.")

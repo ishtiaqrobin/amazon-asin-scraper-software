@@ -10,11 +10,17 @@ and other connected projects stay on standby. A standby project
 takes over only when the primary hits its quota (marked exhausted
 until the next Pacific midnight, when Drive quotas reset) or its
 sign-in fails, so normal uploads land in one folder.
-Scope is drive.file only — the software can touch just the files
-and folders it creates itself. Note: under drive.file each OAuth
-client sees only its own files, so each project keeps its own
-folder (same name) in the user's Drive; rotation is the exception
-path, the primary project does the everyday uploads.
+Scopes are drive.file + drive.readonly: writes touch just the
+files and folders the software creates itself (drive.file), while
+drive.readonly lets Auto Collect read queue files that Muse's
+Drive connector wrote into the "Collect Queue" folder (under
+drive.file alone those files are invisible to this client).
+Tokens granted before drive.readonly was added keep working for
+uploads; the UI offers a one-time Re-Connect so queue reading
+works too. Note: under drive.file each OAuth client writes only
+its own files, so each project keeps its own folder (same name)
+in the user's Drive; rotation is the exception path, the primary
+project does the everyday uploads.
 
 Stdlib only (urllib) — no extra dependency to install.
 """
@@ -31,7 +37,9 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from zoneinfo import ZoneInfo
 
-SCOPE = "https://www.googleapis.com/auth/drive.file"
+SCOPE = ("https://www.googleapis.com/auth/drive.file "
+         "https://www.googleapis.com/auth/drive.readonly")
+READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 API_BASE = "https://www.googleapis.com/drive/v3"
@@ -39,7 +47,10 @@ UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 QUOTA_REASONS = {"storageQuotaExceeded", "userRateLimitExceeded",
                  "rateLimitExceeded", "dailyLimitExceeded",
                  "quotaExceeded"}
-CHUNK = 8 * 1024 * 1024
+# Resumable-upload chunk: progress is reported per chunk, so a
+# smaller chunk makes the live percentage move in finer steps.
+# Must stay a multiple of 256 KB (Google resumable-upload rule).
+CHUNK = 2 * 1024 * 1024
 
 
 class DriveError(Exception):
@@ -47,6 +58,11 @@ class DriveError(Exception):
         super().__init__(message)
         self.status = status
         self.reason = reason
+
+
+class UploadCancelled(DriveError):
+    """The user cancelled this upload; not a failure to retry
+    on a standby project."""
 
 
 class QuotaError(DriveError):
@@ -197,13 +213,25 @@ class DriveUploader:
         out = []
         for proj in self._projects():
             exhausted_until = self._state["exhausted"].get(proj.name, 0)
+            tok = proj.load_token() or {}
+            queue_scope_ok = READONLY_SCOPE in (tok.get("scope") or "")
             out.append({"name": proj.name, "connected": proj.connected,
                         "exhausted": exhausted_until > now,
+                        "queue_scope_ok": queue_scope_ok,
                         "primary": proj.name == primary})
         return out
 
     def uploads(self):
         return dict(self._state["uploads"])
+
+    def record_upload_meta(self, filename, mtime):
+        """Patch a registry entry's mtime to the original file's
+        (uploads run from a snapshot copy whose mtime differs)."""
+        with self._lock:
+            entry = self._state["uploads"].get(filename)
+            if entry is not None:
+                entry["mtime"] = mtime
+                self._save_state()
 
     def forget_upload(self, filename):
         with self._lock:
@@ -353,15 +381,31 @@ class DriveUploader:
                 and meta.get("mimeType")
                 == "application/vnd.google-apps.folder")
 
-    def _ensure_folder(self, proj, folder_name):
+    def _folder_cache(self, proj):
+        """Per-project folder cache {folder_name: id}. Migrates the
+        old single-folder shape {"name": ..., "id": ...} in place,
+        so existing installs keep their cached Video Inputs folder
+        while new folders (Collect Queue, a second channel's zip
+        folder) cache beside it."""
         cached = self._state["folders"].get(proj.name)
-        if cached and cached.get("id"):
-            if self._folder_alive(proj, cached["id"]):
-                if cached.get("name") != folder_name:
-                    cached["name"] = folder_name
-                    self._save_state()
-                return cached["id"]
-            del self._state["folders"][proj.name]
+        if isinstance(cached, dict) and cached.get("id"):
+            migrated = {cached.get("name") or "Video Inputs":
+                        cached["id"]}
+            self._state["folders"][proj.name] = migrated
+            self._save_state()
+            return migrated
+        if not isinstance(cached, dict):
+            cached = {}
+            self._state["folders"][proj.name] = cached
+        return cached
+
+    def _find_folder(self, proj, folder_name, create=False):
+        cache = self._folder_cache(proj)
+        folder_id = cache.get(folder_name)
+        if folder_id:
+            if self._folder_alive(proj, folder_id):
+                return folder_id
+            del cache[folder_name]
             self._save_state()
         q = (f"name = '{folder_name.replace(chr(39), chr(92) + chr(39))}' and "
              f"mimeType = 'application/vnd.google-apps.folder' "
@@ -371,19 +415,26 @@ class DriveUploader:
         files = found.get("files") or []
         if files:
             folder_id = files[0]["id"]
-        else:
+        elif create:
             created = self._api(proj, "POST", "/files", json_body={
                 "name": folder_name,
                 "mimeType": "application/vnd.google-apps.folder"})
             folder_id = created["id"]
-        self._state["folders"][proj.name] = {"name": folder_name,
-                                             "id": folder_id}
+        else:
+            return None
+        cache[folder_name] = folder_id
         self._save_state()
         return folder_id
 
-    def _upload_with_project(self, proj, local_path, folder_name):
+    def _ensure_folder(self, proj, folder_name):
+        return self._find_folder(proj, folder_name, create=True)
+
+    def _upload_with_project(self, proj, local_path, folder_name,
+                             should_cancel=None, record_name=None):
+        if should_cancel and should_cancel():
+            raise UploadCancelled("Upload cancelled by user.")
         folder_id = self._ensure_folder(proj, folder_name)
-        filename = os.path.basename(local_path)
+        filename = record_name or os.path.basename(local_path)
         total = os.path.getsize(local_path)
         token = self._access_token(proj)
         meta = json.dumps({"name": filename,
@@ -403,6 +454,8 @@ class DriveUploader:
         sent = 0
         with open(local_path, "rb") as f:
             while sent < total:
+                if should_cancel and should_cancel():
+                    raise UploadCancelled("Upload cancelled by user.")
                 chunk = f.read(CHUNK)
                 if not chunk:
                     break
@@ -429,17 +482,164 @@ class DriveUploader:
                 raise _api_error(status, body)
         raise DriveError("Upload ended without a Drive file id.")
 
+    # -- channel project resolution ----------------------------------
+    def _channel_projects(self, project_names=None):
+        """Connected projects for one channel. project_names empty
+        means every connected project (the Smart Picks primary/
+        standby set under its one account); a channel with its own
+        Google account names its project(s), so its uploads can
+        never land in another channel's Drive."""
+        projects = [p for p in self._projects() if p.connected]
+        if project_names:
+            wanted = set(project_names)
+            projects = [p for p in projects if p.name in wanted]
+        return projects
+
+    def channel_connected(self, project_names=None):
+        return bool(self._channel_projects(project_names))
+
+    def _channel_primary(self, primary_project=None,
+                         project_names=None):
+        projects = self._channel_projects(project_names)
+        if not projects:
+            raise DriveError("No Google Drive project is connected "
+                             "for this channel yet.")
+        name = self.resolve_primary(primary_project, projects)
+        return next(p for p in projects if p.name == name)
+
+    def _api_raw(self, proj, method, path, params=None):
+        """Like _api but returns body bytes (file downloads)."""
+        url = f"{self.api_base}{path}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        headers = {"Authorization": f"Bearer {self._access_token(proj)}"}
+        status, _h, body = _http(method, url, headers=headers)
+        if status not in (200, 201):
+            raise _api_error(status, body)
+        return body
+
+    def list_folder_files(self, folder_name, primary_project=None,
+                          project_names=None):
+        """Files in a named folder, via the channel's primary
+        project. Returns [] when the folder does not exist. Queue
+        files written by Muse's Drive connector are visible only
+        when the token carries drive.readonly (projects_status
+        reports queue_scope_ok; older tokens need one Re-Connect)."""
+        proj = self._channel_primary(primary_project, project_names)
+        # Merge across every folder with this name: the queue folder
+        # may exist twice (Muse's connector created one; the report
+        # fallback may create an app-owned one), and queue files
+        # must be found in either. Reads bypass the upload cache.
+        q = (f"name = '{folder_name.replace(chr(39), chr(92) + chr(39))}' and "
+             f"mimeType = 'application/vnd.google-apps.folder' "
+             f"and trashed = false")
+        folders = self._api(
+            proj, "GET", "/files",
+            params={"q": q, "fields": "files(id,name)"}).get("files") or []
+        merged, seen_ids = [], set()
+        for folder in folders:
+            found = self._api(
+                proj, "GET", "/files",
+                params={"q": f"'{folder['id']}' in parents and trashed = false",
+                        "fields": "files(id,name,size,modifiedTime,"
+                                  "mimeType)",
+                        "pageSize": "200"})
+            for f in found.get("files") or []:
+                if f.get("id") not in seen_ids:
+                    seen_ids.add(f.get("id"))
+                    merged.append(f)
+        return merged
+
+    def download_file(self, file_id, dest_path, primary_project=None,
+                      project_names=None):
+        proj = self._channel_primary(primary_project, project_names)
+        body = self._api_raw(proj, "GET", f"/files/{file_id}",
+                             params={"alt": "media"})
+        tmp = dest_path + ".part"
+        with open(tmp, "wb") as f:
+            f.write(body)
+        os.replace(tmp, dest_path)
+        return dest_path
+
+    def upload_small_file(self, local_path, folder_name,
+                          primary_project=None, project_names=None,
+                          record_name=None):
+        """Upload a small file (collect reports) without touching
+        the zip upload registry. Returns the Drive file id.
+
+        The queue folder is created by Muse's Drive connector, and
+        under drive.file a client may be refused write access to a
+        folder it did not create. If the folder upload is refused,
+        fall back to an app-owned folder of the same name (cache
+        invalidated first) so the report still lands in Drive;
+        Muse finds reports by file name either way."""
+        proj = self._channel_primary(primary_project, project_names)
+        try:
+            return self._upload_with_project(
+                proj, local_path, folder_name, record_name=record_name)
+        except DriveError:
+            cache = self._folder_cache(proj)
+            cache.pop(folder_name, None)
+            self._save_state()
+            created = self._api(proj, "POST", "/files", json_body={
+                "name": folder_name,
+                "mimeType": "application/vnd.google-apps.folder"})
+            cache[folder_name] = created["id"]
+            self._save_state()
+            return self._upload_with_project(
+                proj, local_path, folder_name, record_name=record_name)
+
+    def trash_same_name(self, folder_name, filename,
+                        primary_project=None, project_names=None):
+        """Trash every file with this name in the folder (recollect
+        replace: the old zip is the bad one being superseded).
+        Trashing is recoverable for 30 days. Returns how many
+        files were trashed; per-file failures are skipped."""
+        proj = self._channel_primary(primary_project, project_names)
+        trashed = 0
+        for f in self.list_folder_files(
+                folder_name, primary_project=primary_project,
+                project_names=project_names):
+            if f.get("name") != filename or not f.get("id"):
+                continue
+            try:
+                self._api(proj, "PATCH", f"/files/{f['id']}",
+                          json_body={"trashed": True})
+                trashed += 1
+            except DriveError:
+                continue
+        return trashed
+
+    def zip_name_exists(self, folder_name, filename,
+                        primary_project=None, project_names=None):
+        """True when the channel's zip folder already holds a file
+        with this name (auto-collect duplicate guard)."""
+        try:
+            files = self.list_folder_files(
+                folder_name, primary_project=primary_project,
+                project_names=project_names)
+        except DriveError:
+            return False
+        return any(f.get("name") == filename for f in files)
+
     # -- public upload, primary-first with standby fallback ----------
     def upload_file(self, local_path, folder_name="Video Inputs",
-                    primary_project=None):
+                    primary_project=None, should_cancel=None,
+                    record_name=None, project_names=None,
+                    registry_key=None):
         """Upload one file with the primary project. Standby projects
         take over only when the primary hits its quota or fails, so
         normal uploads all land in the primary project's folder.
-        Returns {project, file_id, filename, primary, fallback}."""
-        filename = os.path.basename(local_path)
+        record_name names the Drive file when local_path is a
+        snapshot copy; registry_key keys the uploads registry when
+        two channels could hold the same zip filename (defaults to
+        the Drive filename). project_names restricts the upload to
+        one channel's project set. Returns {project, file_id,
+        filename, primary, fallback}."""
+        filename = record_name or os.path.basename(local_path)
         if not os.path.isfile(local_path):
             raise DriveError(f"Local zip not found: {filename}")
-        projects = [p for p in self._projects() if p.connected]
+        projects = self._channel_projects(project_names)
         if not projects:
             raise DriveError("No Google Drive project is connected yet — "
                              "connect one in the Video Inputs tab.")
@@ -455,8 +655,11 @@ class DriveUploader:
         errors = []
         for proj in order:
             try:
-                file_id = self._upload_with_project(proj, local_path,
-                                                    folder_name)
+                file_id = self._upload_with_project(
+                    proj, local_path, folder_name,
+                    should_cancel=should_cancel, record_name=filename)
+            except UploadCancelled:
+                raise
             except QuotaError as exc:
                 with self._lock:
                     self._state["exhausted"][proj.name] = \
@@ -471,13 +674,14 @@ class DriveUploader:
                 continue
             fallback = proj.name != primary_name
             with self._lock:
-                self._state["uploads"][filename] = {
+                self._state["uploads"][registry_key or filename] = {
                     "project": proj.name, "file_id": file_id,
                     "folder": folder_name, "primary": primary_name,
                     "fallback": fallback,
                     "uploaded_at": datetime.now().isoformat(
                         timespec="seconds"),
-                    "size": os.path.getsize(local_path)}
+                    "size": os.path.getsize(local_path),
+                    "mtime": os.path.getmtime(local_path)}
                 self._save_state()
             return {"project": proj.name, "file_id": file_id,
                     "filename": filename, "primary": primary_name,
