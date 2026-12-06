@@ -1119,7 +1119,9 @@ def gate_decision(verdict_status, override=False):
 
 
 def build_products_json(keyword, products, outcome="complete",
-                        expected_asins=None, skipped=None):
+                        expected_asins=None, skipped=None,
+                        channel="Smart Picks",
+                        amazon_tag="smartpicks36-20"):
     """products.json: machine-readable twin of info.txt, so downstream
     tools never depend on parsing the text template.
 
@@ -1147,8 +1149,8 @@ def build_products_json(keyword, products, outcome="complete",
                        "price": verify.get("price", "")},
         })
     included = [p["asin"] for p in out_products]
-    return {"keyword": keyword, "channel": "Smart Picks",
-            "amazon_tag": "smartpicks36-20",
+    return {"keyword": keyword, "channel": channel,
+            "amazon_tag": amazon_tag,
             "complete": outcome == "complete",
             "outcome": outcome,
             "expected_asins": list(expected_asins or included),
@@ -1525,22 +1527,29 @@ class Scraper:
 
     @staticmethod
     def _upsert_zip_entry(zips, entry):
+        key = entry.get("relpath") or entry["filename"]
         for i, z in enumerate(zips):
-            if z.get("filename") == entry["filename"]:
+            if (z.get("relpath") or z.get("filename")) == key:
                 zips[i] = entry
                 return
         zips.append(entry)
 
     @staticmethod
-    def _zip_entry(keyword, slug, zip_path, products, outcome):
+    def _zip_entry(keyword, slug, zip_path, products, outcome,
+                   relpath=None, channel=None):
         try:
             size = os.path.getsize(zip_path)
         except OSError:
             size = 0
-        return {"keyword": keyword, "filename": f"{slug}.zip",
-                "products": products,
-                "complete": outcome == "complete",
-                "outcome": outcome, "size": size}
+        entry = {"keyword": keyword, "filename": f"{slug}.zip",
+                 "products": products,
+                 "complete": outcome == "complete",
+                 "outcome": outcome, "size": size}
+        if relpath:
+            entry["relpath"] = relpath
+        if channel:
+            entry["channel"] = channel
+        return entry
 
     def _load_dp_page(self, page, url):
         """Open a dp page with one retry. Returns (body_text,
@@ -1637,8 +1646,19 @@ class Scraper:
                       status="No keyword/ASINs selected for Video Inputs.")
             return
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        outputs_dir = os.path.join(base_dir, "outputs")
+        outputs_root = os.path.join(base_dir, "outputs")
+        # Auto Collect writes each channel's bundles under
+        # outputs/<channel-id>/; the manual flow keeps the flat
+        # outputs/ layout it has always used.
+        subdir_raw = str(config.get("outputs_subdir") or "").strip()
+        subdir = slugify(subdir_raw) if subdir_raw else ""
+        outputs_dir = os.path.join(outputs_root, subdir) \
+            if subdir else outputs_root
         os.makedirs(outputs_dir, exist_ok=True)
+        channel_id = str(config.get("zip_ready_channel") or "")
+        channel_name = str(config.get("channel_name") or "Smart Picks")
+        amazon_tag = str(config.get("amazon_tag")
+                         or "smartpicks36-20")
         url_template = config.get("dp_url_template",
                                   "https://www.amazon.com/dp/{asin}")
         run_id = (time.strftime("%Y%m%d%H%M%S")
@@ -1696,7 +1716,10 @@ class Scraper:
                                         "video": bool(prod.get("video"))}})
                             self._upsert_zip_entry(zips, self._zip_entry(
                                 keyword, slug, final_zip,
-                                len(job_asins), "complete"))
+                                len(job_asins), "complete",
+                                relpath=os.path.relpath(
+                                    final_zip, outputs_root),
+                                channel=channel_id or None))
                             self._set(
                                 inputsProgress=list(progress),
                                 inputsZips=list(zips),
@@ -1966,7 +1989,9 @@ class Scraper:
                                     json.dump(build_products_json(
                                         keyword, products, outcome=outcome,
                                         expected_asins=job_asins,
-                                        skipped=skipped), f, indent=1)
+                                        skipped=skipped,
+                                        channel=channel_name,
+                                        amazon_tag=amazon_tag), f, indent=1)
                                 with open(os.path.join(tmp_dir, "youtube-draft.json"),
                                           "w", encoding="utf-8") as f:
                                     json.dump(build_youtube_draft(
@@ -2000,7 +2025,10 @@ class Scraper:
                                     self._upsert_zip_entry(
                                         zips, self._zip_entry(
                                             keyword, slug, final_zip,
-                                            len(products), outcome))
+                                            len(products), outcome,
+                                            relpath=os.path.relpath(
+                                                final_zip, outputs_root),
+                                            channel=channel_id or None))
                                     run_zips.append((zip_name, outcome))
                                     self._set(
                                         inputsZips=list(zips),
@@ -2010,7 +2038,16 @@ class Scraper:
                                         try:
                                             self.on_zip_ready(
                                                 zip_name, final_zip,
-                                                outcome == "complete")
+                                                outcome == "complete",
+                                                channel_id)
+                                        except TypeError:
+                                            # Older 3-arg callbacks.
+                                            try:
+                                                self.on_zip_ready(
+                                                    zip_name, final_zip,
+                                                    outcome == "complete")
+                                            except Exception:
+                                                pass
                                         except Exception:
                                             pass
                                 else:
@@ -2018,7 +2055,10 @@ class Scraper:
                                         zips, self._zip_entry(
                                             keyword, slug, final_zip,
                                             len(existing["by_asin"]),
-                                            existing["outcome"]))
+                                            existing["outcome"],
+                                            relpath=os.path.relpath(
+                                                final_zip, outputs_root),
+                                            channel=channel_id or None))
                                     self._set(
                                         inputsZips=list(zips),
                                         status=(
@@ -2175,6 +2215,365 @@ class Scraper:
                 return page.evaluate(COLLECT_JS)
             except Exception:
                 return None
+
+    # ------------------------------------------------------------------
+    # Auto Collect: queue keywords -> search -> gate-fill (with ASIN
+    # replacement) -> Download Video Inputs -> channel zip upload.
+    # Decision logic lives in auto_collect.py; this class only
+    # drives the browser and the existing download path.
+    # ------------------------------------------------------------------
+    def _search_candidates(self, page, keyword, config, limit=25):
+        """Search one query and return (items, blocked).
+
+        Mirrors run()'s page loop: block page or a page that never
+        loads stops (blocked=True); relevance/metric filtering uses
+        the same config as the Scraper tab."""
+        from urllib.parse import quote as _quote
+        items, seen = [], set()
+        max_pages = 6
+        page_no = 1
+        while page_no <= max_pages and not self.cancelled:
+            url = (f"https://www.amazon.com/s?k={_quote(keyword)}"
+                   f"&page={page_no}")
+            load_error = None
+            try:
+                page.goto(url, timeout=12000,
+                          wait_until="domcontentloaded")
+            except Exception as exc:
+                load_error = str(exc)[:300]
+            time.sleep(3.5)
+            if self.cancelled:
+                break
+            body_text = ""
+            try:
+                body_text = page.evaluate(
+                    "() => document.body ? document.body.innerText : ''")
+            except Exception:
+                pass
+            if load_error and not body_text.strip():
+                self._set(block_url=url)
+                return items, True
+            if is_blocked_page(body_text):
+                self._set(block_text=body_text[:2000], block_url=url)
+                return items, True
+            page_data = self._extract_page(page)
+            if not page_data:
+                try:
+                    page.goto(url, timeout=12000,
+                              wait_until="domcontentloaded")
+                except Exception:
+                    pass
+                time.sleep(3.5)
+                page_data = self._extract_page(page)
+            if not page_data:
+                break
+            for item in page_data:
+                asin = (item.get("asin") or "").strip().upper()
+                if not asin or asin in seen:
+                    continue
+                if config.get("excludeSponsored", True) \
+                        and item.get("isSponsored"):
+                    continue
+                valid, _reason = check_relevance(
+                    keyword, item.get("title") or "",
+                    strict_relevance=config.get("strictRelevance", True),
+                    strict_gender=config.get("strictGender", True),
+                    exclude_accessories=config.get(
+                        "excludeAccessories", True),
+                    negative_keywords=config.get("negativeKeywords", []),
+                    kitchen_relevance=config.get("kitchenRelevance", True))
+                if not valid:
+                    continue
+                pval = _price_value(item.get("price"))
+                if item.get("rating", 0) < config.get("minRating", 0):
+                    continue
+                if item.get("reviewCount", 0) \
+                        < config.get("minReviews", 0):
+                    continue
+                if item.get("sales", 0) < config.get("minSales", 0):
+                    continue
+                if config.get("minPrice", 0) > 0 \
+                        and pval < config["minPrice"]:
+                    continue
+                if config.get("maxPrice", 0) > 0 \
+                        and pval > config["maxPrice"]:
+                    continue
+                seen.add(asin)
+                items.append({**item, "asin": asin})
+            if len(items) >= limit:
+                break
+            page_no += 1
+        return items, False
+
+    def _verify_one(self, page, keyword, asin, config):
+        """dp verdict for one ASIN (gate-fill). A page that fails to
+        load after the retry is a load_error (the ASIN is skipped
+        and replaced), never a silent pass; a block page returns
+        the blocked verdict so the run stops."""
+        url = f"https://www.amazon.com/dp/{asin}"
+        body_text, load_error = self._load_dp_page(page, url)
+        if not body_text.strip():
+            return {"status": "load_error",
+                    "reason": f"dp page could not be loaded: "
+                              f"{load_error}",
+                    "title": "", "price": ""}
+        dp = {}
+        try:
+            dp = page.evaluate(DP_JS) or {}
+        except Exception:
+            dp = {}
+        verdict = verdict_from_dp(
+            keyword, dp.get("title"), body_text, config=config,
+            dp_price_candidates=dp.get("price_candidates"),
+            dp_availability=dp.get("availability"))
+        if verdict.get("status") == "blocked":
+            self._set(block_text=body_text[:2000], block_url=url)
+        return verdict
+
+    def _zip_outcome_on_disk(self, channel_id, keyword):
+        """(outcome, relpath, zip_name) for a keyword's bundle in
+        outputs/<channel-id>/, read from products.json. outcome is
+        '' when no bundle exists."""
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        outputs_root = os.path.join(base_dir, "outputs")
+        chan_dir = os.path.join(outputs_root, channel_id) \
+            if channel_id else outputs_root
+        if not os.path.isdir(chan_dir):
+            return "", "", ""
+        for name in sorted(os.listdir(chan_dir)):
+            if not name.endswith(".zip") or name.startswith("."):
+                continue
+            slug = name[:-4]
+            try:
+                with open(os.path.join(chan_dir, slug,
+                                       "products.json"),
+                          encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if (data.get("keyword") or "").strip().lower() \
+                    == keyword.strip().lower():
+                relpath = os.path.relpath(
+                    os.path.join(chan_dir, name), outputs_root)
+                return data.get("outcome") or "", relpath, name
+        return "", "", ""
+
+    def auto_collect(self, work, config, callbacks):
+        """Run Auto Collect for prepared work.
+
+        work: [{channel: {...}, keywords: [{keyword, type}]}...]
+        callbacks: on_keyword(channel, result), on_channel_done(
+        channel, results, run_notes), on_zip_complete(channel,
+        relpath). US Location is verified first; failure aborts
+        the whole run with a report flag (never collect against
+        the wrong storefront). A block page stops the run; the
+        remaining keywords are reported not-attempted."""
+        from playwright.sync_api import sync_playwright
+
+        import auto_collect as ac
+
+        self.cancelled = False
+        self._set(error=None, block_text=None, block_url=None,
+                  status="Auto Collect: checking US location...")
+        us_ok = True
+        try:
+            with sync_playwright() as pw:
+                context, page = self._open_browser(pw, config)
+                try:
+                    if config.get("usLocation", True):
+                        us_ok = self._ensure_us_location(page)
+                finally:
+                    context.close()
+        except Exception as exc:  # noqa: BLE001 - surfaced to UI
+            self._set(error=str(exc),
+                      status=f"Auto Collect error: {exc}")
+            us_ok = False
+        if not us_ok:
+            for item in work:
+                channel = item["channel"]
+                results = [{
+                    "keyword": e["keyword"], "status": "not-attempted",
+                    "asins": [], "replacements": [], "failures": [],
+                    "notes": ["US location (New York 10001) could "
+                              "not be confirmed — run aborted"],
+                    "zip_name": ""} for e in item["keywords"]]
+                for result in results:
+                    callbacks["on_keyword"](channel, result)
+                callbacks["on_channel_done"](
+                    channel, results,
+                    ["US location check failed — no keywords "
+                     "attempted"])
+            self._set(status="Auto Collect aborted: US location "
+                             "could not be confirmed.")
+            return
+
+        stopped = None  # "blocked" | "cancelled"
+        for item in work:
+            channel = item["channel"]
+            profile = channel.get("niche_profile") or "kitchen"
+            chan_config = dict(config)
+            if profile != "kitchen":
+                chan_config["kitchenRelevance"] = False
+            results = []
+            run_notes = []
+            for entry in item["keywords"]:
+                keyword = entry["keyword"]
+                if stopped or self.cancelled:
+                    result = {
+                        "keyword": keyword,
+                        "status": "not-attempted", "asins": [],
+                        "replacements": [], "failures": [],
+                        "notes": [f"not attempted — "
+                                  f"{stopped or 'cancelled'}"],
+                        "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                self._set(status=f"Auto Collect [{channel['name']}]: "
+                                 f"searching \"{keyword}\"...")
+                fill = None
+                try:
+                    with sync_playwright() as pw:
+                        context, page = self._open_browser(
+                            pw, chan_config)
+                        try:
+                            if chan_config.get("usLocation", True):
+                                self._ensure_us_location(page)
+                            fill = ac.gate_fill(
+                                keyword, profile,
+                                search_fn=lambda q: (
+                                    self._search_candidates(
+                                        page, q, chan_config)),
+                                verify_fn=lambda a, t: (
+                                    self._verify_one(
+                                        page, keyword, a,
+                                        chan_config)),
+                                target=int(config.get(
+                                    "autoTarget", ac.TARGET_ASINS)),
+                                max_examine=int(config.get(
+                                    "autoMaxExamine",
+                                    ac.MAX_EXAMINE)),
+                                cancelled_fn=lambda: self.cancelled)
+                        finally:
+                            context.close()
+                except Exception as exc:  # noqa: BLE001
+                    fill = {"status": "manual-needed", "asins": [],
+                            "replacements": [], "failures": [],
+                            "examined": 0,
+                            "notes": [f"search/verify error: {exc}"]}
+                if self.cancelled:
+                    stopped = "cancelled"
+                    result = {
+                        "keyword": keyword,
+                        "status": "not-attempted",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"]
+                        + ["stopped by user before download"],
+                        "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                if fill["status"] == "blocked":
+                    stopped = "blocked"
+                    result = {
+                        "keyword": keyword, "status": "blocked",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"]
+                        + ["Amazon block page — run stopped"],
+                        "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                if fill["status"] != "filled":
+                    result = {
+                        "keyword": keyword,
+                        "status": "manual-needed",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"], "zip_name": ""}
+                    results.append(result)
+                    callbacks["on_keyword"](channel, result)
+                    continue
+                # 5 gate-ok ASINs: download through the existing
+                # Video Inputs path (gate on, override off), into
+                # the channel's outputs folder.
+                self._set(status=f"Auto Collect [{channel['name']}]: "
+                                 f"downloading \"{keyword}\"...")
+                self.download_inputs({
+                    "jobs": [{"keyword": keyword,
+                              "asins": fill["asins"]}],
+                    "showBrowser": bool(config.get("showBrowser")),
+                    "usLocation": bool(config.get("usLocation", True)),
+                    "verifyGate": True, "verifyGateOverride": False,
+                    "strictRelevance": chan_config.get(
+                        "strictRelevance", True),
+                    "strictGender": chan_config.get(
+                        "strictGender", True),
+                    "excludeAccessories": chan_config.get(
+                        "excludeAccessories", True),
+                    "kitchenRelevance": chan_config.get(
+                        "kitchenRelevance", True),
+                    "negativeKeywords": chan_config.get(
+                        "negativeKeywords", []),
+                    "outputs_subdir": channel["id"],
+                    "zip_ready_channel": channel["id"],
+                    "channel_name": channel.get("name") or "",
+                    "amazon_tag": channel.get("amazon_tag") or "",
+                })
+                if self.cancelled:
+                    stopped = "cancelled"
+                outcome, relpath, zip_name = \
+                    self._zip_outcome_on_disk(channel["id"], keyword)
+                if outcome == "complete":
+                    status = "collected-with-replacements" \
+                        if fill["replacements"] else "collected"
+                    callbacks["on_zip_complete"](channel, relpath)
+                    result = {
+                        "keyword": keyword, "status": status,
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"], "zip_name": zip_name}
+                elif outcome == "blocked":
+                    stopped = "blocked"
+                    result = {
+                        "keyword": keyword, "status": "blocked",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"]
+                        + ["Amazon block page during download — "
+                           "run stopped"],
+                        "zip_name": ""}
+                else:
+                    result = {
+                        "keyword": keyword,
+                        "status": "manual-needed",
+                        "asins": fill["asins"],
+                        "replacements": fill["replacements"],
+                        "failures": fill["failures"],
+                        "notes": fill["notes"] + [
+                            f"download outcome: "
+                            f"{outcome or 'no zip produced'} — "
+                            f"incomplete zip not uploaded"],
+                        "zip_name": ""}
+                results.append(result)
+                callbacks["on_keyword"](channel, result)
+            if stopped == "blocked":
+                run_notes.append(
+                    "Amazon block page stopped the run — remaining "
+                    "keywords were not attempted")
+            callbacks["on_channel_done"](channel, results, run_notes)
+            if stopped:
+                break
+        self._set(status="Auto Collect finished."
+                  if not stopped else
+                  f"Auto Collect stopped ({stopped}).")
 
     def run(self, config):
         from playwright.sync_api import sync_playwright
