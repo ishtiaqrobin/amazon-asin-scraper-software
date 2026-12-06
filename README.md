@@ -522,6 +522,16 @@ off (some BIOSes offer an RTC power-on option). To remove the
 tasks, run **`uninstall-autostart.bat`** — the nightly
 schedule keeps working whenever the app is open.
 
+While work is in flight — a scrape, a download, an upload, or
+an Auto Collect run — the app asks Windows to stay awake, so
+an idle sleep timer (which counts from your last mouse or
+keyboard input, not from app activity) cannot put the PC to
+sleep in the middle of a long run. The hold starts 10 minutes
+before a scheduled run (covering the gap between the wake
+task and the run) and releases as soon as the work ends; the
+PC then sleeps on its normal timer. Your sleep settings need
+no change.
+
 ## Project structure
 
 ```

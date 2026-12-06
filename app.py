@@ -15,6 +15,7 @@ import queue as _queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -996,6 +997,49 @@ def start_scheduler():
         return
     _scheduler_started = True
     threading.Thread(target=_scheduler_loop, daemon=True).start()
+    threading.Thread(target=_keep_awake_loop, daemon=True).start()
+
+
+# -- Keep-awake hold (Windows) ----------------------------------------
+# Windows' idle sleep timer counts from the last user input, not
+# from app activity, so a 30-minute sleep setting would put the
+# PC to sleep in the middle of a 40-minute Auto Collect run.
+# While work is in flight — or a scheduled run is about to start
+# (the wake-timer gap) — the app asks Windows to stay awake via
+# SetThreadExecutionState; the hold releases as soon as the work
+# ends and the PC sleeps on its normal timer. No-op off Windows.
+def _set_execution_state(hold):
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        es_continuous = 0x80000000
+        es_system_required = 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            es_continuous | (es_system_required if hold else 0))
+    except Exception:
+        pass  # never let power management break the app
+
+
+def _keep_awake_loop():
+    holding = False
+    while True:
+        try:
+            settings = load_settings()
+            wanted = ac.keep_awake_wanted(
+                datetime.datetime.now(),
+                settings.get("autoCollectSchedule"),
+                auto_registry.schedule_state(),
+                busy=_scheduler_busy())
+        except Exception:
+            wanted = False
+        if wanted:
+            _set_execution_state(True)
+            holding = True
+        elif holding:
+            _set_execution_state(False)
+            holding = False
+        time.sleep(20)
 
 
 def parse_config(data):

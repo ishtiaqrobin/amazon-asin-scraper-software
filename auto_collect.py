@@ -778,6 +778,48 @@ def scheduler_decision(now, schedule, sched_state, busy=False,
     return {**base, "action": "missed"}
 
 
+KEEP_AWAKE_LEAD = datetime.timedelta(minutes=10)
+
+
+def keep_awake_wanted(now, schedule, sched_state, busy=False):
+    """Should the PC be held awake at `now`?
+
+    True while any work is in flight (busy: scrape / verify /
+    download / auto-collect / upload), and around a scheduled
+    run that has not happened yet — from KEEP_AWAKE_LEAD before
+    its start until the schedule window ends. The lead covers
+    the wake-timer gap (PC wakes 5 minutes before the run; an
+    unattended wake can re-sleep within ~2 minutes) and the
+    window covers a run that starts late because the PC was
+    busy. Windows' idle sleep timer counts from the last user
+    input, not from app activity, so without this hold a
+    30-minute sleep setting kills a 40-minute run mid-way.
+    Once the run is done or missed, the hold releases and the
+    PC sleeps on its normal timer."""
+    if busy:
+        return True
+    sched = sanitize_schedule(schedule)
+    if not sched["enabled"]:
+        return False
+    hour, minute = parse_schedule_time(sched["time"])
+    state = sched_state or {}
+    last_run = _parse_date(state.get("last_run_date"))
+    missed = _parse_date(state.get("missed_date"))
+    for day in (now.date() - datetime.timedelta(days=1),
+                now.date()):
+        start = datetime.datetime.combine(
+            day, datetime.time(hour, minute))
+        if not (start - KEEP_AWAKE_LEAD <= now
+                <= start + SCHEDULE_WINDOW):
+            continue
+        if last_run is not None and last_run >= day:
+            continue
+        if missed == day:
+            continue
+        return True
+    return False
+
+
 def next_run_info(now, schedule, sched_state, busy=False,
                   running=False, app_started_at=None):
     """Schedule block for the Auto Collect card: honest status

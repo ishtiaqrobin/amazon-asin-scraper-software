@@ -1925,6 +1925,34 @@ def run_scheduler_tests():
             app_module.AUTO_STATE_FILE)
         app_module.refresh_auto_collect_state()
 
+    # Keep-awake hold (2026-12-06): Windows' idle sleep timer
+    # counts from last user input, so a 30-minute sleep setting
+    # would kill a 40-minute run mid-way. The hold must cover
+    # busy work and the wake-timer gap before a pending run,
+    # and release once the run is done or missed.
+    _sched2 = {"enabled": True, "time": "02:00", "catch_up": True}
+    def _w(h, m, state=None, busy=False, sched=_sched2):
+        return ac.keep_awake_wanted(
+            _dt.datetime(2026, 12, 7, h, m), sched,
+            state or {}, busy=busy)
+    check("keep-awake: busy work holds",
+          _w(15, 0, busy=True) is True)
+    check("keep-awake: lead window before pending run holds",
+          _w(1, 52) is True and _w(1, 45) is False)
+    check("keep-awake: schedule window holds, past it releases",
+          _w(2, 30) is True and _w(3, 30) is True
+          and _w(4, 30) is False)
+    check("keep-awake: done/missed/disabled release",
+          _w(2, 30, {"last_run_date": "2026-12-07"}) is False
+          and _w(2, 30, {"missed_date": "2026-12-07"}) is False
+          and _w(1, 52, sched={"enabled": False,
+                               "time": "02:00",
+                               "catch_up": True}) is False)
+    check("keep-awake: execution-state call is a safe no-op "
+          "off Windows",
+          app_module._set_execution_state(True) is None
+          and app_module._set_execution_state(False) is None)
+
     print(f"SCHEDULER TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
