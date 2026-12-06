@@ -844,6 +844,39 @@ def run_inputs_tests():
     check("wake-time sync hint in Auto Collect card",
           "re-run it with a wake time 5 minutes earlier"
           in template)
+    # A duplicate const in the page script kills every button
+    # (seen 2026-12-06: clearAllBtn declared twice in the
+    # DOMContentLoaded init block). Consts declared directly
+    # in that block (brace depth 1) share one scope and must
+    # be unique; consts inside nested handlers may repeat.
+    import re as _re
+    script = max(_re.findall(r"<script>(.*?)</script>",
+                             template, _re.S), key=len)
+    region = script[script.index(
+        "document.addEventListener('DOMContentLoaded'"):]
+    depth, top_consts = 0, []
+    for line in region.splitlines():
+        m = _re.match(r"\s*const (\w+) =", line)
+        if m and depth == 1:
+            top_consts.append(m.group(1))
+        depth += line.count("{") - line.count("}")
+        if depth == 0 and top_consts:
+            break
+    dupes = sorted({n for n in top_consts
+                    if top_consts.count(n) > 1})
+    check("no duplicate consts in init block",
+          not dupes, f"duplicates: {dupes}")
+    # Batch files need CRLF endings: cmd.exe mis-seeks goto
+    # labels in LF files and executes line fragments
+    # ("'M' is not recognized", seen 2026-12-06).
+    base = os.path.dirname(__file__)
+    crlf_ok = True
+    for bat in ("run.bat", "install-autostart.bat",
+                "uninstall-autostart.bat"):
+        raw = open(os.path.join(base, bat), "rb").read()
+        if raw.count(b"\n") != raw.count(b"\r\n"):
+            crlf_ok = False
+    check("batch files use CRLF line endings", crlf_ok)
     print(f"INPUTS TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 

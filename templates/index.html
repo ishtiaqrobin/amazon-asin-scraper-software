@@ -2623,8 +2623,8 @@
         renderInputJobs();
         saveInputJobsSoon();
       };
-      const clearAllBtn = $('inputsClearAllBtn');
-      if (clearAllBtn) clearAllBtn.onclick = () => {
+      const inputsClearAllBtn = $('inputsClearAllBtn');
+      if (inputsClearAllBtn) inputsClearAllBtn.onclick = () => {
         if (!inputJobs.length) return;
         const removed = inputJobs.length;
         inputJobs = [];
