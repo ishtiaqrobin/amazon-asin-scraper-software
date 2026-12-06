@@ -1708,6 +1708,27 @@
       }, 500);
     }
 
+    // Immediate settings save for controls whose rendering is
+    // driven by server state (the Auto Collect channel toggles):
+    // a debounced save loses the race against the 1s state poll,
+    // which re-renders the checkbox from the not-yet-saved server
+    // value and makes the click look reverted.
+    async function saveSettingsNow() {
+      if (saveSettingsTimer) clearTimeout(saveSettingsTimer);
+      saveSettingsTimer = null;
+      try {
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg())
+        });
+      } catch (e) { /* server briefly unreachable; next edit retries */ }
+    }
+
+    // While a channel toggle's save is in flight, renders use the
+    // local toggle value instead of the stale server one.
+    let channelTogglePending = false;
+
     // Drive uploads report progress through state.driveUploads but
     // set none of the scrape busy flags — polling must also run
     // while any upload is in flight, or the percentage never moves
@@ -2212,13 +2233,20 @@
         const pendingBadge = `<span class="kw-count-badge">${ch.queuePending || 0} queued</span>`;
         const lastRun = ch.lastRun
           ? `<div class="label-sub">Last run (${escapeHtml(ch.lastRunDate)}): ${escapeHtml(ch.lastRun)}</div>` : '';
-        return `<div class="drive-project-row"><span><label class="toggle-row" title="Include this channel in Auto Collect runs"><input type="checkbox" class="auto-channel-toggle" data-channel="${escapeHtml(ch.id)}" ${ch.enabled ? 'checked' : ''} ${busy ? 'disabled' : ''}><span><strong>${escapeHtml(ch.name)}</strong></span></label><div class="label-sub">${escapeHtml(ch.accountLabel || '')} · queue "${escapeHtml(ch.queueFolder)}" → zips "${escapeHtml(ch.zipFolder)}"</div>${lastRun}</span><span class="inputs-zip-actions">${pendingBadge}${connBadge}</span></div>`;
+        // Mid-save, the server still holds the old toggle value;
+        // render the local one so the click never looks reverted.
+        const local = channelTogglePending
+          ? currentChannels.find(c => c.id === ch.id) : null;
+        const effEnabled = local ? !!local.enabled : ch.enabled;
+        return `<div class="drive-project-row"><span><label class="toggle-row" title="Include this channel in Auto Collect runs"><input type="checkbox" class="auto-channel-toggle" data-channel="${escapeHtml(ch.id)}" ${effEnabled ? 'checked' : ''} ${busy ? 'disabled' : ''}><span><strong>${escapeHtml(ch.name)}</strong></span></label><div class="label-sub">${escapeHtml(ch.accountLabel || '')} · queue "${escapeHtml(ch.queueFolder)}" → zips "${escapeHtml(ch.zipFolder)}"</div>${lastRun}</span><span class="inputs-zip-actions">${pendingBadge}${connBadge}</span></div>`;
       }).join('');
       box.querySelectorAll('.auto-channel-toggle').forEach(cb => {
-        cb.onchange = () => {
+        cb.onchange = async () => {
           const ch = currentChannels.find(c => c.id === cb.dataset.channel);
           if (ch) ch.enabled = cb.checked;
-          saveSettingsSoon();
+          channelTogglePending = true;
+          await saveSettingsNow();
+          channelTogglePending = false;
           fetchState();
         };
       });

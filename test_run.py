@@ -1640,6 +1640,24 @@ def run_auto_collect_tests():
             app_module.AUTO_STATE_FILE)
         app_module.refresh_auto_collect_state()
 
+    # Channel toggle race (2026-12-06): the toggle handler used a
+    # debounced save plus an immediate state fetch, so the 1s poll
+    # re-rendered the checkbox from the stale server value and the
+    # click looked reverted. The handler must save immediately and
+    # renders must honour the local value while the save is in
+    # flight.
+    html = open(os.path.join(os.path.dirname(__file__),
+                             "templates", "index.html"),
+                encoding="utf-8").read()
+    toggle_at = html.find("auto-channel-toggle")
+    handler = html[toggle_at:toggle_at + 900] if toggle_at >= 0 else ""
+    check("channel toggle saves immediately (no debounce race)",
+          "await saveSettingsNow()" in handler
+          and "saveSettingsSoon()" not in handler)
+    check("channel toggle render honours in-flight local value",
+          "channelTogglePending" in html
+          and "effEnabled" in html)
+
     print(f"AUTO-COLLECT TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
