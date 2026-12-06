@@ -526,16 +526,29 @@ class DriveUploader:
         when the token carries drive.readonly (projects_status
         reports queue_scope_ok; older tokens need one Re-Connect)."""
         proj = self._channel_primary(primary_project, project_names)
-        folder_id = self._find_folder(proj, folder_name, create=False)
-        if not folder_id:
-            return []
-        found = self._api(
+        # Merge across every folder with this name: the queue folder
+        # may exist twice (Muse's connector created one; the report
+        # fallback may create an app-owned one), and queue files
+        # must be found in either. Reads bypass the upload cache.
+        q = (f"name = '{folder_name.replace(chr(39), chr(92) + chr(39))}' and "
+             f"mimeType = 'application/vnd.google-apps.folder' "
+             f"and trashed = false")
+        folders = self._api(
             proj, "GET", "/files",
-            params={"q": f"'{folder_id}' in parents and trashed = false",
-                    "fields": "files(id,name,size,modifiedTime,"
-                              "mimeType)",
-                    "pageSize": "200"})
-        return found.get("files") or []
+            params={"q": q, "fields": "files(id,name)"}).get("files") or []
+        merged, seen_ids = [], set()
+        for folder in folders:
+            found = self._api(
+                proj, "GET", "/files",
+                params={"q": f"'{folder['id']}' in parents and trashed = false",
+                        "fields": "files(id,name,size,modifiedTime,"
+                                  "mimeType)",
+                        "pageSize": "200"})
+            for f in found.get("files") or []:
+                if f.get("id") not in seen_ids:
+                    seen_ids.add(f.get("id"))
+                    merged.append(f)
+        return merged
 
     def download_file(self, file_id, dest_path, primary_project=None,
                       project_names=None):
@@ -552,10 +565,29 @@ class DriveUploader:
                           primary_project=None, project_names=None,
                           record_name=None):
         """Upload a small file (collect reports) without touching
-        the zip upload registry. Returns the Drive file id."""
+        the zip upload registry. Returns the Drive file id.
+
+        The queue folder is created by Muse's Drive connector, and
+        under drive.file a client may be refused write access to a
+        folder it did not create. If the folder upload is refused,
+        fall back to an app-owned folder of the same name (cache
+        invalidated first) so the report still lands in Drive;
+        Muse finds reports by file name either way."""
         proj = self._channel_primary(primary_project, project_names)
-        return self._upload_with_project(
-            proj, local_path, folder_name, record_name=record_name)
+        try:
+            return self._upload_with_project(
+                proj, local_path, folder_name, record_name=record_name)
+        except DriveError:
+            cache = self._folder_cache(proj)
+            cache.pop(folder_name, None)
+            self._save_state()
+            created = self._api(proj, "POST", "/files", json_body={
+                "name": folder_name,
+                "mimeType": "application/vnd.google-apps.folder"})
+            cache[folder_name] = created["id"]
+            self._save_state()
+            return self._upload_with_project(
+                proj, local_path, folder_name, record_name=record_name)
 
     def zip_name_exists(self, folder_name, filename,
                         primary_project=None, project_names=None):

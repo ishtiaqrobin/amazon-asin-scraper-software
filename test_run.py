@@ -866,6 +866,7 @@ def run_drive_tests():
     sessions, folders = {}, {}
     folder_counter, trashed_ids = {}, set()
     folders_by_name, queue_files, file_bytes = {}, {}, {}
+    extra_folders = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -939,8 +940,12 @@ def run_drive_tests():
                 fid = folders_by_name.get(self._proj(), {}).get(name) \
                     or folders.get(self._proj())
                 alive = fid and fid not in trashed_ids
-                return self._send(200, {"files": [{"id": fid}] if alive
-                                        else []})
+                found = [{"id": fid}] if alive else []
+                for extra in extra_folders.get(
+                        (self._proj(), name), []):
+                    if extra not in trashed_ids:
+                        found.append({"id": extra})
+                return self._send(200, {"files": found})
             if path.startswith("/drive/v3/files/"):
                 if self._proj() in quota_projects:
                     return self._quota()
@@ -1159,6 +1164,17 @@ def run_drive_tests():
                              project_names=["proj-b"])
           and not up.zip_name_exists("Collect Queue", "nope.zip",
                                      project_names=["proj-b"]))
+    # Duplicate same-name folders (Muse's + app-owned fallback):
+    # listing merges files from both.
+    extra_folders[("proj-b", "Collect Queue")] = ["folder-proj-b-queue2"]
+    queue_files["folder-proj-b-queue2"] = [
+        {"id": "qfile2", "name": "smart-picks-2026-12-07.json"}]
+    listed2 = up.list_folder_files("Collect Queue",
+                                   project_names=["proj-b"])
+    check("queue list merges duplicate folders",
+          sorted(f["name"] for f in listed2) == [
+              "smart-picks-2026-12-06.json",
+              "smart-picks-2026-12-07.json"], repr(listed2))
     before = set(up.uploads())
     report_path = os.path.join(tmp, "collect-report-2026-12-06.json")
     with open(report_path, "w") as f:
