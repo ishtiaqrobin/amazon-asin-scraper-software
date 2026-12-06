@@ -84,16 +84,29 @@ if "%WAKE_OK%"=="1" (
 )
 echo.
 
-REM --- 3. Wake + run-when-available settings (PowerShell) ----------
+REM --- 3. Wake / battery / time-limit settings (PowerShell) -------
 REM schtasks cannot set "Wake the computer to run this task";
-REM PowerShell can.
+REM PowerShell can. It also clears the schtasks defaults that
+REM would stop the tasks on battery power or kill the app
+REM after the default 3-day execution limit.
 if "%WAKE_OK%"=="1" (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = Get-ScheduledTask -TaskName 'ASIN Scraper Wake' -ErrorAction Stop; $t.Settings.WakeToRun = $true; $t.Settings.StartWhenAvailable = $true; $t.Settings.MultipleInstances = 'IgnoreNew'; Set-ScheduledTask -InputObject $t | Out-Null; Write-Host '[OK] Wake task: WakeToRun + StartWhenAvailable set.'"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = Get-ScheduledTask -TaskName 'ASIN Scraper Wake' -ErrorAction Stop; $t.Settings.WakeToRun = $true; $t.Settings.StartWhenAvailable = $true; $t.Settings.MultipleInstances = 'IgnoreNew'; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; $t.Settings.ExecutionTimeLimit = 'PT0S'; Set-ScheduledTask -InputObject $t | Out-Null; Write-Host '[OK] Wake task: WakeToRun + StartWhenAvailable set, battery limits cleared.'"
   if errorlevel 1 (
     echo [WARN] Could not set WakeToRun automatically.
     echo        Open Task Scheduler, double-click "ASIN Scraper Wake",
     echo        Conditions tab, and tick "Wake the computer to run
-    echo        this task" yourself.
+    echo        this task" yourself. Also untick the two AC-power
+    echo        boxes there.
+  )
+  echo.
+)
+if "%AUTOSTART_OK%"=="1" (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = Get-ScheduledTask -TaskName 'ASIN Scraper AutoStart' -ErrorAction Stop; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; $t.Settings.ExecutionTimeLimit = 'PT0S'; Set-ScheduledTask -InputObject $t | Out-Null; Write-Host '[OK] AutoStart task: battery limits cleared.'"
+  if errorlevel 1 (
+    echo [WARN] Could not clear the AutoStart battery limits.
+    echo        Open Task Scheduler, double-click "ASIN Scraper
+    echo        AutoStart", Conditions tab, and untick the two
+    echo        AC-power boxes yourself.
   )
   echo.
 )
