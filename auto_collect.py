@@ -131,19 +131,47 @@ def channel_by_id(channels, channel_id):
 # Niche relevance profiles
 # ---------------------------------------------------------------------------
 # "kitchen" is the existing engine. "home-organization" is a generic
-# distinctive-token scorer with organization head signals; Phase D
-# refines its token list with the user. Both return (score, reason)
-# with score >= 2 meaning a strong match.
+# distinctive-token scorer with organization head signals, synonym
+# groups, and consumable/accessory caps (Phase D refinement,
+# user-approved 2026-12-06). Both return (score, reason) with
+# score >= 2 meaning a strong match.
 _ORG_HEAD_SIGNALS = {
     "organizer", "organiser", "storage", "rack", "shelf", "shelving",
     "box", "basket", "bin", "holder", "closet", "drawer", "container",
     "cabinet", "stand", "tray", "caddy", "divider", "hook", "hanger",
-    "bag", "case", "tote", "crate", "stand", "mount", "cubes", "cube",
+    "bag", "case", "tote", "crate", "mount", "cube", "dispenser",
+    "carousel", "turntable", "riser", "hamper", "cart", "trolley",
+    "wardrobe", "pocket",
 }
 _ORG_ACCESSORY_CAP = {
-    "refill", "replacement", "liner", "liners", "label", "labels",
-    "sticker", "stickers", "cover", "sleeve",
+    "refill", "replacement", "liner", "label", "sticker", "cover",
+    "sleeve",
 }
+_ORG_CONSUMABLE_CAP = {
+    "wipe", "cleaner", "spray", "detergent", "soap", "scented",
+    "candle", "bulb", "battery", "trash", "garbage", "powder",
+}
+# Synonym groups: a keyword token counts as present when any group
+# mate appears in the title ("Storage Bins" accepts "Storage
+# Boxes"). Groups are unioned where they overlap.
+_ORG_SYNONYM_GROUPS = [
+    {"bin", "box", "container", "tote", "crate", "basket", "hamper"},
+    {"shelf", "shelving", "rack", "stand", "riser"},
+    {"bag", "pouch", "case"},
+    {"jar", "canister", "container"},
+    {"closet", "wardrobe"},
+    {"tray", "caddy", "holder"},
+    {"organizer", "organiser", "divider"},
+    {"cart", "trolley"},
+]
+
+
+def _org_synonyms(token):
+    out = {token}
+    for group in _ORG_SYNONYM_GROUPS:
+        if token in group:
+            out |= group
+    return out
 _STOP = {"the", "and", "for", "with", "of", "a", "an", "to", "in",
          "on", "set", "pack", "pcs", "piece", "pieces"}
 
@@ -165,32 +193,59 @@ def _singular(word):
 
 def home_org_relevance_score(keyword, title):
     """Generic organization scorer: 3 = keyword phrase in title,
-    2 = every distinctive keyword token + a head signal present,
-    1 = weak (accessory cap or missing token)."""
+    2 = every distinctive keyword token (or a synonym) + a head
+    signal present, 1 = weak (consumable/accessory cap or a
+    missing token). Cap tokens that are part of the keyword
+    itself never cap ("Label Holder", "Soap Dispenser")."""
     kw = [_singular(w) for w in _tokens(keyword)]
     if not kw:
         return 0, "Empty keyword"
     raw_tokens = re.findall(r"[a-z0-9]+", (title or "").lower())
+    sing_raw = [_singular(t) for t in raw_tokens]
     title_tokens = {_singular(w) for w in _tokens(title)}
     title_text = " ".join(_singular(w) for w in _tokens(title))
     head = kw[-1]
-    # Accessory cap: "Replacement Liner for Closet Organizer" is a
-    # liner, not an organizer — an accessory token named before
-    # the head (or joined by "for") caps the score.
-    accessory = False
-    for pos, tok in enumerate(raw_tokens):
-        if _singular(tok) in _ORG_ACCESSORY_CAP:
-            head_pos = next((i for i, t in enumerate(raw_tokens)
-                             if _singular(t) == head), None)
-            if "for" in raw_tokens or head_pos is None \
-                    or pos < head_pos:
-                accessory = True
-            break
+    head_pos = next((i for i, t in enumerate(sing_raw)
+                     if t in _org_synonyms(head)), None)
+    phrase = " ".join(kw) in title_text
+
+    def _capped(cap_set, after_head_window=False):
+        for pos, tok in enumerate(sing_raw):
+            if tok not in cap_set or tok in kw:
+                continue
+            if head_pos is None or pos < head_pos:
+                return True
+            if "for" in sing_raw[:head_pos + 1]:
+                return True
+            if pos == len(sing_raw) - 1:
+                return True
+            if after_head_window and pos <= head_pos + 2 \
+                    and "with" not in sing_raw[head_pos:pos]:
+                return True
+        return False
+
+    # Consumable cap: "Trash Bags" is not a storage product.
+    # An exact phrase match with the consumable named only
+    # after it ("Storage Bins with Trash Bags") stays a match.
+    consumable = _capped(_ORG_CONSUMABLE_CAP)
+    if consumable and phrase:
+        consumable = any(
+            tok in _ORG_CONSUMABLE_CAP and tok not in kw
+            and (head_pos is None or pos < head_pos)
+            for pos, tok in enumerate(sing_raw))
+    if consumable:
+        return 1, "Consumable, not an organization product"
+    # Accessory cap: "Replacement Liner for Closet Organizer"
+    # and "Shoe Rack Cover" are accessories, not the product.
+    # "Storage Box with Label Holder" keeps its score: the
+    # label holder is a feature named after "with".
+    accessory = _capped(_ORG_ACCESSORY_CAP, after_head_window=True)
+    if phrase and not accessory:
+        return 3, ""
+    missing = [t for t in kw
+               if not (_org_synonyms(t) & title_tokens)]
     signals = _ORG_HEAD_SIGNALS | {head}
     has_signal = bool(title_tokens & signals)
-    if " ".join(kw) in title_text and not accessory:
-        return 3, ""
-    missing = [t for t in kw if t not in title_tokens]
     if not missing and has_signal:
         if accessory:
             return 1, "Accessory for the keyword, not the product itself"

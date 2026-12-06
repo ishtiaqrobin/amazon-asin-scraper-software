@@ -1401,6 +1401,33 @@ def run_auto_collect_tests():
     check("home-org profile scoring",
           score >= 2 and weak_score < 2, repr((score, weak_score)))
 
+    def org(kw, title):
+        return ac.relevance_score_for_profile(
+            "home-organization", kw, title)[0]
+
+    check("home-org synonym groups",
+          org("Storage Bins", "4 Pack Storage Boxes with Lids") == 2
+          and org("Shoe Rack", "3 Tier Shoe Shelf") == 2
+          and org("Drawer Organizer", "Bamboo Drawer Divider") == 2)
+    check("home-org consumable cap + keyword exemption",
+          org("Storage Bags", "Trash Bags 13 Gallon") == 1
+          and org("Soap Dispenser",
+                  "Soap Dispenser for Bathroom") == 3
+          and org("Storage Bins",
+                  "Storage Bins with Trash Bags") == 3)
+    check("home-org accessory rules",
+          org("Shoe Rack", "Shoe Rack Cover with Zipper") == 1
+          and org("Storage Box",
+                  "Storage Box with Label Holder") == 3
+          and org("Label Holder",
+                  "Label Holder for Storage Bins") == 3
+          and org("Closet Organizer",
+                  "Replacement Shelves for Closet Organizer") == 1)
+    check("home-org missing token still weak",
+          org("Drawer Organizer", "Drawer Tray") == 1
+          and org("Makeup Organizer",
+                  "Acrylic Makeup Organizer with Drawers") == 3)
+
     # --- registry ---
     tmp = tempfile.mkdtemp()
     reg_path = os.path.join(tmp, "auto_collect_state.json")
