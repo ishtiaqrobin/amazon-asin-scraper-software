@@ -485,16 +485,26 @@ night by themselves:
 
 ### Start with Windows + wake from sleep
 
-The scheduler only runs while the app is open. Two per-user
-Task Scheduler tasks (no admin needed) keep it that way:
+The scheduler only runs while the app is open. Two Task
+Scheduler tasks keep it that way. They are **optional helpers,
+not a requirement**: without them, keep the app open at the
+run time, or the catch-up run collects the queue the next
+time the app starts (nothing is lost — the queue file waits
+in Drive).
 
-1. Double-click **`install-autostart.bat`** once. It creates
-   **ASIN Scraper AutoStart** (starts the scraper minimized at
-   every logon) and **ASIN Scraper Wake** (daily 21:25, five
-   minutes before the run, with "Wake the computer to run this
-   task"). If your run time is not 21:30, pass the wake time:
+1. Double-click **`install-autostart.bat`** once. Creating the
+   tasks needs administrator permission on most PCs, so the
+   installer asks Windows for it — click **Yes** on the
+   permission prompt (without it, `schtasks` fails with
+   "Access is denied"). It creates **ASIN Scraper AutoStart**
+   (starts the scraper minimized at every logon) and **ASIN
+   Scraper Wake** (daily 21:25, five minutes before the run,
+   with "Wake the computer to run this task"). If your run
+   time is not 21:30, pass the wake time:
    `install-autostart.bat 22:55` for a 23:00 run. Re-running
-   the installer safely replaces both tasks.
+   the installer safely replaces both tasks. If the installer
+   still cannot create a task, it prints the manual Task
+   Scheduler steps for both.
 2. Allow wake timers in Windows power settings:
    **Settings → System → Power & battery → Additional power
    settings → Change plan settings → Change advanced power

@@ -782,6 +782,34 @@
       border-color: rgba(239, 68, 68, 0.4);
     }
 
+    .inputs-list-head-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .inputs-clear-all-btn {
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background-color: var(--card);
+      color: var(--muted-foreground);
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      flex-shrink: 0;
+    }
+
+    .inputs-clear-all-btn:hover {
+      color: var(--destructive);
+      background-color: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+
     .remove-asin-btn {
       width: 17.6px;
       height: 17.6px;
@@ -1368,7 +1396,10 @@
         <div class="inputs-list-wrap" id="inputsJobsWrap" style="display: none;">
           <div class="inputs-list-head">
             <span class="section-title"><span>Selected Keywords</span></span>
-            <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
+            <span class="inputs-list-head-right">
+              <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
+              <button type="button" class="inputs-clear-all-btn" id="inputsClearAllBtn" title="Remove every selected keyword with one click">Clear all</button>
+            </span>
           </div>
           <div class="inputs-list-box" id="inputsJobsBox">
             <div id="inputsJobs"></div>
@@ -1424,6 +1455,7 @@
               <label for="autoCollectScheduleTime">Nightly run time (PC local time)</label>
             </div>
             <input type="time" id="autoCollectScheduleTime" value="{{ settings.autoCollectSchedule.time }}">
+            <span class="label-sub">The PC wake time is set separately by install-autostart.bat — if you change this run time, re-run it with a wake time 5 minutes earlier (e.g. run 21:30 → install-autostart.bat 21:25).</span>
           </div>
           <label class="toggle-row" title="If the PC or app was off at run time, run once shortly after the app starts">
             <input type="checkbox" id="autoCollectScheduleCatchUp" {{ 'checked' if settings.autoCollectSchedule.catch_up }}>
@@ -2590,6 +2622,15 @@
         inputJobs.push({ keyword: kw, asins: (grp.items || []).map((it, i) => ({ asin: it.asin, checked: i < 5 })) });
         renderInputJobs();
         saveInputJobsSoon();
+      };
+      const clearAllBtn = $('inputsClearAllBtn');
+      if (clearAllBtn) clearAllBtn.onclick = () => {
+        if (!inputJobs.length) return;
+        const removed = inputJobs.length;
+        inputJobs = [];
+        renderInputJobs();
+        saveInputJobsSoon();
+        showToast(`Removed all ${removed} keywords.`);
       };
       const selectAllBtn = $('inputsSelectAllBtn');
       if (selectAllBtn) selectAllBtn.onclick = () => {

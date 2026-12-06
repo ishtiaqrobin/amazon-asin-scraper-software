@@ -834,6 +834,16 @@ def run_inputs_tests():
     check("clear all files",
           r.status_code == 200 and os.listdir(outputs) == [],
           r.get_data(as_text=True))
+    template = open(os.path.join(os.path.dirname(__file__),
+                                 "templates", "index.html"),
+                    encoding="utf-8").read()
+    check("selected keywords clear-all button + handler",
+          'id="inputsClearAllBtn"' in template
+          and "Removed all ${removed} keywords." in template
+          and "inputJobs = [];" in template)
+    check("wake-time sync hint in Auto Collect card",
+          "re-run it with a wake time 5 minutes earlier"
+          in template)
     print(f"INPUTS TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
