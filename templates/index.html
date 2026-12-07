@@ -8,1561 +8,771 @@
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}?v=1">
   <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}?v=1">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}?v=1">
+
+  <!-- Theme Flash Prevention (supports Light / Dark / System; defaults to Dark) -->
   <script>
-    // Apply the saved theme before first paint (standalone: localStorage).
-    try {
-      var _t = localStorage.getItem('scraper_theme') || 'dark';
-      document.documentElement.classList.add(_t === 'light' ? 'light' : 'dark');
-    } catch (e) {
-      document.documentElement.classList.add('dark');
-    }
+    (function () {
+      try {
+        var saved = localStorage.getItem('scraper_theme') || 'dark';
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var isDark = saved === 'dark' || (saved === 'system' && prefersDark);
+        document.documentElement.classList.toggle('dark', isDark);
+        document.documentElement.classList.toggle('light', !isDark);
+      } catch (e) {
+        document.documentElement.classList.add('dark');
+      }
+    })();
   </script>
-  <style>
-    /* ======================================================================
-       Amazon ASIN Scraper Software — Standalone UI
-       Design tokens ported from the v1.4 extension (style.css):
-       light theme + dark theme (bg #393939, card #1a1a1a, accents #616161).
-       Layout is the extension's TAB MODE: the popup as a permanent,
-       horizontally centred browser tab (640px), not the narrow 380px popup.
-       ====================================================================== */
-    :root {
-      --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      /* Light theme (crisp white & subtle zinc grays) */
-      --background: #f8f9fa;
-      --foreground: #09090b;
-      --card: #ffffff;
-      --card-foreground: #09090b;
-      --popover: #ffffff;
-      --popover-foreground: #09090b;
-      --primary: #18181b;
-      --primary-foreground: #fafafa;
-      --secondary: #f4f4f5;
-      --secondary-foreground: #18181b;
-      --muted: #f4f4f5;
-      --muted-foreground: #71717a;
-      --accent: #f4f4f5;
-      --accent-foreground: #18181b;
-      --destructive: #ef4444;
-      --destructive-foreground: #ffffff;
-      --border: #e4e4e7;
-      --input: #e4e4e7;
-      --ring: #18181b;
-      --radius: 8px;
-      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
-      --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
-    }
 
-    .dark,
-    html.dark,
-    body.dark {
-      /* Main software colour scheme: bg #393939, card #1a1a1a, accents #616161 */
-      --background: #393939;
-      --foreground: #fafafa;
-      --card: #1a1a1a;
-      --card-foreground: #fafafa;
-      --popover: #1a1a1a;
-      --popover-foreground: #fafafa;
-      --primary: #fafafa;
-      --primary-foreground: #1a1a1a;
-      --secondary: #616161;
-      --secondary-foreground: #ffffff;
-      --muted: #242424;
-      --muted-foreground: #a1a1aa;
-      --accent: #616161;
-      --accent-foreground: #ffffff;
-      --destructive: #ef4444;
-      --destructive-foreground: #ffffff;
-      --border: #333333;
-      --input: #2e2e2e;
-      --ring: #616161;
-      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
-      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
-      --shadow-lg: 0 10px 20px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
-    }
-
-    /* Base */
-    * {
-      box-sizing: border-box;
-      border-color: var(--border);
-    }
-
-    html {
-      width: 100%;
-      min-height: 100%;
-      margin: 0;
-      padding: 0;
-      background-color: var(--background);
-    }
-
-    body {
-      margin: 0;
-      padding: 0;
-      font-family: var(--font-sans);
-      background-color: var(--background);
-      color: var(--foreground);
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      transition: background-color 0.2s ease, color 0.2s ease;
-    }
-
-    /* Tab mode: permanent browser tab, 640px horizontally centred */
-    .container {
-      width: 100%;
-      max-width: 640px;
-      margin: 36px auto 60px auto;
-      padding: 24px 28px;
-      display: flex;
-      flex-direction: column;
-      overflow: visible;
-      background-color: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      box-shadow: var(--shadow-lg);
-    }
-
-    /* Header bar & branding */
-    .app-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .brand-icon {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      background-color: var(--primary);
-      color: var(--primary-foreground);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      box-shadow: var(--shadow-sm);
-      overflow: hidden;
-    }
-
-    .brand-text {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-    }
-
-    .brand-title-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .brand-title {
-      font-size: 13.5px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      color: var(--foreground);
-      margin: 0;
-      white-space: nowrap;
-    }
-
-    .version-badge {
-      font-size: 10px;
-      font-weight: 600;
-      padding: 1px 5px;
-      border-radius: 4px;
-      background-color: var(--secondary);
-      color: var(--secondary-foreground);
-      border: 1px solid var(--border);
-      line-height: 1.3;
-    }
-
-    .brand-subtitle {
-      font-size: 10.5px;
-      color: var(--muted-foreground);
-      margin-top: 1px;
-    }
-
-    .header-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-
-    .icon-btn {
-      width: 26px;
-      height: 26px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background-color: var(--card);
-      color: var(--foreground);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      transition: all 0.15s ease;
-      padding: 0;
-    }
-
-    .icon-btn:hover {
-      background-color: var(--muted);
-      border-color: var(--muted-foreground);
-    }
-
-    .icon-btn svg {
-      width: 14px;
-      height: 14px;
-    }
-
-    .theme-icon.hidden {
-      display: none !important;
-    }
-
-    /* Scrollable body & content sections */
-    .scroll-content {
-      flex: 1;
-      overflow-y: auto;
-      overflow-x: hidden;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      min-height: 0;
-    }
-
-    .scroll-content::-webkit-scrollbar,
-    .results-container::-webkit-scrollbar {
-      width: 4px;
-    }
-
-    .scroll-content::-webkit-scrollbar-track,
-    .results-container::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    .scroll-content::-webkit-scrollbar-thumb,
-    .results-container::-webkit-scrollbar-thumb {
-      background-color: var(--border);
-      border-radius: 4px;
-    }
-
-    .scroll-content::-webkit-scrollbar-thumb:hover,
-    .results-container::-webkit-scrollbar-thumb:hover {
-      background-color: var(--muted-foreground);
-    }
-
-    /* Thin page scrollbar, same 4px style as the collected ASIN list:
-       the page itself scrolls (the container has no fixed height), so
-       without this the browser shows its default thick scrollbar. */
-    html {
-      scrollbar-width: thin;
-      scrollbar-color: var(--border) transparent;
-    }
-
-    /* Thin scrollbars on the keyword textarea and the collected ASIN
-       list, spelled out per element (not only via the global rule):
-       Chrome on Windows otherwise falls back to its thick classic
-       scrollbar for these two scroll areas. */
-    textarea,
-    .results-container,
-    .inputs-list-box {
-      scrollbar-width: thin;
-      scrollbar-color: var(--border) transparent;
-    }
-
-    textarea::-webkit-scrollbar,
-    .results-container::-webkit-scrollbar,
-    .inputs-list-box::-webkit-scrollbar {
-      width: 4px;
-      height: 4px;
-    }
-
-    textarea::-webkit-scrollbar-track,
-    .results-container::-webkit-scrollbar-track,
-    .inputs-list-box::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    textarea::-webkit-scrollbar-thumb,
-    .results-container::-webkit-scrollbar-thumb,
-    .inputs-list-box::-webkit-scrollbar-thumb {
-      background-color: var(--border);
-      border-radius: 4px;
-    }
-
-    textarea::-webkit-scrollbar-thumb:hover,
-    .results-container::-webkit-scrollbar-thumb:hover,
-    .inputs-list-box::-webkit-scrollbar-thumb:hover {
-      background-color: var(--muted-foreground);
-    }
-
-    /* Video Inputs lists: bordered fixed-height scroll boxes with a
-       count badge top-right, mirroring the Scraper results list. */
-    .inputs-list-wrap { margin-bottom: 12px; }
-    .inputs-list-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin: 2px 0 6px;
-    }
-    .inputs-list-head .section-title { margin: 0; }
-    .inputs-list-box {
-      background-color: var(--card);
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      padding: 8px 10px;
-      overflow-y: auto;
-      flex-shrink: 0;
-    }
-    #inputsJobsBox { max-height: 300px; }
-    #inputsLogBox { max-height: 350px; }
-    #inputsZipsBox { max-height: 170px; }
-
-    ::-webkit-scrollbar {
-      width: 4px;
-      height: 4px;
-    }
-
-    ::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    ::-webkit-scrollbar-thumb {
-      background-color: var(--border);
-      border-radius: 4px;
-    }
-
-    ::-webkit-scrollbar-thumb:hover {
-      background-color: var(--muted-foreground);
-    }
-
-    /* Notice banner */
-    .bg-notice {
-      background-color: var(--card);
-      border: 1px solid var(--border);
-      border-left: 3px solid var(--primary);
-      border-radius: 6px;
-      padding: 7px 10px;
-      font-size: 11px;
-      color: var(--muted-foreground);
-      line-height: 1.35;
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      box-shadow: var(--shadow-sm);
-      flex-shrink: 0;
-    }
-
-    .bg-notice svg {
-      flex-shrink: 0;
-      color: var(--primary);
-      margin-top: 1px;
-    }
-
-    .bg-notice strong {
-      color: var(--foreground);
-    }
-
-    /* Cards */
-    .card {
-      background-color: var(--card);
-      border-radius: var(--radius);
-      padding: 10px 12px;
-      border: 1px solid var(--border);
-      box-shadow: var(--shadow-sm);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-
-    .section-title {
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--foreground);
-      margin: 0;
-      letter-spacing: 0.02em;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .section-title svg {
-      color: var(--muted-foreground);
-      flex-shrink: 0;
-    }
-
-    /* Form groups & inputs */
-    .input-group {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      flex-shrink: 0;
-    }
-
-    .input-label-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-
-    .input-label-with-badge {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .kw-count-badge {
-      font-size: 9.5px;
-      font-weight: 600;
-      color: var(--muted-foreground);
-      background-color: var(--muted);
-      border: 1px solid var(--border);
-      padding: 1px 6px;
-      border-radius: 12px;
-      line-height: 1.25;
-      transition: all 0.15s ease;
-      user-select: none;
-    }
-
-    .kw-count-badge.has-keywords {
-      color: var(--primary);
-      background-color: rgba(37, 99, 235, 0.1);
-      border-color: rgba(37, 99, 235, 0.28);
-    }
-
-    .kw-toolbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-    }
-
-    .kw-action-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 3.5px;
-      font-size: 10px;
-      font-weight: 500;
-      padding: 2px 7px;
-      height: 21px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      background-color: var(--card);
-      color: var(--muted-foreground);
-      cursor: pointer;
-      user-select: none;
-      transition: all 0.15s ease;
-      font-family: inherit;
-      line-height: 1;
-    }
-
-    .kw-action-btn:hover {
-      color: var(--foreground);
-      background-color: var(--muted);
-      border-color: var(--muted-foreground);
-    }
-
-    .kw-action-btn svg {
-      flex-shrink: 0;
-    }
-
-    .kw-action-btn.kw-clear-btn:hover {
-      color: var(--destructive);
-      background-color: rgba(239, 68, 68, 0.12);
-      border-color: rgba(239, 68, 68, 0.35);
-    }
-
-    label {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--foreground);
-    }
-
-    .label-sub {
-      font-size: 10px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-    }
-
-    textarea,
-    input[type="text"],
-    input[type="number"] {
-      width: 100%;
-      padding: 7px 10px;
-      background-color: var(--background);
-      border: 1px solid var(--input);
-      border-radius: 6px;
-      color: var(--foreground);
-      font-size: 12px;
-      font-family: inherit;
-      outline: none;
-      box-sizing: border-box;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    textarea {
-      resize: vertical;
-      min-height: 58px;
-      max-height: 200px;
-      line-height: 1.4;
-    }
-
-    textarea:focus,
-    input[type="text"]:focus,
-    input[type="number"]:focus {
-      border-color: var(--ring);
-      box-shadow: 0 0 0 1px var(--ring);
-    }
-
-    textarea::placeholder,
-    input::placeholder {
-      color: var(--muted-foreground);
-      opacity: 0.7;
-    }
-
-    /* Filters grid */
-    .filters-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    /* Checkbox toggles */
-    .accuracy-toggles {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-
-    .toggle-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      cursor: pointer;
-      user-select: none;
-      font-size: 11.5px;
-      color: var(--muted-foreground);
-      padding: 3px 0;
-      transition: color 0.15s ease;
-    }
-
-    .toggle-row:hover {
-      color: var(--foreground);
-    }
-
-    .toggle-row input[type="checkbox"] {
-      width: 14px;
-      height: 14px;
-      cursor: pointer;
-      accent-color: var(--primary);
-      border-radius: 3px;
-      margin: 0;
-      flex-shrink: 0;
-    }
-
-    .toggle-row strong {
-      color: var(--foreground);
-      font-weight: 600;
-    }
-
-    /* Action buttons & footer area */
-    .actions-group {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      margin-top: auto;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-
-    .btn-container {
-      display: flex;
-      gap: 8px;
-    }
-
-    .btn {
-      height: 34px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 600;
-      font-family: inherit;
-      cursor: pointer;
-      transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      border: 1px solid transparent;
-      user-select: none;
-      outline: none;
-      padding: 0 12px;
-      flex: 1;
-    }
-
-    .btn svg {
-      flex-shrink: 0;
-    }
-
-    .btn-primary {
-      background-color: var(--primary);
-      color: var(--primary-foreground);
-      box-shadow: var(--shadow-sm);
-    }
-
-    .btn-primary:hover:not(:disabled) {
-      opacity: 0.9;
-    }
-
-    .btn-primary:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn-destructive {
-      background-color: var(--destructive);
-      color: var(--destructive-foreground);
-      box-shadow: var(--shadow-sm);
-      max-width: 90px;
-      display: none;
-    }
-
-    .btn-destructive:hover {
-      opacity: 0.9;
-    }
-
-    .btn-destructive:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn-outline {
-      background-color: var(--card);
-      border: 1px solid var(--border);
-      color: var(--foreground);
-      box-shadow: var(--shadow-sm);
-      padding: 8px 0;
-    }
-
-    .btn-outline:hover {
-      background-color: var(--muted);
-      border-color: var(--muted-foreground);
-    }
-
-    .btn-destructive-outline {
-      background-color: var(--card);
-      border: 1px solid rgba(239, 68, 68, 0.35);
-      color: var(--destructive);
-      box-shadow: var(--shadow-sm);
-      padding: 8px 0;
-    }
-
-    .btn-destructive-outline:hover {
-      background-color: var(--destructive);
-      color: var(--destructive-foreground);
-      border-color: var(--destructive);
-    }
-
-    #resultsActions {
-      display: flex;
-      gap: 6px;
-    }
-
-    #resultsActions .btn {
-      padding: 0 6px;
-      font-size: 11px;
-    }
-
-    /* Status bar & glowing pulse dot */
-    #status, #inputsStatus {
-      font-size: 11px;
-      color: var(--muted-foreground);
-      text-align: center;
-      min-height: 18px;
-      word-break: break-word;
-      font-weight: 500;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-    }
-
-    .pulse-dot {
-      display: inline-block;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #10b981;
-      flex-shrink: 0;
-      animation: pulseGlow 1.5s infinite;
-    }
-
-    @keyframes pulseGlow {
-      0% {
-        transform: scale(0.95);
-        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+  <!-- Tailwind CSS CDN with dark mode configured via class -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            border: 'hsl(var(--border))',
+            input: 'hsl(var(--input))',
+            ring: 'hsl(var(--ring))',
+            background: 'hsl(var(--background))',
+            foreground: 'hsl(var(--foreground))',
+            primary: { DEFAULT: 'hsl(var(--primary))', foreground: 'hsl(var(--primary-foreground))' },
+            secondary: { DEFAULT: 'hsl(var(--secondary))', foreground: 'hsl(var(--secondary-foreground))' },
+            muted: { DEFAULT: 'hsl(var(--muted))', foreground: 'hsl(var(--muted-foreground))' },
+            accent: { DEFAULT: 'hsl(var(--accent))', foreground: 'hsl(var(--accent-foreground))' },
+            destructive: { DEFAULT: 'hsl(var(--destructive))', foreground: 'hsl(var(--destructive-foreground))' },
+            card: { DEFAULT: 'hsl(var(--card))', foreground: 'hsl(var(--card-foreground))' }
+          }
+        }
       }
+    };
+  </script>
 
-      70% {
-        transform: scale(1.1);
-        box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
-      }
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
-      100% {
-        transform: scale(0.95);
-        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-      }
-    }
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
 
-    /* Results live view */
-    .results-container {
-      background-color: var(--card);
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      padding: 8px 10px;
-      max-height: 350px;
-      overflow-y: auto;
-      font-size: 11px;
-      line-height: 1.4;
-      display: none;
-      flex-shrink: 0;
-    }
-
-    .result-keyword-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 5px;
-      padding-bottom: 3px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .result-keyword-title {
-      font-weight: 600;
-      color: var(--foreground);
-      font-size: 11.5px;
-    }
-
-    .copy-keyword-btn,
-    .remove-keyword-btn {
-      width: 22px;
-      height: 22px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      background-color: var(--card);
-      color: var(--muted-foreground);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      padding: 0;
-      transition: all 0.15s ease;
-      flex-shrink: 0;
-    }
-
-    .copy-keyword-btn:hover {
-      color: var(--foreground);
-      background-color: var(--muted);
-      border-color: var(--muted-foreground);
-    }
-
-    .remove-keyword-btn:hover {
-      color: var(--destructive);
-      background-color: rgba(239, 68, 68, 0.12);
-      border-color: rgba(239, 68, 68, 0.4);
-    }
-
-    .inputs-list-head-right {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .inputs-clear-all-btn {
-      height: 22px;
-      padding: 0 8px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      background-color: var(--card);
-      color: var(--muted-foreground);
-      font-size: 11px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      transition: all 0.15s ease;
-      flex-shrink: 0;
-    }
-
-    .inputs-clear-all-btn:hover {
-      color: var(--destructive);
-      background-color: rgba(239, 68, 68, 0.12);
-      border-color: rgba(239, 68, 68, 0.4);
-    }
-
-    .remove-asin-btn {
-      width: 17.6px;
-      height: 17.6px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
-      background-color: var(--muted);
-      color: var(--muted-foreground);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      padding: 0;
-      transition: all 0.15s ease;
-      flex-shrink: 0;
-    }
-
-    .remove-asin-btn:hover {
-      color: var(--destructive);
-      background-color: rgba(239, 68, 68, 0.12);
-      border-color: rgba(239, 68, 68, 0.4);
-    }
-
-    .result-item {
-      padding: 6px 0;
-      border-bottom: 1px dashed var(--border);
-    }
-
-    .result-item:last-child {
-      border-bottom: none;
-    }
-
-    .asin-badge {
-      display: inline-block;
-      font-family: monospace;
-      font-weight: 700;
-      background-color: var(--secondary);
-      border: 1px solid var(--border);
-      padding: 1px 5px;
-      border-radius: 4px;
-      color: var(--foreground);
-      font-size: 10px;
-    }
-
-    .sales-badge {
-      display: inline-block;
-      font-weight: 600;
-      color: #f59e0b;
-      background-color: rgba(245, 158, 11, 0.12);
-      border: 1px solid rgba(245, 158, 11, 0.3);
-      padding: 1px 5px;
-      border-radius: 4px;
-      font-size: 10px;
-    }
-
-    .verify-badge {
-      display: inline-block;
-      font-weight: 700;
-      padding: 1px 5px;
-      border-radius: 4px;
-      font-size: 10px;
-      border: 1px solid var(--border);
-    }
-
-    .verify-ok {
-      color: #16a34a;
-      background-color: rgba(22, 163, 74, 0.12);
-      border-color: rgba(22, 163, 74, 0.35);
-    }
-
-    .verify-mismatch,
-    .verify-not_found,
-    .verify-blocked {
-      color: #dc2626;
-      background-color: rgba(220, 38, 38, 0.12);
-      border-color: rgba(220, 38, 38, 0.35);
-    }
-
-    .verify-unavailable {
-      color: #d97706;
-      background-color: rgba(217, 119, 6, 0.12);
-      border-color: rgba(217, 119, 6, 0.35);
-    }
-
-    .empty-group-note {
-      font-size: 11px;
-      line-height: 1.45;
-      color: #d97706;
-      background-color: rgba(217, 119, 6, 0.1);
-      border: 1px solid rgba(217, 119, 6, 0.35);
-      border-radius: 6px;
-      padding: 6px 8px;
-      margin-bottom: 8px;
-    }
-
-    .duplicate-banner {
-      display: none;
-      font-size: 11px;
-      line-height: 1.45;
-      color: #d97706;
-      background-color: rgba(217, 119, 6, 0.1);
-      border: 1px solid rgba(217, 119, 6, 0.35);
-      border-radius: 6px;
-      padding: 6px 8px;
-      margin-bottom: 8px;
-    }
-
-    .asin-badge-link {
-      text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-      cursor: pointer;
-    }
-
-    .asin-badge-link .asin-badge {
-      transition: all 0.15s ease;
-    }
-
-    .asin-badge-link:hover .asin-badge {
-      border-color: var(--primary);
-      color: var(--primary);
-      background-color: var(--muted);
-    }
-
-    .result-title-link {
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--foreground);
-      line-height: 1.35;
-      text-decoration: none;
-      display: inline;
-      cursor: pointer;
-      transition: color 0.15s ease;
-    }
-
-    .result-title-link:hover {
-      color: var(--primary);
-      text-decoration: underline;
-    }
-
-    .product-view-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      font-size: 10px;
-      font-weight: 500;
-      color: var(--primary);
-      background-color: var(--muted);
-      border: 1px solid var(--border);
-      padding: 1px 6px;
-      border-radius: 4px;
-      text-decoration: none;
-      cursor: pointer;
-      flex-shrink: 0;
-      transition: all 0.15s ease;
-    }
-
-    .product-view-btn:hover {
-      background-color: var(--primary);
-      color: var(--primary-foreground);
-      border-color: var(--primary);
-    }
-
-    .product-view-btn svg {
-      flex-shrink: 0;
-    }
-
-    /* Amazon block page box — an extension-style card below the results */
-    #blockBox {
-      display: none;
-      background-color: var(--card);
-      border: 1px solid rgba(239, 68, 68, 0.45);
-      border-left: 3px solid var(--destructive);
-      border-radius: var(--radius);
-      padding: 10px 12px;
-      font-size: 11px;
-      line-height: 1.45;
-      color: var(--muted-foreground);
-      white-space: pre-wrap;
-      word-break: break-word;
-      box-shadow: var(--shadow-sm);
-      flex-shrink: 0;
-    }
-
-    #blockBox strong {
-      color: var(--destructive);
-    }
-
-    /* Toast notification */
-    .toast {
-      position: fixed;
-      bottom: 52px;
-      left: 50%;
-      transform: translateX(-50%) translateY(20px);
-      background-color: var(--card);
-      color: var(--card-foreground);
-      border: 1px solid var(--border);
-      padding: 7px 14px;
-      border-radius: 8px;
-      font-size: 11.5px;
-      font-weight: 500;
-      opacity: 0;
-      visibility: hidden;
-      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-      z-index: 1000;
-      box-shadow: var(--shadow-lg);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      white-space: nowrap;
-      pointer-events: none;
-    }
-
-    .toast.show {
-      opacity: 1;
-      visibility: visible;
-      transform: translateX(-50%) translateY(0);
-    }
-
-    .toast-icon {
-      color: #10b981;
-      flex-shrink: 0;
-    }
-  
-    /* Video Inputs tab */
-    .tab-bar { display: flex; gap: 6px; padding: 8px 14px 0; }
-    .tab-btn { flex: 1; padding: 8px 10px; border: 1px solid var(--border);
-      border-radius: 8px 8px 0 0; background: var(--muted); color: var(--muted-foreground);
-      font-size: 12px; font-weight: 600; cursor: pointer; }
-    .tab-btn.active { background: var(--card); color: var(--foreground);
-      border-bottom-color: var(--card); }
-    .inputs-job { border: 1px solid var(--border); border-radius: 8px;
-      padding: 8px 10px; margin-bottom: 8px; background: var(--card); }
-    .inputs-job-head { display: flex; justify-content: space-between;
-      align-items: center; margin-bottom: 6px; }
-    .inputs-job-title { font-size: 12px; font-weight: 700; }
-    .inputs-asin-row { display: flex; flex-wrap: wrap; gap: 6px 12px; }
-    .inputs-asin-row label { font-size: 11px; display: inline-flex;
-      align-items: center; gap: 4px; cursor: pointer; }
-    .inputs-progress-row { font-size: 11px; padding: 5px 8px;
-      border: 1px solid var(--border); border-radius: 6px; margin-bottom: 5px;
-      background: var(--card); }
-    .inputs-zip-row { font-size: 12px; padding: 6px 8px; margin-bottom: 5px;
-      border: 1px solid var(--border); border-radius: 6px; background: var(--card);
-      display: flex; justify-content: space-between; align-items: center; }
-    .inputs-row-flex { display: flex; gap: 6px; align-items: stretch; }
-    .inputs-row-flex select, .inputs-row-flex input { flex: 1; min-width: 0; }
-
-    /* shadcn/ui-style select (Video Inputs keyword picker) */
-    .shadcn-select {
-      appearance: none;
-      -webkit-appearance: none;
-      width: 100%;
-      height: 34px;
-      padding: 7px 32px 7px 10px;
-      background-color: var(--background);
-      background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-      background-repeat: no-repeat;
-      background-position: right 10px center;
-      border: 1px solid var(--input);
-      border-radius: 6px;
-      color: var(--foreground);
-      font-size: 12px;
-      font-family: inherit;
-      outline: none;
-      box-sizing: border-box;
-      cursor: pointer;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-    .shadcn-select:focus {
-      border-color: var(--ring);
-      box-shadow: 0 0 0 1px var(--ring);
-    }
-    .shadcn-select:disabled { opacity: 0.5; cursor: not-allowed; }
-    .inputs-zip-actions { display: inline-flex; align-items: center; gap: 6px; }
-
-    .drive-project-row { display: flex; justify-content: space-between;
-      align-items: center; gap: 6px; font-size: 11px; padding: 5px 8px;
-      border: 1px solid var(--border); border-radius: 6px; margin-bottom: 5px;
-      background: var(--card); }
-    .drive-upload-progress { font-size: 10.5px; color: var(--muted-foreground); }
-  </style>
+  <!-- Custom shadcn/ui Stylesheet -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles/style.css') }}?v=1.4">
 </head>
 
-<body class="dark">
-  <div class="container">
-    <!-- Header with Branding, Tab Mode & Theme Toggle -->
-    <header class="app-header">
-      <div class="brand">
-        <div class="brand-icon">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
-            <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
-            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
-          </svg>
-        </div>
-        <div class="brand-text">
-          <div class="brand-title-row">
-            <h1 class="brand-title">Amazon ASIN Scraper Software</h1>
-            <span class="version-badge">v1.4 Pro</span>
+<body class="dark min-h-screen bg-background text-foreground flex flex-col justify-between">
+  <div class="w-full flex-1 flex flex-col">
+
+    <!-- Sticky Glassmorphic Navigation Bar (Matching Amazon Tube Pro & Ez Writer) -->
+    <header class="sticky top-0 z-50 w-full border-b border-border/60 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <!-- Brand -->
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shadow-sm shrink-0">
+            <i data-lucide="database" class="w-5 h-5"></i>
           </div>
-          <span class="brand-subtitle">Smart Keyword &amp; ASIN Harvester</span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-base tracking-tight truncate">Amazon ASIN Scraper</span>
+              <span class="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-secondary text-secondary-foreground border border-border">v1.4 Pro</span>
+            </div>
+            <p class="text-xs text-muted-foreground hidden sm:block truncate">Smart Keyword &amp; ASIN Harvester</p>
+          </div>
+        </div>
+
+        <!-- Desktop Navigation Tabs -->
+        <nav class="hidden md:flex nav-tabs-list">
+          <button type="button" id="tabScraperBtn" class="nav-tab active">
+            <i data-lucide="search" class="w-3.5 h-3.5"></i>
+            <span>Scraper</span>
+          </button>
+          <button type="button" id="tabInputsBtn" class="nav-tab">
+            <i data-lucide="package" class="w-3.5 h-3.5"></i>
+            <span>Video Inputs</span>
+            <span id="navInputsCount" class="px-1.5 py-0.5 rounded bg-muted text-[10px] font-mono border border-border hidden">0</span>
+          </button>
+          <button type="button" id="tabAutoCollectBtn" class="nav-tab">
+            <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i>
+            <span>Auto Collect &amp; Drive</span>
+          </button>
+        </nav>
+
+        <!-- Right Controls -->
+        <div class="flex items-center gap-2">
+          <button type="button" id="openTabBtn" class="shadcn-btn shadcn-btn-outline btn-hover-copy h-9 w-9 p-0" title="Open in new tab">
+            <i data-lucide="external-link" class="w-4 h-4"></i>
+          </button>
+          <button type="button" onclick="window.location.reload()" class="shadcn-btn shadcn-btn-outline btn-hover-refresh h-9 w-9 p-0" title="Reload Page">
+            <i data-lucide="rotate-cw" class="w-4 h-4"></i>
+          </button>
+
+          <!-- Theme Dropdown (Light / Dark / System) -->
+          <div class="relative inline-block text-left">
+            <button type="button" id="theme-toggle-btn" class="shadcn-btn shadcn-btn-outline h-9 w-9 p-0" title="Theme Mode (Light / Dark / System)">
+              <i data-lucide="sun" id="theme-sun-icon" class="w-4 h-4 hidden"></i>
+              <i data-lucide="moon" id="theme-moon-icon" class="w-4 h-4 hidden"></i>
+              <i data-lucide="laptop" id="theme-system-icon" class="w-4 h-4 hidden"></i>
+            </button>
+            <div id="theme-menu" class="hidden absolute right-0 mt-1.5 w-36 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-xl z-[100]">
+              <button type="button" onclick="setAppTheme('light')" data-theme-opt="light" class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
+                <i data-lucide="sun" class="w-3.5 h-3.5 text-amber-500 shrink-0"></i>
+                <span>Light</span>
+                <i data-lucide="check" class="theme-check-icon ml-auto w-3.5 h-3.5 hidden shrink-0"></i>
+              </button>
+              <button type="button" onclick="setAppTheme('dark')" data-theme-opt="dark" class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
+                <i data-lucide="moon" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i>
+                <span>Dark</span>
+                <i data-lucide="check" class="theme-check-icon ml-auto w-3.5 h-3.5 hidden shrink-0"></i>
+              </button>
+              <button type="button" onclick="setAppTheme('system')" data-theme-opt="system" class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
+                <i data-lucide="laptop" class="w-3.5 h-3.5 text-muted-foreground shrink-0"></i>
+                <span>System</span>
+                <i data-lucide="check" class="theme-check-icon ml-auto w-3.5 h-3.5 hidden shrink-0"></i>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div class="header-actions">
-        <button id="openTabBtn" class="icon-btn" title="Open in permanent tab">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-            <polyline points="15 3 21 3 21 9"></polyline>
-            <line x1="10" y1="14" x2="21" y2="3"></line>
-          </svg>
-        </button>
-        <button id="theme-toggle-btn" class="icon-btn" title="Toggle Light/Dark Theme">
-          <svg id="theme-sun-icon" class="theme-icon" width="13" height="13" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="5"></circle>
-            <line x1="12" y1="1" x2="12" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="23"></line>
-            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-            <line x1="1" y1="12" x2="3" y2="12"></line>
-            <line x1="21" y1="12" x2="23" y2="12"></line>
-            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-          </svg>
-          <svg id="theme-moon-icon" class="theme-icon hidden" width="13" height="13" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-          </svg>
-        </button>
+      <!-- Mobile Tabs -->
+      <div class="flex md:hidden border-t border-border px-4 py-2 gap-1.5 bg-card/50">
+        <button type="button" id="mobScraperBtn" class="flex-1 nav-tab active">Scraper</button>
+        <button type="button" id="mobInputsBtn" class="flex-1 nav-tab">Video Inputs</button>
+        <button type="button" id="mobAutoCollectBtn" class="flex-1 nav-tab">Auto &amp; Drive</button>
       </div>
     </header>
 
-    <!-- Main tabs: Scraper / Video Inputs -->
-    <div class="tab-bar">
-      <button type="button" class="tab-btn active" id="tabScraperBtn">Scraper</button>
-      <button type="button" class="tab-btn" id="tabInputsBtn">Video Inputs</button>
-    </div>
+    <!-- Main Dashboard Container -->
+    <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
 
-    <div id="scraperPane">
-    <!-- Scrollable Configuration Area -->
-    <div class="scroll-content">
-      <!-- Background Status Notice -->
-      <!-- <div class="bg-notice">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-          stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-        </svg>
-        <span><strong>Background Mode:</strong> Scraping runs in a background thread. You can safely switch tabs or
-          close this page anytime.</span>
-      </div> -->
-
-      <!-- Keywords Input -->
-      <div class="input-group">
-        <div class="input-label-row">
-          <div class="input-label-with-badge">
-            <label for="keyword">Search Keywords</label>
-            <span class="kw-count-badge" id="kwCountBadge">0 Keywords</span>
+      <!-- Top 4-Card Live Status & Metrics Strip -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div class="shadcn-card p-4 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Scraper Engine</p>
+            <div class="flex items-center gap-2 mt-1">
+              <span class="relative flex h-2 w-2 shrink-0">
+                <span id="kpiStatusPing" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span id="kpiStatusDot" class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </span>
+              <span id="kpiStatusText" class="text-xs sm:text-sm font-semibold text-foreground truncate">Ready to scan...</span>
+            </div>
           </div>
-          <div class="kw-toolbar-actions">
-            <button type="button" class="kw-action-btn" id="copyKwBtn" title="Copy Keywords">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-              </svg>
-              <span>Copy</span>
+          <div class="h-9 w-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 shrink-0">
+            <i data-lucide="activity" class="w-4 h-4"></i>
+          </div>
+        </div>
+
+        <div class="shadcn-card p-4 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Harvested ASINs</p>
+            <p id="kpiResultsCount" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">0 ASINs &bull; 0 keywords</p>
+          </div>
+          <div class="h-9 w-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-500 shrink-0">
+            <i data-lucide="barcode" class="w-4 h-4"></i>
+          </div>
+        </div>
+
+        <div class="shadcn-card p-4 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Target Location</p>
+            <p id="kpiLocationText" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">US &bull; NY 10001</p>
+          </div>
+          <div class="h-9 w-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500 shrink-0">
+            <i data-lucide="map-pin" class="w-4 h-4"></i>
+          </div>
+        </div>
+
+        <div class="shadcn-card p-4 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Auto Collect &amp; Drive</p>
+            <p id="kpiAutoCollectText" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">Checking...</p>
+          </div>
+          <div class="h-9 w-9 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-500 shrink-0">
+            <i data-lucide="clock" class="w-4 h-4"></i>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================================================================
+           TAB 1: SCRAPER PANE
+           ================================================================ -->
+      <div id="scraperPane" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left Column: Keywords, Accuracy & Filters (5 cols) -->
+        <div class="lg:col-span-5 space-y-6">
+
+          <!-- Keywords Card -->
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-border">
+              <div class="flex items-center gap-2.5">
+                <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                  <i data-lucide="list-ordered" class="w-4 h-4 text-primary"></i>
+                </div>
+                <div>
+                  <h2 class="text-sm font-semibold tracking-tight">Search Keywords</h2>
+                  <p class="text-[11px] text-muted-foreground">One per line or comma-separated</p>
+                </div>
+              </div>
+              <span class="kw-count-badge" id="kwCountBadge">0 Keywords</span>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex items-center justify-end gap-1.5">
+                <button type="button" id="copyKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" title="Copy Keywords">
+                  <i data-lucide="copy" class="w-3 h-3"></i>
+                  <span>Copy</span>
+                </button>
+                <button type="button" id="pasteKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" title="Paste Keywords">
+                  <i data-lucide="clipboard-paste" class="w-3 h-3"></i>
+                  <span>Paste</span>
+                </button>
+                <button type="button" id="clearKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" title="Clear Keywords">
+                  <i data-lucide="trash-2" class="w-3 h-3"></i>
+                  <span>Clear</span>
+                </button>
+              </div>
+              <textarea id="keyword" rows="4" class="shadcn-textarea p-3 font-mono"
+                placeholder="e.g. walking shoes for men&#10;running shoes for women">{{ settings.keyword }}</textarea>
+            </div>
+
+            <div class="flex items-center justify-between gap-4 pt-1">
+              <div>
+                <label for="count" class="text-xs font-semibold block">ASINs to gather per keyword</label>
+                <span class="text-[11px] text-muted-foreground">Top ranked items (1–100)</span>
+              </div>
+              <input type="number" id="count" value="{{ settings.count }}" min="1" max="100"
+                class="shadcn-input w-24 h-9 px-3 font-mono text-center font-semibold">
+            </div>
+          </div>
+
+          <!-- Accuracy & Relevance Controls Card -->
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="target" class="w-4 h-4 text-primary"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Accuracy &amp; Relevance Controls</h2>
+                <p class="text-[11px] text-muted-foreground">Smart filtering &amp; browser behavior</p>
+              </div>
+            </div>
+
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Ensures product title contains required activity/type">
+                <div>
+                  <span class="text-xs font-semibold block">Strict Keyword Relevance</span>
+                  <span class="text-[11px] text-muted-foreground">Requires activity/type match (e.g. "walking")</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="strictRelevance" data-checked="{{ 'true' if settings.strictRelevance else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Ensures gender matches Men / Women strictly">
+                <div>
+                  <span class="text-xs font-semibold block">Strict Gender Match</span>
+                  <span class="text-[11px] text-muted-foreground">Separates Men vs Women strictly</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="strictGender" data-checked="{{ 'true' if settings.strictGender else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Auto-blocks insoles, laces, socks, cases, etc.">
+                <div>
+                  <span class="text-xs font-semibold block">Exclude Accessories</span>
+                  <span class="text-[11px] text-muted-foreground">Blocks insoles, laces, cases, parts</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="excludeAccessories" data-checked="{{ 'true' if settings.excludeAccessories else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Excludes sponsored paid ad results from Amazon">
+                <div>
+                  <span class="text-xs font-semibold block">Exclude Sponsored Ads</span>
+                  <span class="text-[11px] text-muted-foreground">Skip paid sponsored listings</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="excludeSponsored" data-checked="{{ 'true' if settings.excludeSponsored else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Kitchen material / type / size matching: rejects wrong-material, wrong-type, wrong-size and part-only results for kitchen keywords">
+                <div>
+                  <span class="text-xs font-semibold block">Kitchen Relevance</span>
+                  <span class="text-[11px] text-muted-foreground">Material, type &amp; size matching</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="kitchenRelevance" data-checked="{{ 'true' if settings.kitchenRelevance else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border bg-muted/20"
+                  title="Opens a visible Chromium window so you can watch the Amazon pages load, scroll and switch pages while collecting and verifying.">
+                  <span class="text-xs font-medium">Show Browser</span>
+                  <label class="switch">
+                    <input type="checkbox" id="showBrowser" data-checked="{{ 'true' if settings.showBrowser else 'false' }}">
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border bg-muted/20"
+                  title="Sets the Amazon delivery location to New York 10001 (US prices, stock and search results).">
+                  <span class="text-xs font-medium">US (10001)</span>
+                  <label class="switch">
+                    <input type="checkbox" id="usLocation" data-checked="{{ 'true' if settings.usLocation else 'false' }}">
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-1">
+              <label for="negativeKeywords" class="block text-[11px] font-medium text-muted-foreground mb-1.5">Custom Negative Words (comma-separated)</label>
+              <input type="text" id="negativeKeywords" value="{{ settings.negativeKeywords }}"
+                class="shadcn-input h-9 px-3" placeholder="e.g. insole, lace, trekking, running">
+            </div>
+          </div>
+
+          <!-- Minimum Metrics Filters Card -->
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="sliders-horizontal" class="w-4 h-4 text-primary"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Minimum Metrics Filters</h2>
+                <p class="text-[11px] text-muted-foreground">Quality thresholds for harvested products</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <label for="minRating" class="block text-[11px] text-muted-foreground mb-1">Min Rating (0–5)</label>
+                <input type="number" id="minRating" value="{{ settings.minRating }}" step="0.1" min="0" max="5"
+                  class="shadcn-input h-9 px-2.5 font-mono">
+              </div>
+              <div>
+                <label for="minReviews" class="block text-[11px] text-muted-foreground mb-1">Min Reviews</label>
+                <input type="number" id="minReviews" value="{{ settings.minReviews }}" min="0"
+                  class="shadcn-input h-9 px-2.5 font-mono">
+              </div>
+              <div>
+                <label for="minSales" class="block text-[11px] text-muted-foreground mb-1">Min Sales (Mo)</label>
+                <input type="number" id="minSales" value="{{ settings.minSales }}" min="0"
+                  class="shadcn-input h-9 px-2.5 font-mono">
+              </div>
+              <div>
+                <label for="minPrice" class="block text-[11px] text-muted-foreground mb-1">Min Price ($)</label>
+                <input type="number" id="minPrice" value="{{ settings.minPrice }}" min="0" step="0.5"
+                  class="shadcn-input h-9 px-2.5 font-mono">
+              </div>
+              <div class="col-span-1 sm:col-span-2">
+                <label for="maxPrice" class="block text-[11px] text-muted-foreground mb-1">Max Price ($ — 0 for any)</label>
+                <input type="number" id="maxPrice" value="{{ settings.maxPrice }}" min="0" step="0.5"
+                  class="shadcn-input h-9 px-2.5 font-mono">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Actions, Live Status & Results (7 cols) -->
+        <div class="lg:col-span-7 space-y-6">
+
+          <!-- Action Control Card -->
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <button id="collectBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold shadow-sm">
+                <i data-lucide="play" class="w-4 h-4 fill-current"></i>
+                <span>Start Collecting</span>
+              </button>
+              <button id="stopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" style="display: none;">
+                <i data-lucide="square" class="w-4 h-4 fill-current"></i>
+                <span>Stop</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border" id="resultsActions" style="display: none;">
+              <button type="button" id="verifyBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify" title="Open each ASIN's Amazon dp page and check the live title and stock">
+                <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                <span>Verify ASINs</span>
+              </button>
+              <button type="button" id="copyAsinsBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-copy" title="Copy Keywords & ASINs (comma separated)">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                <span>Copy ASINs</span>
+              </button>
+              <button type="button" id="downloadCsvBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-download" title="Download CSV File">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                <span>Download CSV</span>
+              </button>
+              <button type="button" id="clearAllBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" title="Clear all collected ASINs">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                <span>Clear All</span>
+              </button>
+            </div>
+
+            <!-- Live Status Bar -->
+            <div id="status" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
+              <span class="pulse-dot"></span>
+              <span>Ready to scan...</span>
+            </div>
+          </div>
+
+          <!-- Duplicate ASIN Warning -->
+          <div id="duplicateBox" class="duplicate-banner"></div>
+
+          <!-- Live Harvested Results Card -->
+          <div class="shadcn-card overflow-hidden">
+            <div class="p-4 border-b border-border flex items-center justify-between bg-muted/30">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="sparkles" class="w-4 h-4 text-amber-500"></i>
+                <h2 class="text-sm font-semibold tracking-tight">Live Harvested Results</h2>
+              </div>
+              <span id="resultsHeaderBadge" class="kw-count-badge">0 ASINs</span>
+            </div>
+
+            <div class="p-4">
+              <div id="resultsEmptyState" class="py-10 text-center space-y-2">
+                <div class="h-10 w-10 mx-auto rounded-lg bg-muted border border-border flex items-center justify-center text-muted-foreground">
+                  <i data-lucide="search" class="w-5 h-5"></i>
+                </div>
+                <p class="text-xs font-medium text-foreground">No harvested ASINs yet</p>
+                <p class="text-[11px] text-muted-foreground">Enter keywords on the left and click <strong>Start Collecting</strong> to harvest top-ranked ASINs.</p>
+              </div>
+              <div id="results" class="results-container max-h-[560px] overflow-y-auto pr-1" style="display: none;"></div>
+            </div>
+          </div>
+
+          <!-- Amazon Block Page -->
+          <div id="blockBox"></div>
+        </div>
+      </div><!-- /scraperPane -->
+
+      <!-- ================================================================
+           TAB 2: VIDEO INPUTS PANE
+           ================================================================ -->
+      <div id="inputsPane" class="grid grid-cols-1 lg:grid-cols-12 gap-6" style="display: none;">
+        <!-- Left Column: Pick Keywords, Selected Jobs & Manual Add (6 cols) -->
+        <div class="lg:col-span-6 space-y-6">
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="list-plus" class="w-4 h-4 text-primary"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Keyword from Results</h2>
+                <p class="text-[11px] text-muted-foreground">Pick a scraped keyword — its ASINs come with it (first 5 ticked).</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="flex-1 min-w-0">
+                <select id="inputsKeywordSelect" class="shadcn-select" data-shadcn="true"></select>
+              </div>
+              <button type="button" class="shadcn-btn shadcn-btn-outline btn-hover-add h-9 px-3 shrink-0" id="inputsAddKeywordBtn">Add</button>
+              <button type="button" class="shadcn-btn shadcn-btn-secondary h-9 px-3 shrink-0" id="inputsSelectAllBtn" title="Select every keyword and ASIN from results">Select All</button>
+            </div>
+          </div>
+
+          <!-- Selected Keywords -->
+          <div class="shadcn-card p-5 space-y-4 inputs-list-wrap" id="inputsJobsWrap" style="display: none;">
+            <div class="flex items-center justify-between pb-3 border-b border-border">
+              <div class="flex items-center gap-2.5">
+                <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                  <i data-lucide="check-square" class="w-4 h-4 text-primary"></i>
+                </div>
+                <h2 class="text-sm font-semibold tracking-tight">Selected Keywords</h2>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="inputsClearAllBtn" title="Remove every selected keyword with one click">Clear all</button>
+              </div>
+            </div>
+            <div class="max-h-[340px] overflow-y-auto pr-1" id="inputsJobsBox">
+              <div id="inputsJobs"></div>
+            </div>
+          </div>
+
+          <!-- Manual Keyword + ASINs -->
+          <div class="shadcn-card p-5 space-y-3">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="edit-3" class="w-4 h-4 text-primary"></i>
+              </div>
+              <h2 class="text-sm font-semibold tracking-tight">Manual Keyword + ASINs</h2>
+            </div>
+            <input type="text" id="manualKeyword" class="shadcn-input h-9 px-3" placeholder="Keyword, e.g. Air Fryer Paper Liners">
+            <textarea id="manualAsins" rows="3" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated"></textarea>
+            <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" id="inputsAddManualBtn">Add Manual</button>
+          </div>
+        </div>
+
+        <!-- Right Column: Verification Gate, Download Actions, Logs & Zip Files (6 cols) -->
+        <div class="lg:col-span-6 space-y-6">
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="shield-check" class="w-4 h-4 text-emerald-500"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Verification Gate &amp; Export</h2>
+                <p class="text-[11px] text-muted-foreground">Live Amazon dp page check before zipping</p>
+              </div>
+            </div>
+
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Before downloading, each ASIN's dp page is checked live (title match + stock). Mismatched, unavailable or dead ASINs are excluded from the zip and reported in the log and notes.txt.">
+                <div>
+                  <span class="text-xs font-semibold block">Verify ASINs before download (dp gate)</span>
+                  <span class="text-[11px] text-muted-foreground">Checks live title match &amp; stock</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="verifyGate" data-checked="{{ 'true' if settings.verifyGate else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Download ASINs even when the Verify gate flags them. They stay in the zip, with the gate verdict recorded in notes.txt and products.json.">
+                <div>
+                  <span class="text-xs font-semibold block">Include ASINs that fail the gate</span>
+                  <span class="text-[11px] text-muted-foreground">Keep in zip with verdict noted</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="verifyGateOverride" data-checked="{{ 'true' if settings.verifyGateOverride else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2.5 pt-2">
+              <button id="inputsDownloadBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>Download Video Inputs</span>
+              </button>
+              <button id="inputsStopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" disabled style="display: none;">
+                <i data-lucide="square" class="w-4 h-4 fill-current"></i>
+                <span>Stop</span>
+              </button>
+            </div>
+
+            <div id="inputsFilesActions" class="pt-1" style="display: none;">
+              <button type="button" id="clearInputsFilesBtn" class="w-full shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" title="Delete all Video Inputs files (zips and folders)">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                <span>Clear All Files</span>
+              </button>
+            </div>
+
+            <div id="inputsStatus" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
+              <span class="pulse-dot"></span>
+              <span>Pick keyword(s), then download.</span>
+            </div>
+          </div>
+
+          <!-- Download Log -->
+          <div class="shadcn-card p-5 space-y-3 inputs-list-wrap" id="inputsLogWrap" style="display: none;">
+            <div class="flex items-center justify-between pb-3 border-b border-border">
+              <div class="flex items-center gap-2.5">
+                <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                  <i data-lucide="terminal" class="w-4 h-4 text-primary"></i>
+                </div>
+                <h2 class="text-sm font-semibold tracking-tight">Download Log</h2>
+              </div>
+              <span class="kw-count-badge" id="inputsLogCount">0 ASINs</span>
+            </div>
+            <div class="max-h-60 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border" id="inputsLogBox">
+              <div id="inputsProgress"></div>
+            </div>
+          </div>
+
+          <!-- Generated Zip Files -->
+          <div class="shadcn-card p-5 space-y-3 inputs-list-wrap" id="inputsZipsWrap" style="display: none;">
+            <div class="flex items-center justify-between pb-3 border-b border-border">
+              <div class="flex items-center gap-2.5">
+                <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                  <i data-lucide="file-archive" class="w-4 h-4 text-primary"></i>
+                </div>
+                <h2 class="text-sm font-semibold tracking-tight">Zip Files</h2>
+              </div>
+              <span class="kw-count-badge" id="inputsZipsCount">0 Files</span>
+            </div>
+            <div class="max-h-72 overflow-y-auto pr-1" id="inputsZipsBox">
+              <div id="inputsZips"></div>
+            </div>
+          </div>
+        </div>
+      </div><!-- /inputsPane -->
+
+      <!-- ================================================================
+           TAB 3: AUTO COLLECT & GOOGLE DRIVE PANE
+           ================================================================ -->
+      <div id="autoCollectPane" class="grid grid-cols-1 lg:grid-cols-12 gap-6" style="display: none;">
+        <!-- Left Column: Auto Collect Channels & Scheduler (6 cols) -->
+        <div class="lg:col-span-6 space-y-6">
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="bot" class="w-4 h-4 text-primary"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Auto Collect</h2>
+                <p class="text-[11px] text-muted-foreground leading-relaxed">Reads each channel's keyword queue from its Drive "Collect Queue" folder, collects 5 gate-verified ASINs per keyword (replacing failed ASINs automatically), downloads the Video Inputs zip and uploads it to that channel's Drive folder. A report JSON lands back in the queue folder after every run.</p>
+              </div>
+            </div>
+
+            <!-- Auto Collect Channels -->
+            <div id="autoCollectChannels" class="space-y-2"></div>
+
+            <!-- Schedule Controls -->
+            <div class="space-y-3 pt-2 border-t border-border">
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="Start an Auto Collect run automatically every night at the set time (PC local time)">
+                <div>
+                  <span class="text-xs font-semibold block">Run automatically every night</span>
+                  <span class="text-[11px] text-muted-foreground">PC local time schedule</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="autoCollectScheduleEnabled" data-checked="{{ 'true' if settings.autoCollectSchedule.enabled else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="autoCollectScheduleTime" class="block text-[11px] text-muted-foreground mb-1">Nightly run time (PC local time)</label>
+                  <input type="time" id="autoCollectScheduleTime" value="{{ settings.autoCollectSchedule.time }}"
+                    class="shadcn-input h-9 px-3 font-mono">
+                </div>
+                <div>
+                  <label for="autoCollectMaxKeywords" class="block text-[11px] text-muted-foreground mb-1">Max keywords per run</label>
+                  <input type="number" id="autoCollectMaxKeywords" min="1" max="100" value="{{ settings.autoCollectMaxKeywords }}"
+                    class="shadcn-input h-9 px-3 font-mono">
+                </div>
+              </div>
+              <span class="label-sub">The PC wake time is set separately by install-autostart.bat — if you change this run time, re-run it with a wake time 5 minutes earlier (e.g. run 21:30 &rarr; install-autostart.bat 21:25).</span>
+
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+                title="If the PC or app was off at run time, run once shortly after the app starts">
+                <div>
+                  <span class="text-xs font-semibold block">Catch up on start if the run was missed</span>
+                  <span class="text-[11px] text-muted-foreground">Runs once after startup if PC was off</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="autoCollectScheduleCatchUp" data-checked="{{ 'true' if settings.autoCollectSchedule.catch_up else 'false' }}">
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div id="autoCollectScheduleStatus" class="label-sub font-mono"></div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2 pt-2">
+              <button type="button" class="flex-1 shadcn-btn shadcn-btn-primary h-9 font-semibold" id="autoCollectRunBtn">
+                <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
+                <span>Run Auto Collect Now</span>
+              </button>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-refresh h-9" id="autoCollectRefreshBtn">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span>Refresh Queues</span>
+              </button>
+            </div>
+            <div id="autoCollectStatus" class="label-sub"></div>
+          </div>
+        </div>
+
+        <!-- Right Column: Google Drive Upload & Projects (6 cols) -->
+        <div class="lg:col-span-6 space-y-6">
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="hard-drive" class="w-4 h-4 text-blue-500"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Google Drive Upload</h2>
+                <p class="text-[11px] text-muted-foreground">Multi-project OAuth failover &amp; auto-upload</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="driveFolderName" class="block text-[11px] text-muted-foreground mb-1">Drive folder name</label>
+                <input type="text" id="driveFolderName" value="{{ settings.driveFolderName }}" class="shadcn-input h-9 px-3">
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label for="drivePrimaryProject" class="text-[11px] text-muted-foreground">Primary project</label>
+                  <span class="text-[10px] text-muted-foreground">Others stay on standby</span>
+                </div>
+                <select id="drivePrimaryProject" class="shadcn-select" data-shadcn="true"></select>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+              title="Upload each complete zip to Google Drive as soon as it is created (incomplete zips are never auto-uploaded)">
+              <div>
+                <span class="text-xs font-semibold block">Auto-upload new zips to Drive</span>
+                <span class="text-[11px] text-muted-foreground">Uploads complete zips immediately</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="driveAutoUpload" data-checked="{{ 'true' if settings.driveAutoUpload else 'false' }}">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="space-y-2">
+              <label class="block text-[11px] font-medium text-muted-foreground">Connected OAuth Projects</label>
+              <div id="driveProjects"></div>
+            </div>
+
+            <div id="driveStatus" class="label-sub"></div>
+
+            <button type="button" class="w-full shadcn-btn shadcn-btn-outline btn-hover-upload h-9" id="driveUploadAllBtn">
+              <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+              <span>Upload All to Drive</span>
             </button>
-            <button type="button" class="kw-action-btn" id="pasteKwBtn" title="Paste Keywords">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round">
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
-                <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
-              </svg>
-              <span>Paste</span>
-            </button>
-            <button type="button" class="kw-action-btn kw-clear-btn" id="clearKwBtn" title="Clear Keywords">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg>
-              <span>Clear</span>
-            </button>
+            <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the <strong>drive-credentials</strong> folder next to the software, then Connect. The primary project uploads first; other connected projects stay on standby and upload only if the primary hits its quota or its sign-in fails.</span>
           </div>
         </div>
-        <textarea id="keyword" placeholder="e.g. walking shoes for men&#10;running shoes for women"
-          rows="3">{{ settings.keyword }}</textarea>
-        <span class="label-sub">One per line or comma-separated</span>
-      </div>
+      </div><!-- /autoCollectPane -->
 
-      <!-- ASIN Count -->
-      <div class="input-group">
-        <div class="input-label-row">
-          <label for="count">ASINs to gather per keyword</label>
-          <span class="label-sub">Top ranked items</span>
-        </div>
-        <input type="number" id="count" value="{{ settings.count }}" min="1" max="100">
-      </div>
-
-      <!-- Accuracy & Relevance Controls Card -->
-      <div class="card">
-        <div class="section-title">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <circle cx="12" cy="12" r="6"></circle>
-            <circle cx="12" cy="12" r="2"></circle>
-          </svg>
-          <span>Accuracy &amp; Relevance Controls</span>
-        </div>
-
-        <div class="accuracy-toggles">
-          <label class="toggle-row" title="Ensures product title contains required activity/type">
-            <input type="checkbox" id="strictRelevance" {{ 'checked' if settings.strictRelevance }}>
-            <span><strong>Strict Keyword Relevance</strong> (e.g. "walking")</span>
-          </label>
-          <label class="toggle-row" title="Ensures gender matches Men / Women strictly">
-            <input type="checkbox" id="strictGender" {{ 'checked' if settings.strictGender }}>
-            <span><strong>Strict Gender Match</strong> (Men vs Women)</span>
-          </label>
-          <label class="toggle-row" title="Auto-blocks insoles, laces, socks, cases, etc.">
-            <input type="checkbox" id="excludeAccessories" {{ 'checked' if settings.excludeAccessories }}>
-            <span><strong>Exclude Accessories</strong> (Insoles, Laces, etc.)</span>
-          </label>
-          <label class="toggle-row" title="Excludes sponsored paid ad results from Amazon">
-            <input type="checkbox" id="excludeSponsored" {{ 'checked' if settings.excludeSponsored }}>
-            <span><strong>Exclude Sponsored Ads</strong></span>
-          </label>
-          <label class="toggle-row"
-            title="Kitchen material / type / size matching: rejects wrong-material, wrong-type, wrong-size and part-only results for kitchen keywords">
-            <input type="checkbox" id="kitchenRelevance" {{ 'checked' if settings.kitchenRelevance }}>
-            <span><strong>Kitchen Relevance</strong> (material / type / size)</span>
-          </label>
-          <label class="toggle-row"
-            title="Opens a visible Chromium window so you can watch the Amazon pages load, scroll and switch pages while collecting and verifying. Off = invisible background browser (faster, nothing pops up).">
-            <input type="checkbox" id="showBrowser" {{ 'checked' if settings.showBrowser }}>
-            <span><strong>Show Amazon Browser Window</strong> (watch it work)</span>
-          </label>
-          <label class="toggle-row"
-            title="Sets the Amazon delivery location to New York 10001 (US prices, stock and search results) in a persistent browser profile, like your own Chrome. Keep on for US work.">
-            <input type="checkbox" id="usLocation" {{ 'checked' if settings.usLocation }}>
-            <span><strong>US Location</strong> (New York 10001)</span>
-          </label>
-        </div>
-
-        <div class="input-group" style="margin-top: 4px;">
-          <label for="negativeKeywords" style="font-size: 11px; color: var(--muted-foreground);">Custom Negative Words
-            (comma-separated):</label>
-          <input type="text" id="negativeKeywords" value="{{ settings.negativeKeywords }}"
-            placeholder="e.g. insole, lace, trekking, running">
-        </div>
-      </div>
-
-      <!-- Minimum Metrics Filters Card -->
-      <div class="card">
-        <div class="section-title">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <line x1="4" y1="21" x2="4" y2="14"></line>
-            <line x1="4" y1="10" x2="4" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="12"></line>
-            <line x1="12" y1="8" x2="12" y2="3"></line>
-            <line x1="20" y1="21" x2="20" y2="16"></line>
-            <line x1="20" y1="12" x2="20" y2="3"></line>
-            <line x1="1" y1="14" x2="7" y2="14"></line>
-            <line x1="9" y1="8" x2="15" y2="8"></line>
-            <line x1="17" y1="16" x2="23" y2="16"></line>
-          </svg>
-          <span>Minimum Metrics Filters</span>
-        </div>
-
-        <div class="filters-grid">
-          <div class="input-group">
-            <label style="font-size: 10.5px;">Min Rating (0-5)</label>
-            <input type="number" id="minRating" value="{{ settings.minRating }}" step="0.1" min="0" max="5">
-          </div>
-          <div class="input-group">
-            <label style="font-size: 10.5px;">Min Reviews</label>
-            <input type="number" id="minReviews" value="{{ settings.minReviews }}" min="0">
-          </div>
-          <div class="input-group">
-            <label style="font-size: 10.5px;">Min Sales (Mo)</label>
-            <input type="number" id="minSales" value="{{ settings.minSales }}" min="0">
-          </div>
-          <div class="input-group">
-            <label style="font-size: 10.5px;">Min Price ($)</label>
-            <input type="number" id="minPrice" value="{{ settings.minPrice }}" min="0" step="0.5">
-          </div>
-          <div class="input-group" style="grid-column: span 2;">
-            <label style="font-size: 10.5px;">Max Price ($ - 0 for any)</label>
-            <input type="number" id="maxPrice" value="{{ settings.maxPrice }}" min="0" step="0.5">
-          </div>
-        </div>
-      </div>
-
-      <!-- Duplicate ASIN warning (same ASIN collected more than once) -->
-      <div id="duplicateBox" class="duplicate-banner"></div>
-
-      <!-- Results Live Preview Container -->
-      <div id="results" class="results-container"></div>
-
-      <!-- Amazon Block Page (extension-style card, below the results) -->
-      <div id="blockBox"></div>
-    </div>
-
-    <!-- Actions & Status Footer -->
-    <div class="actions-group">
-      <div class="btn-container">
-        <button id="collectBtn" class="btn btn-primary">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="5 3 19 12 5 21 5 3"></polygon>
-          </svg>
-          <span>Start Collecting</span>
-        </button>
-        <button id="stopBtn" class="btn btn-destructive">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-          </svg>
-          <span>Stop</span>
-        </button>
-      </div>
-
-      <div class="btn-container" id="resultsActions" style="display: none;">
-        <button id="verifyBtn" class="btn btn-outline" title="Open each ASIN's Amazon dp page and check the live title and stock">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-            <polyline points="22 4 12 14.01 9 11.01"></polyline>
-          </svg>
-          <span>Verify ASINs</span>
-        </button>
-        <button id="copyAsinsBtn" class="btn btn-outline" title="Copy Keywords & ASINs (comma separated)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-          </svg>
-          <span>Copy ASINs</span>
-        </button>
-        <button id="downloadCsvBtn" class="btn btn-outline" title="Download CSV File">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-          <span>Download CSV</span>
-        </button>
-        <button id="clearAllBtn" class="btn btn-destructive-outline" title="Clear all collected ASINs">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-          <span>Clear All</span>
-        </button>
-      </div>
-
-      <div id="status">
-        <span class="pulse-dot"></span>
-        <span>Ready to scan...</span>
-      </div>
-    </div>
-    </div><!-- /scraperPane -->
-
-    <!-- Video Inputs pane -->
-    <div id="inputsPane" style="display: none;">
-      <div class="scroll-content">
-        <div class="card">
-          <div class="section-title"><span>Keyword from Results</span></div>
-          <div class="inputs-row-flex">
-            <select id="inputsKeywordSelect" class="shadcn-select"></select>
-            <button type="button" class="btn btn-outline" id="inputsAddKeywordBtn">Add</button>
-            <button type="button" class="btn btn-outline" id="inputsSelectAllBtn" title="Select every keyword and ASIN from results">Select All</button>
-          </div>
-          <span class="label-sub">Pick a scraped keyword — its ASINs come with it (first 5 ticked).</span>
-        </div>
-
-        <div class="inputs-list-wrap" id="inputsJobsWrap" style="display: none;">
-          <div class="inputs-list-head">
-            <span class="section-title"><span>Selected Keywords</span></span>
-            <span class="inputs-list-head-right">
-              <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
-              <button type="button" class="inputs-clear-all-btn" id="inputsClearAllBtn" title="Remove every selected keyword with one click">Clear all</button>
-            </span>
-          </div>
-          <div class="inputs-list-box" id="inputsJobsBox">
-            <div id="inputsJobs"></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="section-title"><span>Manual Keyword + ASINs</span></div>
-          <div class="input-group">
-            <input type="text" id="manualKeyword" placeholder="Keyword, e.g. Air Fryer Paper Liners">
-          </div>
-          <div class="input-group">
-            <textarea id="manualAsins" rows="3" placeholder="ASINs, one per line or comma-separated"></textarea>
-          </div>
-          <button type="button" class="btn btn-outline" id="inputsAddManualBtn">Add Manual</button>
-        </div>
-
-        <div class="card">
-          <div class="section-title"><span>Google Drive Upload</span></div>
-          <div class="input-group">
-            <div class="input-label-row">
-              <label for="driveFolderName">Drive folder name</label>
-            </div>
-            <input type="text" id="driveFolderName" value="{{ settings.driveFolderName }}">
-          </div>
-          <div class="input-group">
-            <div class="input-label-row">
-              <label for="drivePrimaryProject">Primary project</label>
-              <span class="label-sub">Others stay on standby</span>
-            </div>
-            <select id="drivePrimaryProject" class="shadcn-select"></select>
-          </div>
-          <label class="toggle-row" title="Upload each complete zip to Google Drive as soon as it is created (incomplete zips are never auto-uploaded)">
-            <input type="checkbox" id="driveAutoUpload" {{ 'checked' if settings.driveAutoUpload }}>
-            <span>Auto-upload new zips to Drive</span>
-          </label>
-          <div id="driveProjects"></div>
-          <div id="driveStatus" class="label-sub"></div>
-          <button type="button" class="btn btn-outline" id="driveUploadAllBtn">Upload All to Drive</button>
-          <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the <strong>drive-credentials</strong> folder next to the software, then Connect. The primary project uploads first; other connected projects stay on standby and upload only if the primary hits its quota or its sign-in fails.</span>
-        </div>
-
-        <div class="card">
-          <div class="section-title"><span>Auto Collect</span></div>
-          <span class="label-sub">Reads each channel's keyword queue from its Drive "Collect Queue" folder, collects 5 gate-verified ASINs per keyword (replacing failed ASINs automatically), downloads the Video Inputs zip and uploads it to that channel's Drive folder. A report JSON lands back in the queue folder after every run.</span>
-          <div id="autoCollectChannels"></div>
-          <label class="toggle-row" title="Start an Auto Collect run automatically every night at the set time (PC local time)">
-            <input type="checkbox" id="autoCollectScheduleEnabled" {{ 'checked' if settings.autoCollectSchedule.enabled }}>
-            <span>Run automatically every night</span>
-          </label>
-          <div class="input-group">
-            <div class="input-label-row">
-              <label for="autoCollectScheduleTime">Nightly run time (PC local time)</label>
-            </div>
-            <input type="time" id="autoCollectScheduleTime" value="{{ settings.autoCollectSchedule.time }}">
-            <span class="label-sub">The PC wake time is set separately by install-autostart.bat — if you change this run time, re-run it with a wake time 5 minutes earlier (e.g. run 21:30 → install-autostart.bat 21:25).</span>
-          </div>
-          <label class="toggle-row" title="If the PC or app was off at run time, run once shortly after the app starts">
-            <input type="checkbox" id="autoCollectScheduleCatchUp" {{ 'checked' if settings.autoCollectSchedule.catch_up }}>
-            <span>Catch up on start if the run was missed</span>
-          </label>
-          <div id="autoCollectScheduleStatus" class="label-sub"></div>
-          <div class="input-group">
-            <div class="input-label-row">
-              <label for="autoCollectMaxKeywords">Max keywords per run</label>
-            </div>
-            <input type="number" id="autoCollectMaxKeywords" min="1" max="100" value="{{ settings.autoCollectMaxKeywords }}">
-          </div>
-          <button type="button" class="btn btn-outline" id="autoCollectRunBtn">Run Auto Collect Now</button>
-          <button type="button" class="btn btn-outline" id="autoCollectRefreshBtn">Refresh Queues</button>
-          <div id="autoCollectStatus" class="label-sub"></div>
-        </div>
-
-        <div class="inputs-list-wrap" id="inputsLogWrap" style="display: none;">
-          <div class="inputs-list-head">
-            <span class="section-title"><span>Download Log</span></span>
-            <span class="kw-count-badge" id="inputsLogCount">0 ASINs</span>
-          </div>
-          <div class="inputs-list-box" id="inputsLogBox">
-            <div id="inputsProgress"></div>
-          </div>
-        </div>
-
-        <div class="inputs-list-wrap" id="inputsZipsWrap" style="display: none;">
-          <div class="inputs-list-head">
-            <span class="section-title"><span>Zip Files</span></span>
-            <span class="kw-count-badge" id="inputsZipsCount">0 Files</span>
-          </div>
-          <div class="inputs-list-box" id="inputsZipsBox">
-            <div id="inputsZips"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-group" style="margin-bottom: 8px;">
-        <label class="toggle-row"
-          title="Before downloading, each ASIN's dp page is checked live (title match + stock). Mismatched, unavailable or dead ASINs are excluded from the zip and reported in the log and notes.txt.">
-          <input type="checkbox" id="verifyGate" {{ 'checked' if settings.verifyGate }}>
-          <span><strong>Verify ASINs before download</strong> (dp gate)</span>
-        </label>
-        <label class="toggle-row"
-          title="Download ASINs even when the Verify gate flags them. They stay in the zip, with the gate verdict recorded in notes.txt and products.json.">
-          <input type="checkbox" id="verifyGateOverride" {{ 'checked' if settings.verifyGateOverride }}>
-          <span>Include ASINs that fail the gate</span>
-        </label>
-      </div>
-
-      <div class="actions-group">
-        <div class="btn-container">
-          <button id="inputsDownloadBtn" class="btn btn-primary">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>
-            <span>Download Video Inputs</span>
-          </button>
-          <button id="inputsStopBtn" class="btn btn-destructive" disabled>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-            </svg>
-            <span>Stop</span>
-          </button>
-        </div>
-
-        <div class="btn-container" id="inputsFilesActions" style="display: none;">
-          <button id="clearInputsFilesBtn" class="btn btn-destructive-outline" title="Delete all Video Inputs files (zips and folders)">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6"></polyline>
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-            </svg>
-            <span>Clear All Files</span>
-          </button>
-        </div>
-
-        <div id="inputsStatus">
-          <span class="pulse-dot"></span>
-          <span>Pick keyword(s), then download.</span>
-        </div>
-      </div>
-    </div><!-- /inputsPane -->
+    </main>
   </div>
+
+  <!-- Footer -->
+  <footer class="border-t border-border/60 py-4 text-center text-[11px] text-muted-foreground">
+    Amazon ASIN Scraper Software v1.4 Pro &bull; Smart Keyword &amp; ASIN Harvester
+  </footer>
 
   <!-- Toast Notification -->
   <div class="toast" id="toast">
-    <svg class="toast-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="20 6 9 17 4 12"></polyline>
-    </svg>
+    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500 shrink-0"></i>
     <span id="toast-text"></span>
   </div>
 
+  <script id="boot-settings" type="application/json">{{ {'inputJobs': settings.inputJobs, 'channels': settings.channels} | tojson }}</script>
+
   <script>
     // Amazon ASIN Scraper Software v1.4 Pro — Standalone UI controller.
-    // Mirrors popup.js of the v1.4 extension, wired to the Flask API instead
-    // of chrome.* APIs: GET /api/state, POST /api/start, POST /api/stop,
-    // POST /api/settings (debounced auto-save of every settings field),
-    // GET /api/csv, GET /api/copy, POST /api/delete-asin,
-    // POST /api/delete-keyword, POST /api/clear.
+    // Wired to the Flask API: GET /api/state, POST /api/start, POST /api/stop,
+    // POST /api/settings (debounced auto-save), GET /api/csv, GET /api/copy,
+    // POST /api/delete-asin, POST /api/delete-keyword, POST /api/clear.
     const $ = id => document.getElementById(id);
+    document.querySelectorAll('input[type="checkbox"][data-checked]').forEach(cb => {
+      cb.checked = cb.getAttribute('data-checked') === 'true';
+    });
     let currentScrapeState = null;
     let pollInterval = null;
     let scheduleWatch = null;
@@ -1615,29 +825,121 @@
       window._toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
     }
 
-    // Theme: dark default, persisted in localStorage (extension used chrome.storage).
-    function initTheme() {
-      const toggleBtn = $('theme-toggle-btn');
+    // Official shadcn/ui Custom Select Component (from Ez Writer)
+    function initShadcnSelect(selectEl) {
+      if (!selectEl) return;
+      selectEl.style.setProperty('display', 'none', 'important');
+      let wrapper = selectEl.nextElementSibling;
+      if (!wrapper || !wrapper.classList.contains('shadcn-custom-select-wrapper')) {
+        wrapper = document.createElement('div');
+        wrapper.className = 'shadcn-custom-select-wrapper';
+        selectEl.parentNode.insertBefore(wrapper, selectEl.nextSibling);
+      }
+      function render() {
+        const sel = selectEl.selectedOptions[0] || selectEl.options[0];
+        const selText = sel ? sel.text : 'Select an option';
+        const isDisabled = !!selectEl.disabled;
+        wrapper.innerHTML = `
+          <button type="button" class="shadcn-custom-select-trigger" aria-haspopup="listbox" aria-expanded="false" ${isDisabled ? 'disabled' : ''}>
+            <span class="truncate text-left flex-1 flex items-center gap-2">
+              <span class="truncate font-medium">${escapeHtml(selText)}</span>
+            </span>
+            <svg class="chevron-icon w-3.5 h-3.5 shrink-0 ml-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="shadcn-custom-select-content">
+            <div class="shadcn-custom-select-items">
+              ${Array.from(selectEl.options).map(opt => {
+                const isSel = opt.value === selectEl.value;
+                return `<div class="shadcn-custom-select-item ${isSel ? 'selected' : ''}" data-value="${escapeHtml(opt.value)}">
+                  <span class="truncate flex-1">${escapeHtml(opt.text)}</span>
+                  <svg class="check-icon w-3.5 h-3.5 shrink-0 ml-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+        const trigger = wrapper.querySelector('.shadcn-custom-select-trigger');
+        if (trigger && !isDisabled) {
+          trigger.onclick = (e) => {
+            e.stopPropagation();
+            const wasOpen = wrapper.classList.contains('open');
+            document.querySelectorAll('.shadcn-custom-select-wrapper.open').forEach(w => w.classList.remove('open'));
+            if (!wasOpen) wrapper.classList.add('open');
+          };
+        }
+        wrapper.querySelectorAll('.shadcn-custom-select-item').forEach(item => {
+          item.onclick = (e) => {
+            e.stopPropagation();
+            selectEl.value = item.getAttribute('data-value');
+            wrapper.classList.remove('open');
+            render();
+            selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+        });
+      }
+      render();
+      selectEl._syncCustomSelect = render;
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.shadcn-custom-select-wrapper')) {
+        document.querySelectorAll('.shadcn-custom-select-wrapper.open').forEach(w => w.classList.remove('open'));
+      }
+      const themeMenu = $('theme-menu');
+      if (themeMenu && !e.target.closest('#theme-toggle-btn') && !e.target.closest('#theme-menu')) {
+        themeMenu.classList.add('hidden');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.shadcn-custom-select-wrapper.open').forEach(w => w.classList.remove('open'));
+        const themeMenu = $('theme-menu');
+        if (themeMenu) themeMenu.classList.add('hidden');
+      }
+    });
+
+    // Theme: dark default, supports light / dark / system, persisted in localStorage.
+    function setAppTheme(theme) {
+      const mode = (theme === 'light' || theme === 'dark' || theme === 'system') ? theme : 'dark';
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+      document.documentElement.classList.toggle('light', !isDark);
+      document.documentElement.classList.toggle('dark', isDark);
+      document.body.classList.toggle('light', !isDark);
+      document.body.classList.toggle('dark', isDark);
       const sunIcon = $('theme-sun-icon');
       const moonIcon = $('theme-moon-icon');
-      function applyTheme(theme) {
-        const isLight = theme === 'light';
-        document.documentElement.classList.toggle('light', isLight);
-        document.documentElement.classList.toggle('dark', !isLight);
-        document.body.classList.toggle('light', isLight);
-        document.body.classList.toggle('dark', !isLight);
-        if (sunIcon) sunIcon.classList.toggle('hidden', isLight);
-        if (moonIcon) moonIcon.classList.toggle('hidden', !isLight);
-      }
+      const sysIcon = $('theme-system-icon');
+      if (sunIcon) sunIcon.classList.toggle('hidden', mode !== 'light');
+      if (moonIcon) moonIcon.classList.toggle('hidden', mode !== 'dark');
+      if (sysIcon) sysIcon.classList.toggle('hidden', mode !== 'system');
+      document.querySelectorAll('.theme-opt-btn').forEach(btn => {
+        const active = btn.getAttribute('data-theme-opt') === mode;
+        const chk = btn.querySelector('.theme-check-icon');
+        if (chk) chk.classList.toggle('hidden', !active);
+      });
+      try { localStorage.setItem('scraper_theme', mode); } catch (e) { }
+      const menu = $('theme-menu');
+      if (menu) menu.classList.add('hidden');
+    }
+
+    function initTheme() {
+      const toggleBtn = $('theme-toggle-btn');
       let savedTheme = 'dark';
       try { savedTheme = localStorage.getItem('scraper_theme') || 'dark'; } catch (e) { }
-      applyTheme(savedTheme);
+      setAppTheme(savedTheme);
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        mq.addEventListener('change', () => {
+          let cur = 'dark';
+          try { cur = localStorage.getItem('scraper_theme') || 'dark'; } catch (e) { }
+          if (cur === 'system') setAppTheme('system');
+        });
+      }
       if (toggleBtn) {
-        toggleBtn.addEventListener('click', () => {
-          const isCurrentlyDark = document.body.classList.contains('dark') || !document.body.classList.contains('light');
-          const newTheme = isCurrentlyDark ? 'light' : 'dark';
-          applyTheme(newTheme);
-          try { localStorage.setItem('scraper_theme', newTheme); } catch (e) { }
+        toggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const menu = $('theme-menu');
+          if (menu) menu.classList.toggle('hidden');
         });
       }
     }
@@ -1654,6 +956,14 @@
       const count = getParsedKeywords(keywordInput.value).length;
       kwCountBadge.textContent = `${count} ${count === 1 ? 'Keyword' : 'Keywords'}`;
       kwCountBadge.classList.toggle('has-keywords', count > 0);
+    }
+
+    function updateLocationKpi() {
+      const locEl = $('kpiLocationText');
+      if (!locEl) return;
+      const us = $('usLocation') ? $('usLocation').checked : true;
+      const vis = $('showBrowser') ? $('showBrowser').checked : false;
+      locEl.textContent = `${us ? 'US • NY 10001' : 'Default'} • ${vis ? 'Visible' : 'Headless'}`;
     }
 
     function cfg() {
@@ -1678,8 +988,6 @@
         verifyGate: $('verifyGate') ? $('verifyGate').checked : true,
         verifyGateOverride: $('verifyGateOverride') ? $('verifyGateOverride').checked : false,
         negativeKeywords: $('negativeKeywords').value.trim(),
-        // Selected Keywords ride along with every settings save, so
-        // the selection survives reloads and restarts.
         inputJobs: inputJobs,
         channels: currentChannels,
         autoCollectMaxKeywords: parseInt(($('autoCollectMaxKeywords') || {}).value) || 25,
@@ -1691,9 +999,6 @@
       };
     }
 
-    // Settings auto-save: every field edit is persisted (debounced ~500ms)
-    // to POST /api/settings, so a reload never loses keywords, count,
-    // toggles or filters — no Start press needed.
     let saveSettingsTimer = null;
     function saveSettingsSoon() {
       if (saveSettingsTimer) clearTimeout(saveSettingsTimer);
@@ -1704,15 +1009,10 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(cfg())
           });
-        } catch (e) { /* server briefly unreachable; next edit retries */ }
+        } catch (e) { }
       }, 500);
     }
 
-    // Immediate settings save for controls whose rendering is
-    // driven by server state (the Auto Collect channel toggles):
-    // a debounced save loses the race against the 1s state poll,
-    // which re-renders the checkbox from the not-yet-saved server
-    // value and makes the click look reverted.
     async function saveSettingsNow() {
       if (saveSettingsTimer) clearTimeout(saveSettingsTimer);
       saveSettingsTimer = null;
@@ -1722,17 +1022,44 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(cfg())
         });
-      } catch (e) { /* server briefly unreachable; next edit retries */ }
+      } catch (e) { }
     }
 
-    // While a channel toggle's save is in flight, renders use the
-    // local toggle value instead of the stale server one.
     let channelTogglePending = false;
+    let isRefreshingQueues = false;
+    const SPINNER_SVG = '<svg class="w-3.5 h-3.5 btn-spin shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>';
+    const CHECK_SVG = '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
-    // Drive uploads report progress through state.driveUploads but
-    // set none of the scrape busy flags — polling must also run
-    // while any upload is in flight, or the percentage never moves
-    // until a manual reload fetches a one-off snapshot.
+    function setBtnState(btn, busy, busyLabel) {
+      if (!btn) return;
+      if (btn.dataset.origHtml === undefined) btn.dataset.origHtml = btn.innerHTML;
+      if (busy) {
+        if (btn.dataset.busyLabel !== busyLabel) {
+          btn.dataset.busyLabel = busyLabel;
+          btn.innerHTML = `${SPINNER_SVG}<span>${escapeHtml(busyLabel)}</span>`;
+        }
+      } else {
+        if (btn.dataset.busyLabel !== undefined) {
+          delete btn.dataset.busyLabel;
+          btn.innerHTML = btn.dataset.origHtml;
+        }
+      }
+    }
+
+    function flashCopiedBtn(btn, label) {
+      if (!btn) return;
+      if (btn.dataset.origHtml === undefined) btn.dataset.origHtml = btn.innerHTML;
+      if (btn._copyFlashTimer) clearTimeout(btn._copyFlashTimer);
+      btn.innerHTML = label ? `${CHECK_SVG}<span>${escapeHtml(label)}</span>` : CHECK_SVG;
+      btn.style.color = '#10b981';
+      btn.style.borderColor = 'rgba(16, 185, 129, 0.45)';
+      btn._copyFlashTimer = setTimeout(() => {
+        btn.innerHTML = btn.dataset.origHtml;
+        btn.style.color = '';
+        btn.style.borderColor = '';
+      }, 1200);
+    }
+
     function hasActiveDriveUpload(state) {
       return Object.values((state && state.driveUploads) || {})
         .some(u => u && (u.status === 'uploading' || u.status === 'queued'));
@@ -1746,9 +1073,6 @@
       return (Math.max(0, bytes || 0) / (1024 * 1024)).toFixed(1);
     }
 
-    // Drive state for one zip row. "done" only when the registry
-    // size matches the zip on disk — a re-downloaded same-name
-    // zip is "stale" (Drive holds an older version), never done.
     function driveBadgeState(z, state) {
       const key = z.relpath || z.filename;
       const up = ((state && state.driveUploads) || {})[key];
@@ -1769,7 +1093,7 @@
         const res = await fetch('/api/state');
         const state = await res.json();
         handleStateUpdate(state);
-      } catch (e) { /* server briefly unreachable; next poll retries */ }
+      } catch (e) { }
     }
 
     function handleStateUpdate(state) {
@@ -1780,38 +1104,75 @@
       const resultsActions = $('resultsActions');
       const statusDiv = $('status');
       const resultsDiv = $('results');
+      const resultsEmpty = $('resultsEmptyState');
+      const resultsBadge = $('resultsHeaderBadge');
       const blockBox = $('blockBox');
 
       const autoRunning = !!(state.autoCollect && state.autoCollect.running);
-      if (state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning) {
+      const isBusy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning);
+      const vb = $('verifyBtn');
+      if (isBusy) {
         collectBtn.disabled = true;
+        setBtnState(collectBtn, true, state.isRunning ? 'Scanning...' : (state.isVerifying ? 'Verifying...' : 'Busy...'));
         stopBtn.style.display = "inline-flex";
-        const vb = $('verifyBtn');
-        if (vb) vb.disabled = true;
+        stopBtn.disabled = !!state.isCancelled;
+        setBtnState(stopBtn, !!state.isCancelled, 'Stopping...');
+        if (vb) {
+          vb.disabled = true;
+          setBtnState(vb, !!state.isVerifying, 'Verifying...');
+        }
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status)}</span>`;
       } else {
         collectBtn.disabled = false;
+        setBtnState(collectBtn, false);
         stopBtn.style.display = "none";
-        const vb = $('verifyBtn');
-        if (vb) vb.disabled = false;
+        stopBtn.disabled = false;
+        setBtnState(stopBtn, false);
+        if (vb) {
+          vb.disabled = false;
+          setBtnState(vb, false);
+        }
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || "Ready to scan...")}</span>`;
         const hasResults = Array.isArray(state.results) && state.results.length > 0;
-        if (resultsActions) resultsActions.style.display = hasResults ? "flex" : "none";
+        if (resultsActions) resultsActions.style.display = hasResults ? "grid" : "none";
       }
 
-      // Poll while scraping OR while a Drive upload is in flight.
-      // The tick that first sees done/failed renders it, then
-      // polling stops on that same update.
-      if (state.isRunning || state.isVerifying || state.isDownloadingInputs
-          || autoRunning || hasActiveDriveUpload(state)) {
+      // Top KPI strip updates
+      const kpiStatusText = $('kpiStatusText');
+      if (kpiStatusText) kpiStatusText.textContent = state.status || 'Ready to scan...';
+      const kpiStatusPing = $('kpiStatusPing');
+      if (kpiStatusPing) kpiStatusPing.style.display = isBusy ? '' : 'none';
+
+      const totalGroups = Array.isArray(state.results) ? state.results.length : 0;
+      const totalAsins = Array.isArray(state.results)
+        ? state.results.reduce((sum, g) => sum + ((g.items || []).length), 0) : 0;
+      const kpiResultsCount = $('kpiResultsCount');
+      if (kpiResultsCount) kpiResultsCount.textContent = `${totalAsins} ASINs • ${totalGroups} keywords`;
+      if (resultsBadge) resultsBadge.textContent = `${totalAsins} ASINs`;
+      updateLocationKpi();
+
+      const kpiAuto = $('kpiAutoCollectText');
+      if (kpiAuto) {
+        const sched = (state.autoCollect && state.autoCollect.schedule) || {};
+        const channels = (state.autoCollect && state.autoCollect.channels) || [];
+        const connChannels = channels.filter(c => c.connected).length;
+        const fmt12 = (hhmm) => {
+          const parts = String(hhmm || '').split(':');
+          const h24 = parseInt(parts[0], 10);
+          const m = parseInt(parts[1], 10);
+          if (isNaN(h24) || isNaN(m)) return hhmm || '';
+          return `${(h24 % 12) || 12}:${String(m).padStart(2, '0')} ${h24 >= 12 ? 'PM' : 'AM'}`;
+        };
+        const schedLabel = sched.enabled ? `Nightly ${fmt12(sched.time || '21:30')}` : 'Schedule Off';
+        kpiAuto.textContent = `${schedLabel} • ${connChannels} Drive`;
+      }
+
+      if (isBusy || hasActiveDriveUpload(state)) {
         ensurePolling();
       } else if (pollInterval) {
         clearInterval(pollInterval); pollInterval = null;
       }
-      // A scheduled run can start while the page sits idle — keep
-      // a slow watch while the nightly schedule is on so the card
-      // notices the run (and the missed/done transitions) without
-      // a manual reload.
+
       const schedOn = !!(state.autoCollect && state.autoCollect.schedule
         && state.autoCollect.schedule.enabled);
       if (schedOn && !scheduleWatch) {
@@ -1820,9 +1181,6 @@
         clearInterval(scheduleWatch); scheduleWatch = null;
       }
 
-      // Duplicate ASIN warning: same ASIN collected under more than
-      // one keyword (or twice in one group). Allowed across keywords
-      // in a batch, but a defect inside one video's Top 5 — warn.
       const dupBox = $('duplicateBox');
       if (dupBox) {
         const dups = state.duplicateAsins || {};
@@ -1838,7 +1196,6 @@
         }
       }
 
-      // Amazon block page, styled as an extension card below the results.
       if (state.block_text) {
         blockBox.style.display = "block";
         blockBox.innerHTML = `<strong>AMAZON BLOCK PAGE${state.block_url ? ' (' + escapeHtml(state.block_url) + ')' : ''}:</strong>\n${escapeHtml(state.block_text)}`;
@@ -1847,15 +1204,15 @@
         blockBox.innerHTML = "";
       }
 
-      // Results preview, rendered exactly like the extension's popup.js.
       if (Array.isArray(state.results) && state.results.length > 0) {
         resultsDiv.style.display = "block";
+        if (resultsEmpty) resultsEmpty.style.display = "none";
         resultsDiv.innerHTML = state.results.map((group, gIdx) => `
-      <div style="margin-bottom: 10px;">
+      <div style="margin-bottom: 12px;">
         <div class="result-keyword-header">
           <span class="result-keyword-title">${escapeHtml(group.keyword)}</span>
-          <div style="display: flex; align-items: center; gap: 5px;">
-            <span style="font-size: 10px; color: var(--muted-foreground);">${group.items.length} ASINs</span>
+          <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+            <span class="kw-count-badge">${group.items.length} ASINs</span>
             <button type="button" class="copy-keyword-btn" data-group-index="${gIdx}" title="Copy '${escapeHtml(group.keyword)}' ASINs">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -1879,8 +1236,8 @@
               : ('https://www.amazon.com/dp/' + (it.asin || '')));
           return `
           <div class="result-item">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px;">
-              <div style="display: flex; align-items: center; gap: 6px; overflow: hidden;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+              <div style="display: flex; align-items: center; gap: 6px; overflow: hidden; flex-wrap: wrap;">
                 <a href="${productUrl}" class="result-product-link asin-badge-link" target="_blank" title="Open ASIN ${escapeHtml(it.asin)} on Amazon">
                   <span class="asin-badge">${escapeHtml(it.asin)}</span>
                 </a>
@@ -1904,12 +1261,12 @@
                 </button>
               </div>
             </div>
-            <div style="margin-bottom: 3px; line-height: 1.35;">
+            <div style="margin-bottom: 4px; line-height: 1.4;">
               <a href="${productUrl}" class="result-product-link result-title-link" target="_blank" title="${escapeHtml(it.title || '')}">
-                ${escapeHtml(it.title && it.title.length > 70 ? it.title.substring(0, 70) + '...' : (it.title || 'View Amazon Product'))}
+                ${escapeHtml(it.title && it.title.length > 85 ? it.title.substring(0, 85) + '...' : (it.title || 'View Amazon Product'))}
               </a>
             </div>
-            <div style="font-size: 10.5px; color: var(--muted-foreground);">
+            <div style="font-size: 11px; color: hsl(var(--muted-foreground));">
               ⭐ ${it.rating} &nbsp;|&nbsp; 💬 ${Number(it.reviewCount).toLocaleString()} &nbsp;|&nbsp; 💲${escapeHtml(it.price)}
             </div>
           </div>
@@ -1918,7 +1275,6 @@
       </div>
     `).join('');
 
-        // Per-group copy buttons.
         resultsDiv.querySelectorAll('.copy-keyword-btn').forEach(btn => {
           btn.onclick = (e) => {
             e.stopPropagation();
@@ -1928,24 +1284,23 @@
               const asins = grp.items.map(it => it.asin).join(', ');
               const text = asins ? `${grp.keyword}, ${asins}` : `${grp.keyword}`;
               copyTextToClipboard(text, `Copied "${grp.keyword}" ASINs!`);
+              flashCopiedBtn(btn);
             }
           };
         });
       } else {
         resultsDiv.style.display = "none";
         resultsDiv.innerHTML = "";
+        if (resultsEmpty) resultsEmpty.style.display = "block";
       }
 
       renderInputs(state);
     }
 
     // ---- Video Inputs tab ----
-    // Selected Keywords persist server-side (settings.json inputJobs,
-    // rendered in by the server) so a hard reload or a software
-    // restart restores the exact selection instead of starting
-    // empty. cfg() carries inputJobs on every settings save.
-    const SAVED_INPUT_JOBS = {{ settings.inputJobs | tojson }};
-    let currentChannels = {{ settings.channels | tojson }};
+    const BOOT_SETTINGS = JSON.parse(($('boot-settings') || {}).textContent || '{}');
+    const SAVED_INPUT_JOBS = BOOT_SETTINGS.inputJobs || [];
+    let currentChannels = BOOT_SETTINGS.channels || [];
 
     function sanitizeInputJobs(value) {
       if (!Array.isArray(value)) return [];
@@ -1976,17 +1331,19 @@
     let lastResultsSig = '';
 
     function saveInputJobsSoon() {
-      // The shared debounced settings save persists inputJobs
-      // alongside every other field (see cfg()).
       saveSettingsSoon();
     }
 
     function updateInputJobsBadge() {
       const badge = $('inputsJobsCount');
-      if (!badge) return;
+      const navBadge = $('navInputsCount');
       const ticked = inputJobs.reduce(
         (n, j) => n + j.asins.filter(a => a.checked).length, 0);
-      badge.textContent = `${inputJobs.length} Keywords · ${ticked} ASINs`;
+      if (badge) badge.textContent = `${inputJobs.length} Keywords · ${ticked} ASINs`;
+      if (navBadge) {
+        navBadge.textContent = String(inputJobs.length);
+        navBadge.classList.toggle('hidden', inputJobs.length === 0);
+      }
     }
 
     function renderInputs(state) {
@@ -1994,24 +1351,23 @@
       const busy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning);
       const dlBtn = $('inputsDownloadBtn');
       const stopBtn = $('inputsStopBtn');
-      if (dlBtn) dlBtn.disabled = busy;
+      if (dlBtn) {
+        dlBtn.disabled = busy;
+        setBtnState(dlBtn, !!state.isDownloadingInputs, 'Downloading...');
+      }
       if (stopBtn) {
-        // Stop also cancels an Auto Collect run (shared stop flag).
         const stoppable = state.isDownloadingInputs || autoRunning;
         stopBtn.style.display = stoppable ? "inline-flex" : "none";
-        stopBtn.disabled = !stoppable;
+        stopBtn.disabled = !stoppable || !!state.isCancelled;
+        setBtnState(stopBtn, !!state.isCancelled, 'Stopping...');
       }
-      // 6) Clear All Files appears only once downloading has finished
-      // (completed or stopped) and there are files to clear.
       const filesActions = $('inputsFilesActions');
       if (filesActions) filesActions.style.display =
         ((state.inputsZips || []).length && !state.isDownloadingInputs)
-          ? "flex" : "none";
+          ? "block" : "none";
       const st = $('inputsStatus');
       if (st) st.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status || '')}</span>`;
 
-      // Keyword dropdown from results (rebuild only when results change,
-      // so the user's ticked ASINs are never clobbered by a poll).
       const sig = JSON.stringify((state.results || []).map(g => [g.keyword, (g.items || []).map(i => i.asin)]));
       if (sig !== lastResultsSig) {
         lastResultsSig = sig;
@@ -2022,6 +1378,7 @@
             `<option value="${escapeHtml(g.keyword)}">${escapeHtml(g.keyword)} (${(g.items || []).length})</option>`).join('')
             || '<option value="">No results yet — scrape first</option>';
           if (prev) sel.value = prev;
+          if (sel._syncCustomSelect) sel._syncCustomSelect();
         }
       }
 
@@ -2051,7 +1408,7 @@
             <div style="margin-bottom: 10px;">
               <div class="result-keyword-header">
                 <span class="result-keyword-title">${escapeHtml(kw)}</span>
-                <span style="font-size: 10px; color: var(--muted-foreground);">${rs.filter(r => r.status === 'done').length}/${rs.length} done</span>
+                <span style="font-size: 10px; color: hsl(var(--muted-foreground));">${rs.filter(r => r.status === 'done').length}/${rs.length} done</span>
               </div>
               ${rs.map(r => {
                 const st2 = r.steps || {};
@@ -2101,10 +1458,11 @@
             ? `<span class="verify-badge verify-unavailable" title="This zip is incomplete (${escapeHtml(z.outcome)}) — it is not auto-uploaded">Incomplete</span>` : '';
           const chanBadge = (z.relpath && z.relpath.includes('/'))
             ? `<span class="verify-badge" title="Auto Collect channel">${escapeHtml(z.channel || '')}</span>` : '';
-          return `<div class="inputs-zip-row"><span><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions">${chanBadge}${incomplete}${driveSlot}<a class="remove-keyword-btn" href="/api/download-zip/${zkey.split('/').map(encodeURIComponent).join('/')}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-relpath="${escapeHtml(zkey)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
+          return `<div class="inputs-zip-row"><span class="min-w-0 truncate"><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions">${chanBadge}${incomplete}${driveSlot}<a class="copy-keyword-btn zip-download-btn" href="/api/download-zip/${zkey.split('/').map(encodeURIComponent).join('/')}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-relpath="${escapeHtml(zkey)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
         }).join('');
         zips.querySelectorAll('.cancel-upload-btn').forEach(btn => {
           btn.onclick = async () => {
+            btn.disabled = true;
             const filename = btn.getAttribute('data-relpath');
             const res = await fetch('/api/drive/cancel', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2122,6 +1480,8 @@
         });
         zips.querySelectorAll('.upload-zip-btn').forEach(btn => {
           btn.onclick = async () => {
+            btn.disabled = true;
+            btn.innerHTML = SPINNER_SVG;
             const filename = btn.getAttribute('data-relpath');
             const res = await fetch('/api/drive/upload', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2133,20 +1493,19 @@
             } else {
               showToast(`Uploading ${filename} to Google Drive...`);
             }
-            // Start polling now so the percentage moves live; the
-            // state handler keeps it running until the upload ends.
             ensurePolling();
             fetchState();
           };
         });
         zips.querySelectorAll('.remove-zip-btn').forEach(btn => {
-          // No deleting a zip out from under its own Drive upload.
           const upNow = (state.driveUploads || {})[btn.getAttribute('data-relpath')];
           if (upNow && (upNow.status === 'uploading' || upNow.status === 'queued')) {
             btn.style.display = 'none';
             return;
           }
           btn.onclick = async () => {
+            btn.disabled = true;
+            btn.innerHTML = SPINNER_SVG;
             const filename = btn.getAttribute('data-relpath');
             const res = await fetch('/api/delete-input-zip', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2175,13 +1534,15 @@
         const current = state.drivePrimaryProject
           || (projects.find(p => p.primary) || {}).name || names[0] || '';
         const sig = names.join('|') + '::' + current;
-        if (sel.dataset.sig !== sig) {
+        const nextDisabled = !names.length;
+        if (sel.dataset.sig !== sig || sel.disabled !== nextDisabled) {
           sel.innerHTML = names.map(n =>
             `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
           sel.value = current;
+          sel.disabled = nextDisabled;
           sel.dataset.sig = sig;
+          if (sel._syncCustomSelect) sel._syncCustomSelect();
         }
-        sel.disabled = !names.length;
       }
       if (!projects.length) {
         box.innerHTML = '<div class="empty-group-note">No Drive project found yet — add an OAuth client JSON to the drive-credentials folder.</div>';
@@ -2193,15 +1554,17 @@
               ? '<span class="verify-badge verify-ok">✓ Connected</span>'
               : '<span class="verify-badge verify-not_found">Not connected</span>');
           const btn = !p.connected
-            ? `<button type="button" class="btn btn-outline drive-connect-btn" data-project="${escapeHtml(p.name)}">Connect</button>`
+            ? `<button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-upload drive-connect-btn" data-project="${escapeHtml(p.name)}">Connect</button>`
             : (p.queue_scope_ok ? ''
-              : `<button type="button" class="btn btn-outline drive-connect-btn" data-project="${escapeHtml(p.name)}" title="One-time re-connect so Auto Collect can read queue files written by Muse (adds read-only Drive permission)">Re-Connect for Auto Collect</button>`);
+              : `<button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-upload drive-connect-btn" data-project="${escapeHtml(p.name)}" title="One-time re-connect so Auto Collect can read queue files written by Muse (adds read-only Drive permission)">Re-Connect for Auto Collect</button>`);
           const primaryBadge = p.primary
-            ? '<span class="verify-badge verify-ok">Primary</span>' : '';
-          return `<div class="drive-project-row"><span><strong>${escapeHtml(p.name)}</strong></span><span class="inputs-zip-actions">${primaryBadge}${badge}${btn}</span></div>`;
+            ? '<span class="verify-badge" style="background-color:rgba(59,130,246,0.12);color:#60a5fa;border-color:rgba(59,130,246,0.28);">Primary</span>' : '';
+          return `<div class="drive-project-row"><span class="font-mono text-xs font-semibold">${escapeHtml(p.name)}</span><span class="inputs-zip-actions">${primaryBadge}${badge}${btn}</span></div>`;
         }).join('');
         box.querySelectorAll('.drive-connect-btn').forEach(btn => {
           btn.onclick = async () => {
+            btn.disabled = true;
+            setBtnState(btn, true, 'Opening...');
             await fetch('/api/drive/connect', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ project: btn.getAttribute('data-project') })
@@ -2212,8 +1575,6 @@
         });
       }
       const allBtn = $('driveUploadAllBtn');
-      // Upload All enqueues whatever is pending; the backend
-      // queue dedupes, so it stays enabled during uploads.
       if (allBtn) allBtn.disabled = !projects.some(p => p.connected);
       const dStatus = $('driveStatus');
       if (dStatus) dStatus.textContent = state.driveStatus || '';
@@ -2232,13 +1593,11 @@
           : '<span class="verify-badge verify-not_found">Not connected</span>';
         const pendingBadge = `<span class="kw-count-badge">${ch.queuePending || 0} queued</span>`;
         const lastRun = ch.lastRun
-          ? `<div class="label-sub">Last run (${escapeHtml(ch.lastRunDate)}): ${escapeHtml(ch.lastRun)}</div>` : '';
-        // Mid-save, the server still holds the old toggle value;
-        // render the local one so the click never looks reverted.
+          ? `<div class="label-sub font-mono" style="margin-top:2px;">Last run (${escapeHtml(ch.lastRunDate)}): ${escapeHtml(ch.lastRun)}</div>` : '';
         const local = channelTogglePending
           ? currentChannels.find(c => c.id === ch.id) : null;
         const effEnabled = local ? !!local.enabled : ch.enabled;
-        return `<div class="drive-project-row"><span><label class="toggle-row" title="Include this channel in Auto Collect runs"><input type="checkbox" class="auto-channel-toggle" data-channel="${escapeHtml(ch.id)}" ${effEnabled ? 'checked' : ''} ${busy ? 'disabled' : ''}><span><strong>${escapeHtml(ch.name)}</strong></span></label><div class="label-sub">${escapeHtml(ch.accountLabel || '')} · queue "${escapeHtml(ch.queueFolder)}" → zips "${escapeHtml(ch.zipFolder)}"</div>${lastRun}</span><span class="inputs-zip-actions">${pendingBadge}${connBadge}</span></div>`;
+        return `<div class="drive-project-row"><span class="min-w-0 flex-1"><label class="toggle-row" title="Include this channel in Auto Collect runs"><input type="checkbox" class="shadcn-checkbox auto-channel-toggle" data-channel="${escapeHtml(ch.id)}" ${effEnabled ? 'checked' : ''} ${busy ? 'disabled' : ''}><span><strong>${escapeHtml(ch.name)}</strong></span></label><div class="label-sub" style="margin-top:2px;">${escapeHtml(ch.accountLabel || '')} · queue "${escapeHtml(ch.queueFolder)}" → zips "${escapeHtml(ch.zipFolder)}"</div>${lastRun}</span><span class="inputs-zip-actions" style="flex-wrap:nowrap;">${pendingBadge}${connBadge}</span></div>`;
       }).join('');
       box.querySelectorAll('.auto-channel-toggle').forEach(cb => {
         cb.onchange = async () => {
@@ -2251,20 +1610,20 @@
         };
       });
       const runBtn = $('autoCollectRunBtn');
-      if (runBtn) runBtn.disabled = busy
-        || !channels.some(c => c.enabled && c.connected);
+      if (runBtn) {
+        runBtn.disabled = busy
+          || !channels.some(c => c.enabled && c.connected);
+        setBtnState(runBtn, !!auto.running, 'Running...');
+      }
       const refreshBtn = $('autoCollectRefreshBtn');
-      if (refreshBtn) refreshBtn.disabled = busy;
+      if (refreshBtn) {
+        refreshBtn.disabled = busy || isRefreshingQueues;
+      }
       const status = $('autoCollectStatus');
-      if (status) status.textContent = auto.status || '';
+      if (status && !isRefreshingQueues) status.textContent = auto.status || '';
       renderAutoSchedule(auto, busy);
     }
 
-    // Scheduler line under the schedule controls: honest states
-    // (off / scheduled / waiting / catch-up / missed / done)
-    // from state.autoCollect.schedule. The inputs themselves are
-    // only disabled while a run is in flight — polling never
-    // rewrites their values, so an edit is never clobbered.
     function renderAutoSchedule(auto, busy) {
       const sched = (auto && auto.schedule) || {};
       ['autoCollectScheduleEnabled', 'autoCollectScheduleTime',
@@ -2325,14 +1684,12 @@
             <button type="button" class="remove-keyword-btn" data-job="${ji}" title="Remove">✕</button>
           </div>
           <div class="inputs-asin-row">
-            ${job.asins.map((a, ai) => `<label><input type="checkbox" data-job="${ji}" data-asin="${ai}" ${a.checked ? 'checked' : ''}> ${escapeHtml(a.asin)}</label>`).join('')}
+            ${job.asins.map((a, ai) => `<label><input type="checkbox" class="shadcn-checkbox" data-job="${ji}" data-asin="${ai}" ${a.checked ? 'checked' : ''}> ${escapeHtml(a.asin)}</label>`).join('')}
           </div>
         </div>`).join('');
       box.querySelectorAll('input[type=checkbox]').forEach(cb => {
         cb.onchange = () => {
           inputJobs[+cb.dataset.job].asins[+cb.dataset.asin].checked = cb.checked;
-          // Badge only (no full re-render, so the list keeps its
-          // scroll position), then persist the new tick state.
           updateInputJobsBadge();
           saveInputJobsSoon();
         };
@@ -2365,7 +1722,9 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
       initTheme();
+      document.querySelectorAll('select[data-shadcn="true"]').forEach(initShadcnSelect);
 
       const collectBtn = $('collectBtn');
       const stopBtn = $('stopBtn');
@@ -2377,27 +1736,22 @@
       const resultsDiv = $('results');
       const openTabBtn = $('openTabBtn');
       const keywordInput = $('keyword');
-      const kwCountBadge = $('kwCountBadge');
       const copyKwBtn = $('copyKwBtn');
       const pasteKwBtn = $('pasteKwBtn');
       const clearKwBtn = $('clearKwBtn');
       if (!collectBtn) return;
 
-      // Open in a new tab — the standalone UI already IS a tab, so it opens itself.
       if (openTabBtn) {
         openTabBtn.onclick = () => window.open(location.href, '_blank');
       }
 
-      // Keyword counter + live updates.
       if (keywordInput) {
         keywordInput.addEventListener('input', updateKeywordCount);
         keywordInput.addEventListener('change', updateKeywordCount);
       }
       updateKeywordCount();
+      updateLocationKpi();
 
-      // Auto-save every settings field as the user edits it: keywords,
-      // ASIN count, all Accuracy toggles (incl. Kitchen Relevance),
-      // metric filters and negative words.
       const SETTING_FIELD_IDS = ['keyword', 'count', 'strictRelevance', 'strictGender',
         'excludeAccessories', 'excludeSponsored', 'kitchenRelevance', 'showBrowser', 'usLocation',
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
@@ -2409,20 +1763,22 @@
         const el = $(id);
         if (!el) return;
         el.addEventListener('input', saveSettingsSoon);
-        el.addEventListener('change', saveSettingsSoon);
+        el.addEventListener('change', () => {
+          updateLocationKpi();
+          saveSettingsSoon();
+        });
       });
 
-      // Copy keywords.
       if (copyKwBtn) {
         copyKwBtn.onclick = () => {
           const text = keywordInput ? keywordInput.value.trim() : '';
           if (!text) { showToast("No keywords to copy!"); return; }
           const count = getParsedKeywords(text).length;
           copyTextToClipboard(text, `Copied ${count} ${count === 1 ? 'keyword' : 'keywords'}!`);
+          flashCopiedBtn(copyKwBtn, 'Copied!');
         };
       }
 
-      // Paste keywords (clipboard API, with Ctrl+V fallback like the extension).
       if (pasteKwBtn) {
         pasteKwBtn.onclick = async () => {
           try {
@@ -2451,7 +1807,6 @@
         };
       }
 
-      // Clear keywords.
       if (clearKwBtn) {
         clearKwBtn.onclick = () => {
           if (!keywordInput || !keywordInput.value.trim()) { showToast("Keywords field is already empty!"); return; }
@@ -2463,16 +1818,18 @@
         };
       }
 
-      // Start collecting.
       collectBtn.onclick = async (e) => {
         e.preventDefault();
         const keywords = getParsedKeywords($('keyword').value);
         if (keywords.length === 0) {
-          statusDiv.innerHTML = `<span style="color: var(--destructive);">Please enter at least one keyword.</span>`;
+          statusDiv.innerHTML = `<span style="color: hsl(var(--destructive));">Please enter at least one keyword.</span>`;
           return;
         }
         collectBtn.disabled = true;
+        setBtnState(collectBtn, true, 'Starting...');
         stopBtn.style.display = "inline-flex";
+        stopBtn.disabled = false;
+        setBtnState(stopBtn, false);
         if (resultsActions) resultsActions.style.display = "none";
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Starting background scrape...</span>`;
         resultsDiv.style.display = "none";
@@ -2484,26 +1841,28 @@
           });
           const data = await res.json();
           if (!res.ok || (data && data.error)) {
-            statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml((data && data.error) || res.statusText)}</span>`;
+            statusDiv.innerHTML = `<span style="color: hsl(var(--destructive));">Error: ${escapeHtml((data && data.error) || res.statusText)}</span>`;
             collectBtn.disabled = false;
+            setBtnState(collectBtn, false);
             stopBtn.style.display = "none";
             return;
           }
           if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
         } catch (err) {
-          statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml(err.message)}</span>`;
+          statusDiv.innerHTML = `<span style="color: hsl(var(--destructive));">Error: ${escapeHtml(err.message)}</span>`;
           collectBtn.disabled = false;
+          setBtnState(collectBtn, false);
           stopBtn.style.display = "none";
         }
       };
 
-      // Stop.
       stopBtn.onclick = async () => {
+        stopBtn.disabled = true;
+        setBtnState(stopBtn, true, 'Stopping...');
         await fetch('/api/stop', { method: 'POST' });
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Stopping scraper...</span>`;
       };
 
-      // Verify ASINs: dp-check every collected ASIN (live title + stock).
       const verifyBtn = $('verifyBtn');
       if (verifyBtn) {
         verifyBtn.onclick = async () => {
@@ -2512,6 +1871,7 @@
             return;
           }
           verifyBtn.disabled = true;
+          setBtnState(verifyBtn, true, 'Verifying...');
           statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Starting dp verification...</span>`;
           try {
             const res = await fetch('/api/verify', {
@@ -2520,19 +1880,20 @@
             });
             const data = await res.json();
             if (!res.ok || (data && data.error)) {
-              statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml((data && data.error) || res.statusText)}</span>`;
+              statusDiv.innerHTML = `<span style="color: hsl(var(--destructive));">Error: ${escapeHtml((data && data.error) || res.statusText)}</span>`;
               verifyBtn.disabled = false;
+              setBtnState(verifyBtn, false);
               return;
             }
             if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
           } catch (err) {
-            statusDiv.innerHTML = `<span style="color: var(--destructive);">Error: ${escapeHtml(err.message)}</span>`;
+            statusDiv.innerHTML = `<span style="color: hsl(var(--destructive));">Error: ${escapeHtml(err.message)}</span>`;
             verifyBtn.disabled = false;
+            setBtnState(verifyBtn, false);
           }
         };
       }
 
-      // Copy all keywords & ASINs (comma-separated, one keyword per line).
       if (copyAsinsBtn) {
         copyAsinsBtn.onclick = async () => {
           if (!currentScrapeState || !Array.isArray(currentScrapeState.results) || currentScrapeState.results.length === 0) {
@@ -2542,11 +1903,11 @@
           try {
             const d = await (await fetch('/api/copy')).json();
             copyTextToClipboard(d.text, "Keywords & ASINs copied to clipboard!");
+            flashCopiedBtn(copyAsinsBtn, 'Copied!');
           } catch (e) { showToast("Copy failed"); }
         };
       }
 
-      // Download CSV.
       if (downloadCsvBtn) {
         downloadCsvBtn.onclick = async () => {
           try {
@@ -2565,7 +1926,6 @@
         };
       }
 
-      // Clear All — two-stage inline confirm (no browser confirm() dialog).
       if (clearAllBtn) {
         let confirmClearTimer = null;
         const clearSvg = `
@@ -2598,7 +1958,6 @@
         };
       }
 
-      // Results clicks: remove ASIN / remove keyword / open product link.
       if (resultsDiv) {
         resultsDiv.addEventListener('click', (e) => {
           const removeAsinBtn = e.target.closest('.remove-asin-btn');
@@ -2625,20 +1984,35 @@
         });
       }
 
-      // Video Inputs tab wiring.
+      // 3-Tab Navigation: Scraper / Video Inputs / Auto Collect & Drive
       const tabScraperBtn = $('tabScraperBtn');
       const tabInputsBtn = $('tabInputsBtn');
+      const tabAutoCollectBtn = $('tabAutoCollectBtn');
+      const mobScraperBtn = $('mobScraperBtn');
+      const mobInputsBtn = $('mobInputsBtn');
+      const mobAutoCollectBtn = $('mobAutoCollectBtn');
       const scraperPane = $('scraperPane');
       const inputsPane = $('inputsPane');
+      const autoCollectPane = $('autoCollectPane');
+
       function showTab(which) {
-        const inputs = which === 'inputs';
-        scraperPane.style.display = inputs ? 'none' : '';
-        inputsPane.style.display = inputs ? '' : 'none';
-        tabScraperBtn.classList.toggle('active', !inputs);
-        tabInputsBtn.classList.toggle('active', inputs);
+        const panes = { scraper: scraperPane, inputs: inputsPane, autocollect: autoCollectPane };
+        const desktopBtns = { scraper: tabScraperBtn, inputs: tabInputsBtn, autocollect: tabAutoCollectBtn };
+        const mobileBtns = { scraper: mobScraperBtn, inputs: mobInputsBtn, autocollect: mobAutoCollectBtn };
+        Object.keys(panes).forEach(k => {
+          if (panes[k]) panes[k].style.display = (k === which) ? '' : 'none';
+          const db = desktopBtns[k];
+          if (db) db.classList.toggle('active', k === which);
+          const mb = mobileBtns[k];
+          if (mb) mb.classList.toggle('active', k === which);
+        });
       }
       if (tabScraperBtn) tabScraperBtn.onclick = () => showTab('scraper');
       if (tabInputsBtn) tabInputsBtn.onclick = () => showTab('inputs');
+      if (tabAutoCollectBtn) tabAutoCollectBtn.onclick = () => showTab('autocollect');
+      if (mobScraperBtn) mobScraperBtn.onclick = () => showTab('scraper');
+      if (mobInputsBtn) mobInputsBtn.onclick = () => showTab('inputs');
+      if (mobAutoCollectBtn) mobAutoCollectBtn.onclick = () => showTab('autocollect');
 
       const addKwBtn = $('inputsAddKeywordBtn');
       if (addKwBtn) addKwBtn.onclick = () => {
@@ -2709,52 +2083,109 @@
         if (skippedKw.length) {
           showToast(`Skipped (no ASIN ticked): ${skippedKw.join(', ')}`);
         }
-        const res = await fetch('/api/download-inputs', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jobs,
-            verifyGate: $('verifyGate').checked,
-            verifyGateOverride: $('verifyGateOverride').checked
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { showToast(data.error || 'Could not start download.'); return; }
-        showToast(`Downloading video inputs for ${data.total} ASINs...`);
-        fetchState();
+        dlBtn.disabled = true;
+        setBtnState(dlBtn, true, 'Starting...');
+        try {
+          const res = await fetch('/api/download-inputs', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jobs,
+              verifyGate: $('verifyGate').checked,
+              verifyGateOverride: $('verifyGateOverride').checked
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || 'Could not start download.');
+            dlBtn.disabled = false;
+            setBtnState(dlBtn, false);
+            return;
+          }
+          showToast(`Downloading video inputs for ${data.total} ASINs...`);
+          fetchState();
+        } catch (err) {
+          showToast('Could not start download.');
+          dlBtn.disabled = false;
+          setBtnState(dlBtn, false);
+        }
       };
       const inStopBtn = $('inputsStopBtn');
       if (inStopBtn) inStopBtn.onclick = async () => {
+        inStopBtn.disabled = true;
+        setBtnState(inStopBtn, true, 'Stopping...');
         await fetch('/api/stop', { method: 'POST' });
         fetchState();
       };
       const autoRunBtn = $('autoCollectRunBtn');
       if (autoRunBtn) autoRunBtn.onclick = async () => {
-        const res = await fetch('/api/auto-collect/run', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cfg())
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { showToast(data.error || 'Could not start Auto Collect.'); return; }
-        showToast('Auto Collect started...');
-        ensurePolling();
-        fetchState();
+        autoRunBtn.disabled = true;
+        setBtnState(autoRunBtn, true, 'Starting...');
+        try {
+          const res = await fetch('/api/auto-collect/run', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg())
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || 'Could not start Auto Collect.');
+            autoRunBtn.disabled = false;
+            setBtnState(autoRunBtn, false);
+            return;
+          }
+          showToast('Auto Collect started...');
+          ensurePolling();
+          fetchState();
+        } catch (err) {
+          showToast('Could not start Auto Collect.');
+          autoRunBtn.disabled = false;
+          setBtnState(autoRunBtn, false);
+        }
       };
       const autoRefreshBtn = $('autoCollectRefreshBtn');
       if (autoRefreshBtn) autoRefreshBtn.onclick = async () => {
-        const res = await fetch('/api/auto-collect/refresh-queues', { method: 'POST' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { showToast(data.error || 'Could not refresh queues.'); return; }
-        showToast('Queues refreshed.');
-        fetchState();
+        if (isRefreshingQueues) return;
+        isRefreshingQueues = true;
+        autoRefreshBtn.disabled = true;
+        setBtnState(autoRefreshBtn, true, 'Refreshing...');
+        const stEl = $('autoCollectStatus');
+        if (stEl) stEl.textContent = 'Refreshing queues from Google Drive...';
+        try {
+          const res = await fetch('/api/auto-collect/refresh-queues', { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || 'Could not refresh queues.');
+            if (stEl) stEl.textContent = data.error || 'Queue refresh failed.';
+            return;
+          }
+          showToast('Queues refreshed.');
+          await fetchState();
+        } catch (err) {
+          showToast('Could not refresh queues.');
+          if (stEl) stEl.textContent = 'Queue refresh failed.';
+        } finally {
+          isRefreshingQueues = false;
+          setBtnState(autoRefreshBtn, false);
+          const curAuto = (currentScrapeState && currentScrapeState.autoCollect) || {};
+          const stillBusy = !!(currentScrapeState && (currentScrapeState.isRunning || currentScrapeState.isVerifying || currentScrapeState.isDownloadingInputs || curAuto.running));
+          autoRefreshBtn.disabled = stillBusy;
+        }
       };
       const driveAllBtn = $('driveUploadAllBtn');
       if (driveAllBtn) driveAllBtn.onclick = async () => {
-        const res = await fetch('/api/drive/upload-all', { method: 'POST' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { showToast(data.error || 'Nothing to upload.'); return; }
-        showToast(`Uploading ${data.count} zip(s) to Google Drive...`);
-        ensurePolling();
-        fetchState();
+        driveAllBtn.disabled = true;
+        setBtnState(driveAllBtn, true, 'Queueing...');
+        try {
+          const res = await fetch('/api/drive/upload-all', { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { showToast(data.error || 'Nothing to upload.'); return; }
+          showToast(`Uploading ${data.count} zip(s) to Google Drive...`);
+          ensurePolling();
+          fetchState();
+        } finally {
+          setBtnState(driveAllBtn, false);
+          const hasConn = !!((currentScrapeState && currentScrapeState.driveProjects) || []).some(p => p.connected);
+          driveAllBtn.disabled = !hasConn;
+        }
       };
       const clearFilesBtn = $('clearInputsFilesBtn');
       if (clearFilesBtn) {
@@ -2783,8 +2214,6 @@
         };
       }
 
-      // Restore the saved Selected Keywords, then load the current
-      // state (polling runs while scraping or uploading).
       renderInputJobs();
       fetchState();
       window.addEventListener('beforeunload', () => {
