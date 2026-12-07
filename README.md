@@ -433,6 +433,21 @@ collected.
   pages (`amazon.com` only). It does not scrape product detail pages,
   bestseller lists, or other marketplaces.
 
+
+## Job queue
+
+Only one Amazon job (Scraper / Verify ASINs / Video Inputs
+download / Auto Collect) runs at a time — they share one browser
+profile. Starting a job while another runs no longer fails: the
+job is queued and starts by itself when the current job finishes.
+The strip under the header shows the running job and the queue on
+every tab; each queued job can be removed with its ✕ button.
+**Stop** also pauses the queue (queued jobs wait for **Resume
+queue** instead of firing into a possible Amazon block). The
+nightly Auto Collect run queues the same way when the PC is busy
+at 23:30. The queue is kept in memory — restarting the app
+clears it (the nightly schedule itself is unaffected).
+
 ## Auto Collect (Phase A)
 
 The Video Inputs tab's **Auto Collect** card runs the whole

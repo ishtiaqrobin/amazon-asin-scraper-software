@@ -1934,24 +1934,28 @@ def run_scheduler_tests():
         app_module.APP_STARTED_AT = STARTED_EVENING
         app_module.run_auto_collect = fake_run
 
-        # Busy at 21:30 -> wait, no mark; idle 21:45 -> fire once.
+        # Busy at 21:30 -> tonight's run queues + marks; when the
+        # slot frees, dispatch runs it once; no retry after.
+        app_module.job_queue.clear()
         with app_module.lock:
             app_module.state["isRunning"] = True
         d = app_module._scheduler_tick(at(6, 21, 30))
-        busy_ok = d["action"] == "busy-wait" and not calls
+        busy_ok = (d["action"] == "busy-wait" and not calls
+                   and len(app_module.job_queue) == 1
+                   and app_module.job_queue[0]["type"] == "autocollect")
         with app_module.lock:
             app_module.state["isRunning"] = False
-        d = app_module._scheduler_tick(at(6, 21, 45))
+        app_module._dispatch_jobs()
         wait_idle()
         reg_now = app_module.auto_registry.schedule_state()
         d2 = app_module._scheduler_tick(at(6, 21, 50))
         wait_idle()
-        check("tick: busy-wait, fire once, blocked-night no retry",
-              busy_ok and d["action"] == "fire"
-              and calls == [1]
+        check("tick: busy-wait queues, dispatch fires once, no retry",
+              busy_ok and calls == [1]
               and reg_now.get("last_run_date") == "2026-12-06"
               and reg_now.get("last_run_source") == "scheduled"
-              and d2["action"] == "done" and calls == [1],
+              and d2["action"] == "done" and calls == [1]
+              and not app_module.job_queue,
               repr((d, reg_now, calls)))
 
         # Missed marking: fresh registry, busy through window.
@@ -1967,7 +1971,8 @@ def run_scheduler_tests():
               d["action"] == "missed" and d2["action"] == "missed"
               and app_module.auto_registry.schedule_state().get(
                   "missed_date") == "2026-12-06"
-              and calls == [1],
+              and calls == [1]
+              and not app_module.job_queue,
               repr((d, d2, calls)))
 
         # Catch-up: app starts after the window, tick fires.
@@ -2046,6 +2051,199 @@ def run_scheduler_tests():
     return 0 if passed == total else 1
 
 
+
+
+def run_jobqueue_tests():
+    """Job queue: enqueue while busy, FIFO dispatch, cancel,
+    Stop-pause + Resume, Auto Collect dedupe, validation drop,
+    scheduler busy-wait enqueue, and endpoint behaviour."""
+    import app as app_module
+
+    passed = total = 0
+
+    def check(label, ok, detail=""):
+        nonlocal passed, total
+        total += 1
+        passed += bool(ok)
+        print(f"[{total:02d}] {'PASS' if ok else 'FAIL'} {label}"
+              f"{'' if ok else ' ' + detail}")
+
+    started = []
+    orig = {name: getattr(app_module, name) for name in
+            ("_start_scrape", "_start_verify", "_start_download",
+             "_claim_auto_collect_start")}
+
+    def fake_scrape(data):
+        started.append(("scrape", data.get("keyword")))
+        app_module.state["isRunning"] = True
+        return True, None
+
+    def fake_verify(data):
+        started.append(("verify", None))
+        app_module.state["isVerifying"] = True
+        return True, None
+
+    def fake_download(payload):
+        started.append(("download",
+                        [j["keyword"] for j in payload["jobs"]]))
+        app_module.state["isDownloadingInputs"] = True
+        return True, None
+
+    def fake_claim(text, respect_uploads=False):
+        started.append(("autocollect", text))
+        app_module.state["autoCollect"]["running"] = True
+        return True
+
+    def reset():
+        app_module.job_queue.clear()
+        started.clear()
+        st = app_module.state
+        st["isRunning"] = st["isVerifying"] = False
+        st["isDownloadingInputs"] = False
+        st["autoCollect"]["running"] = False
+        st["queuePaused"] = False
+        st["results"] = [{"keyword": "k", "items": [{"asin": "B000000001"}]}]
+
+    app_module._start_scrape = fake_scrape
+    app_module._start_verify = fake_verify
+    app_module._start_download = fake_download
+    app_module._claim_auto_collect_start = fake_claim
+    try:
+        client = app_module.app.test_client()
+
+        # Idle start runs immediately (no queue).
+        reset()
+        r = client.post("/api/start", json={"keyword": "chef knife"})
+        check("idle scrape starts immediately",
+              r.status_code == 200 and not r.get_json().get("queued")
+              and started == [("scrape", "chef knife")],
+              str(r.get_json()))
+
+        # Busy start queues; dispatch on finish, FIFO.
+        r = client.post("/api/download-inputs", json={
+            "jobs": [{"keyword": "Air Fryer", "asins": ["B000000002"]}]})
+        check("busy download queues with position",
+              r.get_json().get("queued") is True
+              and r.get_json().get("position") == 1,
+              str(r.get_json()))
+        r = client.post("/api/verify", json={})
+        check("second busy job queues behind the first",
+              r.get_json().get("position") == 2, str(r.get_json()))
+        app_module._dispatch_jobs()
+        check("dispatch waits while busy", len(started) == 1)
+        app_module.state["isRunning"] = False
+        app_module._dispatch_jobs()
+        check("dispatch starts first queued job (FIFO)",
+              started[-1] == ("download", ["Air Fryer"])
+              and len(app_module.job_queue) == 1, str(started))
+        app_module.state["isDownloadingInputs"] = False
+        app_module._dispatch_jobs()
+        check("dispatch starts next job after finish",
+              started[-1][0] == "verify"
+              and not app_module.job_queue, str(started))
+
+        # Validation still instant: empty keyword never queues.
+        reset()
+        app_module.state["isRunning"] = True
+        r = client.post("/api/start", json={"keyword": "  "})
+        check("empty keyword rejected, not queued",
+              r.status_code == 400 and not app_module.job_queue)
+
+        # Cancel removes a queued job.
+        r = client.post("/api/start", json={"keyword": "tea pot"})
+        job_id = r.get_json()["jobId"]
+        r = client.post("/api/jobs/cancel", json={"id": job_id})
+        check("cancel removes queued job",
+              r.get_json().get("success") is True
+              and not app_module.job_queue)
+
+        # Stop pauses dispatch; Resume restarts it.
+        client.post("/api/start", json={"keyword": "tea pot"})
+        client.post("/api/stop")
+        app_module.state["isRunning"] = False
+        app_module._dispatch_jobs()
+        check("Stop pauses queue dispatch",
+              app_module.state["queuePaused"] is True
+              and len(app_module.job_queue) == 1
+              and ("scrape", "tea pot") not in started)
+        client.post("/api/jobs/resume")
+        check("Resume dispatches the queued job",
+              started[-1] == ("scrape", "tea pot")
+              and not app_module.job_queue, str(started))
+
+        # Auto Collect dedupes while queued.
+        reset()
+        app_module.state["isRunning"] = True
+        client.post("/api/auto-collect/run", json={})
+        r = client.post("/api/auto-collect/run", json={})
+        check("queued Auto Collect dedupes",
+              len(app_module.job_queue) == 1
+              and r.get_json().get("queued") is True)
+
+        # Queued verify with results gone drops with a note.
+        reset()
+        app_module.state["isRunning"] = True
+        client.post("/api/verify", json={})
+        app_module.state["results"] = []
+        app_module.state["isRunning"] = False
+        app_module._start_verify = orig["_start_verify"]
+        app_module._dispatch_jobs()
+        check("stale queued verify drops with status note",
+              not app_module.job_queue
+              and "dropped" in app_module.state["status"],
+              app_module.state["status"])
+        app_module._start_verify = fake_verify
+
+        # Scheduler busy-wait enqueues + marks the run.
+        reset()
+        app_module.state["isRunning"] = True
+        import datetime as _dt
+        now = _dt.datetime(2026, 12, 7, 23, 35)
+        app_module.APP_STARTED_AT = _dt.datetime(2026, 12, 7, 18, 0)
+        sched_state = {}
+        app_module.auto_registry.schedule_state = lambda: sched_state
+        marked = []
+        app_module.auto_registry.mark_schedule_run = (
+            lambda d, s, t: marked.append((d, s)))
+        app_module.auto_registry.save = lambda: None
+        orig_load = app_module.load_settings
+        app_module.load_settings = lambda: {
+            "autoCollectSchedule": {"enabled": True, "time": "23:30",
+                                    "catch_up": True}}
+        try:
+            decision = app_module._scheduler_tick(now)
+        finally:
+            app_module.load_settings = orig_load
+        check("scheduler busy-wait enqueues tonight's run",
+              decision["action"] == "busy-wait"
+              and len(app_module.job_queue) == 1
+              and app_module.job_queue[0]["type"] == "autocollect"
+              and marked == [("2026-12-07", "scheduled")],
+              f"{decision} {marked}")
+
+        # State snapshot exposes queue + current job.
+        app_module._sync_queue_state()
+        st = client.get("/api/state").get_json()
+        check("state exposes jobQueue + currentJob",
+              isinstance(st.get("jobQueue"), list)
+              and st.get("currentJob") == "Scraper", str(st.get("currentJob")))
+
+        # UI: queue strip + queue-mode buttons present.
+        html = open("templates/index.html").read()
+        check("UI has queue strip, cancel, resume, queue labels",
+              all(x in html for x in (
+                  'id="jobQueueBar"', 'job-cancel-btn',
+                  'id="jobQueueResumeBtn"', "'Queue Scrape'",
+                  "'Queue Download'", "'Queue Run'",
+                  "renderJobQueue(state)")))
+    finally:
+        for name, fn in orig.items():
+            setattr(app_module, name, fn)
+        reset()
+
+    print(f"JOBQUEUE TESTS: {passed}/{total} passed")
+    return 0 if passed == total else 1
+
 def main():
     args = sys.argv[1:]
     if args and args[0] == "--relevance-tests":
@@ -2060,6 +2258,8 @@ def main():
         return run_auto_collect_tests()
     if args and args[0] == "--scheduler-tests":
         return run_scheduler_tests()
+    if args and args[0] == "--jobqueue-tests":
+        return run_jobqueue_tests()
     keywords = args or ["Sourdough Starter Kit", "Salsa Bowl Set", "Turkey Baster"]
     config = {"keywords": keywords, "count": 5, "minRating": 0, "minReviews": 0,
               "minSales": 0, "minPrice": 0, "maxPrice": 0, "strictRelevance": True,

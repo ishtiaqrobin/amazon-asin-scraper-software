@@ -146,6 +146,17 @@
     <!-- Main Dashboard Container -->
     <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
 
+      <!-- Job Queue Strip (visible on every tab) -->
+      <div id="jobQueueBar" class="shadcn-card px-4 py-3" style="display: none;">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="font-semibold flex items-center gap-1.5">
+            <span class="pulse-dot"></span><span id="jobQueueRunning">Running</span>
+          </span>
+          <span id="jobQueueChips" class="flex flex-wrap items-center gap-1.5"></span>
+          <button type="button" id="jobQueueResumeBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm" style="display: none;">Resume queue</button>
+        </div>
+      </div>
+
       <!-- Top 4-Card Live Status & Metrics Strip -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div class="shadcn-card p-4 flex items-center justify-between gap-2">
@@ -1096,6 +1107,53 @@
       } catch (e) { }
     }
 
+    function setQueueBtn(btn, label) {
+      if (!btn) return;
+      if (btn.dataset.origHtml === undefined) btn.dataset.origHtml = btn.innerHTML;
+      btn.disabled = false;
+      btn.dataset.busyLabel = label;
+      btn.innerHTML = `<span>${escapeHtml(label)}</span>`;
+    }
+
+    function renderJobQueue(state) {
+      const bar = $('jobQueueBar');
+      if (!bar) return;
+      const queue = state.jobQueue || [];
+      const running = state.currentJob || '';
+      bar.style.display = (running || queue.length) ? '' : 'none';
+      const runEl = $('jobQueueRunning');
+      if (runEl) runEl.textContent = running
+        ? `Running: ${running}` : 'Queue';
+      const chips = $('jobQueueChips');
+      if (chips) {
+        chips.innerHTML = queue.map((j, i) =>
+          `<span class="px-2 py-1 rounded-md bg-muted border border-border flex items-center gap-1.5">` +
+          `<span>${i + 1}. ${escapeHtml(j.label)}</span>` +
+          `<button type="button" class="job-cancel-btn" data-job-id="${j.id}" title="Remove from queue">✕</button></span>`
+        ).join('');
+        chips.querySelectorAll('.job-cancel-btn').forEach(b => {
+          b.onclick = async () => {
+            await fetch('/api/jobs/cancel', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: Number(b.dataset.jobId) })
+            });
+            fetchState();
+          };
+        });
+      }
+      const resume = $('jobQueueResumeBtn');
+      if (resume) {
+        resume.style.display = (state.queuePaused && queue.length) ? '' : 'none';
+        resume.onclick = async () => {
+          await fetch('/api/jobs/resume', { method: 'POST' });
+          fetchState();
+        };
+      }
+      if (state.queuePaused && queue.length && runEl) {
+        runEl.textContent = (running ? `Running: ${running} · ` : '') + 'Queue paused';
+      }
+    }
+
     function handleStateUpdate(state) {
       currentScrapeState = state;
       if (!state) return;
@@ -1112,14 +1170,12 @@
       const isBusy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning);
       const vb = $('verifyBtn');
       if (isBusy) {
-        collectBtn.disabled = true;
-        setBtnState(collectBtn, true, state.isRunning ? 'Scanning...' : (state.isVerifying ? 'Verifying...' : 'Busy...'));
+        setQueueBtn(collectBtn, 'Queue Scrape');
         stopBtn.style.display = "inline-flex";
         stopBtn.disabled = !!state.isCancelled;
         setBtnState(stopBtn, !!state.isCancelled, 'Stopping...');
         if (vb) {
-          vb.disabled = true;
-          setBtnState(vb, !!state.isVerifying, 'Verifying...');
+          setQueueBtn(vb, 'Queue Verify');
         }
         statusDiv.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.status)}</span>`;
       } else {
@@ -1294,6 +1350,7 @@
         if (resultsEmpty) resultsEmpty.style.display = "block";
       }
 
+      renderJobQueue(state);
       renderInputs(state);
     }
 
@@ -1352,8 +1409,8 @@
       const dlBtn = $('inputsDownloadBtn');
       const stopBtn = $('inputsStopBtn');
       if (dlBtn) {
-        dlBtn.disabled = busy;
-        setBtnState(dlBtn, !!state.isDownloadingInputs, 'Downloading...');
+        if (busy) setQueueBtn(dlBtn, 'Queue Download');
+        else { dlBtn.disabled = false; setBtnState(dlBtn, false); }
       }
       if (stopBtn) {
         const stoppable = state.isDownloadingInputs || autoRunning;
@@ -1611,9 +1668,12 @@
       });
       const runBtn = $('autoCollectRunBtn');
       if (runBtn) {
-        runBtn.disabled = busy
-          || !channels.some(c => c.enabled && c.connected);
-        setBtnState(runBtn, !!auto.running, 'Running...');
+        const canRun = channels.some(c => c.enabled && c.connected);
+        if (busy && canRun) setQueueBtn(runBtn, 'Queue Run');
+        else {
+          runBtn.disabled = busy || !canRun;
+          setBtnState(runBtn, !!auto.running, 'Running...');
+        }
       }
       const refreshBtn = $('autoCollectRefreshBtn');
       if (refreshBtn) {
@@ -1846,6 +1906,10 @@
             setBtnState(collectBtn, false);
             stopBtn.style.display = "none";
             return;
+          }
+          if (data && data.queued) {
+            statusDiv.innerHTML = `<span class="pulse-dot"></span><span>Queued — starts when the current job finishes.</span>`;
+            fetchState();
           }
           if (!pollInterval) pollInterval = setInterval(fetchState, 1000);
         } catch (err) {
