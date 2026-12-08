@@ -900,13 +900,14 @@ def run_auto_collect():
     date = _dt.date.today().isoformat()
     max_keywords = int(settings.get("autoCollectMaxKeywords") or 25)
     work, channel_files, fetch_notes = [], {}, {}
-    remaining = max_keywords
+    skipped_channels = []
     for channel in settings.get("channels") or []:
         if not channel.get("enabled"):
             continue
         if not _channel_connected(channel):
             fetch_notes[channel["id"]] = [
                 "Drive not connected for this channel — skipped"]
+            skipped_channels.append(channel)
             continue
         entries, file_ids, notes = _fetch_channel_queue(channel,
                                                         settings)
@@ -942,29 +943,21 @@ def run_auto_collect():
                 continue
             kept.append(entry)
         auto_registry.save()
-        if remaining <= 0:
+        # The cap is PER CHANNEL: a shared budget let the first
+        # channel (Smart Picks, 20 + 5 recollects = 25) starve
+        # every later channel to zero, silently (2026-12-07:
+        # Neat Habitat's 40 queued keywords never ran).
+        if len(kept) > max_keywords:
             fetch_notes[channel["id"]].append(
-                f"run cap ({max_keywords}) reached — "
-                f"{len(kept)} keyword(s) left for next run")
-            kept = []
-        elif len(kept) > remaining:
-            fetch_notes[channel["id"]].append(
-                f"run cap ({max_keywords}) — "
-                f"{len(kept) - remaining} keyword(s) left for "
-                f"next run")
-            kept = kept[:remaining]
-        remaining -= len(kept)
+                f"channel cap ({max_keywords}) — "
+                f"{len(kept) - max_keywords} keyword(s) left "
+                f"for next run")
+            kept = kept[:max_keywords]
         if kept:
             work.append({"channel": channel, "keywords": kept})
+        elif fetch_notes[channel["id"]]:
+            skipped_channels.append(channel)
     refresh_auto_collect_state()
-    if not work:
-        with lock:
-            state["autoCollect"]["running"] = False
-        _set_auto_status(
-            "Auto Collect: no pending keywords in any connected "
-            "channel queue.")
-        refresh_auto_collect_state()
-        return
 
     # Recollect bookkeeping: manual-needed outcomes consume the
     # recollect retry budget, and a recollected zip replaces the
@@ -1069,6 +1062,30 @@ def run_auto_collect():
                                  "negativeKeywords", "")).split(",")
                              if w.strip()],
     }
+    # Channels that had queue notes but no work (cap overflow,
+    # all duplicate-guarded, Drive disconnected) still get a
+    # report, so the skip is visible in Drive + the UI card
+    # instead of silent.
+    for channel in skipped_channels:
+        try:
+            on_channel_done(channel, [], [])
+        except Exception as exc:
+            print(f"Auto Collect skip report failed: {exc}")
+    if not work:
+        with lock:
+            state["autoCollect"]["running"] = False
+        if skipped_channels:
+            names = ", ".join(c.get("name") or c["id"]
+                              for c in skipped_channels)
+            _set_auto_status(
+                f"Auto Collect: nothing collected — {names} "
+                f"skipped, see channel report.")
+        else:
+            _set_auto_status(
+                "Auto Collect: no pending keywords in any "
+                "connected channel queue.")
+        refresh_auto_collect_state()
+        return
     try:
         scraper.auto_collect(work, config, {
             "on_keyword": on_keyword,
@@ -1079,6 +1096,12 @@ def run_auto_collect():
             state["autoCollect"]["running"] = False
             state["inputsZips"] = scan_inputs_zips()
         refresh_auto_collect_state()
+    if skipped_channels:
+        names = ", ".join(c.get("name") or c["id"]
+                          for c in skipped_channels)
+        _set_auto_status(
+            f"Auto Collect finished. {names}: keywords left "
+            f"for next run — see channel report.")
 
 
 refresh_auto_collect_state()

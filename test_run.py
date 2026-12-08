@@ -2244,6 +2244,120 @@ def run_jobqueue_tests():
     print(f"JOBQUEUE TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
+
+
+def run_channelcap_tests():
+    """Per-channel Auto Collect cap (2026-12-07 bug: the shared
+    25-keyword budget let Smart Picks starve Neat Habitat to
+    zero, silently). Each channel gets its own cap; a channel
+    left with keywords still gets a report naming the skip."""
+    import app as app_module
+
+    passed = total = 0
+
+    def check(label, ok, detail=""):
+        nonlocal passed, total
+        total += 1
+        passed += bool(ok)
+        print(f"[{total:02d}] {'PASS' if ok else 'FAIL'} {label}"
+              f"{'' if ok else ' ' + detail}")
+
+    channels = [
+        {"id": "smart-picks", "name": "Smart Picks",
+         "enabled": True, "zip_folder_name": "Video Inputs",
+         "queue_folder_name": "Collect Queue",
+         "drive_projects": ["amazon-tube-pro"]},
+        {"id": "neat-habitat", "name": "Neat Habitat",
+         "enabled": True, "zip_folder_name": "Video Inputs - NH",
+         "queue_folder_name": "Collect Queue",
+         "drive_projects": ["neat-habitat"]},
+    ]
+    queues = {
+        "smart-picks": [{"keyword": f"SP Kw {i}"} for i in range(4)],
+        "neat-habitat": [{"keyword": f"NH Kw {i}"} for i in range(4)],
+    }
+    orig = {n: getattr(app_module, n) for n in
+            ("load_settings", "_channel_connected",
+             "_fetch_channel_queue", "_channel_primary_project",
+             "_channel_project_names", "refresh_auto_collect_state")}
+    orig_uploader = {n: getattr(app_module.uploader, n) for n in
+                     ("zip_name_exists", "upload_small_file")}
+    orig_auto = app_module.scraper.auto_collect
+    orig_registry = app_module.auto_registry
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="cap-test-")
+    app_module.auto_registry = ac.AutoCollectRegistry(
+        os.path.join(tmp, "state.json"))
+    app_module.load_settings = lambda: {
+        "channels": channels, "autoCollectMaxKeywords": 3}
+    app_module._channel_connected = lambda ch: True
+    app_module._fetch_channel_queue = (
+        lambda ch, settings: (list(queues[ch["id"]]), [], []))
+    app_module._channel_primary_project = lambda ch, s: "proj"
+    app_module._channel_project_names = lambda ch: None
+    app_module.refresh_auto_collect_state = lambda: None
+    app_module.uploader.zip_name_exists = (
+        lambda *a, **k: False)
+    reports = []
+    app_module.uploader.upload_small_file = (
+        lambda path, folder, **k: reports.append(path) or "rid")
+    seen_work = {}
+
+    def fake_auto_collect(work, config, callbacks):
+        for item_ in work:
+            seen_work[item_["channel"]["id"]] = [
+                e["keyword"] for e in item_["keywords"]]
+            results = [{"keyword": e["keyword"],
+                        "status": "collected",
+                        "asins": ["B0FILL0001"],
+                        "replacements": [], "failures": [],
+                        "notes": [], "zip_name": "x.zip"}
+                       for e in item_["keywords"]]
+            callbacks["on_channel_done"](item_["channel"],
+                                         results, [])
+
+    app_module.scraper.auto_collect = fake_auto_collect
+    try:
+        app_module.run_auto_collect()
+        check("cap is per channel: second channel not starved",
+              len(seen_work.get("smart-picks", [])) == 3
+              and len(seen_work.get("neat-habitat", [])) == 3,
+              repr(seen_work))
+        nh_report = os.path.join(
+            app_module.AUTO_REPORTS_DIR,
+            f"neat-habitat-collect-report-"
+            f"{__import__('datetime').date.today().isoformat()}"
+            f".json")
+        nh = json.load(open(nh_report)) if os.path.isfile(
+            nh_report) else {}
+        check("overflow note lands in the channel report",
+              any("channel cap (3)" in n
+                  for n in nh.get("run_notes", [])),
+              repr(nh.get("run_notes")))
+
+        # All-skipped run still reports instead of silent finish.
+        seen_work.clear()
+        app_module._channel_connected = (
+            lambda ch: ch["id"] == "smart-picks")
+        app_module.auto_registry = ac.AutoCollectRegistry(
+            os.path.join(tmp, "state2.json"))
+        app_module.load_settings = lambda: {
+            "channels": channels, "autoCollectMaxKeywords": 0}
+        app_module.run_auto_collect()
+        status = app_module.state["autoCollect"]["status"]
+        check("disconnected channel is named in final status",
+              "Neat Habitat" in status, status)
+    finally:
+        app_module.scraper.auto_collect = orig_auto
+        app_module.auto_registry = orig_registry
+        for n, fn in orig.items():
+            setattr(app_module, n, fn)
+        for n, fn in orig_uploader.items():
+            setattr(app_module.uploader, n, fn)
+
+    print(f"CHANNELCAP TESTS: {passed}/{total} passed")
+    return 0 if passed == total else 1
+
 def main():
     args = sys.argv[1:]
     if args and args[0] == "--relevance-tests":
@@ -2260,6 +2374,8 @@ def main():
         return run_scheduler_tests()
     if args and args[0] == "--jobqueue-tests":
         return run_jobqueue_tests()
+    if args and args[0] == "--channelcap-tests":
+        return run_channelcap_tests()
     keywords = args or ["Sourdough Starter Kit", "Salsa Bowl Set", "Turkey Baster"]
     config = {"keywords": keywords, "count": 5, "minRating": 0, "minReviews": 0,
               "minSales": 0, "minPrice": 0, "maxPrice": 0, "strictRelevance": True,
