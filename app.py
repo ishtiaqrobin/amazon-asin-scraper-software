@@ -1811,6 +1811,10 @@ def open_browser():
 
 
 if __name__ == "__main__":
+    # The UI polls /api/state every second; Werkzeug would log
+    # every poll and flood the terminal. Keep warnings/errors.
+    import logging as _logging
+    _logging.getLogger("werkzeug").setLevel(_logging.WARNING)
     if not os.environ.get("ASIN_SCRAPER_NO_BROWSER"):
         threading.Timer(1.2, open_browser).start()
     start_scheduler()

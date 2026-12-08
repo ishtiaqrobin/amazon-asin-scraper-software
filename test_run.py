@@ -871,6 +871,13 @@ def run_inputs_tests():
     # ("'M' is not recognized", seen 2026-12-06).
     base = os.path.dirname(__file__)
     crlf_ok = True
+    installer = open(os.path.join(BASE, "install-autostart.bat"),
+                     encoding="utf-8", errors="ignore").read()
+    check("installer creates no logon task (once-a-day start)",
+          "/SC ONLOGON" not in installer
+          and '/Delete /TN "ASIN Scraper AutoStart"' in installer
+          and "StartWhenAvailable = $false" in installer,
+          "")
     for bat in ("run.bat", "install-autostart.bat",
                 "uninstall-autostart.bat"):
         raw = open(os.path.join(base, bat), "rb").read()
@@ -1833,15 +1840,15 @@ def run_scheduler_tests():
 
     d = ac.scheduler_decision(at(6, 23, 46), SCHED, {},
                               app_started_at=at(6, 23, 45))
-    check("catch-up fires when app starts after window",
-          d["action"] == "fire" and d["source"] == "catch-up",
+    check("no catch-up: app starting after window is missed",
+          d["action"] == "missed",
           repr(d))
 
     d = ac.scheduler_decision(at(7, 9, 1), SCHED,
                               {"last_run_date": "2026-12-05"},
                               app_started_at=at(7, 9, 0))
-    check("catch-up next morning owes last night's run",
-          d["action"] == "fire" and d["source"] == "catch-up"
+    check("no catch-up next morning: last night stays missed",
+          d["action"] == "missed"
           and d["due_date"] == "2026-12-06", repr(d))
 
     d = ac.scheduler_decision(
@@ -1852,7 +1859,7 @@ def run_scheduler_tests():
 
     d = ac.scheduler_decision(at(7, 2, 0), SCHED, {}, busy=True,
                               app_started_at=at(6, 23, 45))
-    check("catch-up busy past grace is missed",
+    check("busy past window is missed (no catch-up)",
           d["action"] == "missed", repr(d))
 
     d = ac.scheduler_decision(at(6, 21, 30),
@@ -1975,17 +1982,18 @@ def run_scheduler_tests():
               and not app_module.job_queue,
               repr((d, d2, calls)))
 
-        # Catch-up: app starts after the window, tick fires.
+        # No catch-up: app starting after the window marks the
+        # night missed and does not fire (once-a-day rule).
         app_module.auto_registry = ac.AutoCollectRegistry(
             os.path.join(tmp, "tick_state3.json"))
         app_module.APP_STARTED_AT = at(6, 23, 45)
         d = app_module._scheduler_tick(at(6, 23, 46))
         wait_idle()
-        check("tick: catch-up fire on late start",
-              d["action"] == "fire" and d["source"] == "catch-up"
-              and calls == [1, 1]
+        check("tick: late start is missed, never catch-up",
+              d["action"] == "missed"
+              and calls == [1]
               and app_module.auto_registry.schedule_state().get(
-                  "last_run_source") == "catch-up",
+                  "missed_date") == "2026-12-06",
               repr((d, calls)))
         sched_info = app_module.state["autoCollect"].get(
             "schedule") or {}

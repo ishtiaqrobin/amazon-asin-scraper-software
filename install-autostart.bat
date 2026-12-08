@@ -2,14 +2,17 @@
 REM Install Windows autostart + wake tasks for the ASIN Scraper
 REM Auto Collect nightly scheduler (Phase B).
 REM
-REM Creates two Task Scheduler tasks:
-REM   1. "ASIN Scraper AutoStart" - starts the scraper minimized
-REM      at every logon (run.bat --autostart).
-REM   2. "ASIN Scraper Wake"      - runs run.bat --autostart daily
-REM      at the wake time (default 21:25, five minutes before the
+REM Creates ONE Task Scheduler task and removes the old logon
+REM task if present:
+REM   "ASIN Scraper Wake" - runs run.bat --autostart daily at
+REM      the wake time (default 21:25, five minutes before the
 REM      21:30 nightly run) with "Wake the computer to run this
 REM      task", so a sleeping PC wakes up for the run. If the app
 REM      is already running, the extra copy exits by itself.
+REM The scraper starts by itself once a day only: no logon
+REM autostart, and a missed wake does not fire when the laptop
+REM is switched on later (StartWhenAvailable off). Leftover
+REM queue is collected with a manual "Run Auto Collect Now".
 REM
 REM On many PCs, creating these tasks needs administrator
 REM permission ("Access is denied" otherwise), so this script
@@ -17,15 +20,15 @@ REM asks Windows for elevation once (click Yes on the prompt).
 REM The tasks still belong to your user account and run
 REM minimized with limited rights.
 REM
-REM These tasks are OPTIONAL helpers, not a requirement: without
-REM them, keep the app open at the run time, or let the catch-up
-REM run collect the queue the next time the app starts.
+REM This task is an OPTIONAL helper, not a requirement: without
+REM it, keep the app open at the run time. A missed night never
+REM auto-runs later.
 REM
 REM Usage: install-autostart.bat [wake-time HH:MM]
 REM        install-autostart.bat            (wake 21:25)
 REM        install-autostart.bat 22:55      (wake 22:55, for a
 REM                                         23:00 run time)
-REM Re-running replaces both tasks (idempotent). Remove them
+REM Re-running replaces the task (idempotent). Remove it
 REM again with uninstall-autostart.bat.
 setlocal
 cd /d %~dp0
@@ -61,14 +64,23 @@ echo  Wake time  : %WAKE_TIME% (set the UI run time 5 min later)
 echo ============================================================
 echo.
 
-REM --- 1. Logon autostart task ------------------------------------
-set "AUTOSTART_OK=0"
-schtasks /Create /TN "ASIN Scraper AutoStart" /TR "\"%APP_DIR%run.bat\" --autostart" /SC ONLOGON /RL LIMITED /F
-if not errorlevel 1 set "AUTOSTART_OK=1"
-if "%AUTOSTART_OK%"=="1" (
-  echo [OK] "ASIN Scraper AutoStart" created ^(starts at logon^).
+REM --- 1. Remove the old logon autostart task ----------------------
+REM The scraper starts by itself ONCE a day (the Wake task
+REM below). It must not auto-start at every logon or when the
+REM laptop is switched on later; leftover queue is a manual
+REM "Run Auto Collect Now" (user decision 2026-12-08).
+set "AUTOSTART_OK=1"
+schtasks /Query /TN "ASIN Scraper AutoStart" >nul 2>&1
+if not errorlevel 1 (
+  schtasks /Delete /TN "ASIN Scraper AutoStart" /F >nul 2>&1
+  if not errorlevel 1 (
+    echo [OK] Old "ASIN Scraper AutoStart" logon task removed.
+  ) else (
+    echo [WARN] Could not remove the old logon task. Delete
+    echo        "ASIN Scraper AutoStart" in Task Scheduler yourself.
+  )
 ) else (
-  echo [FAIL] Could not create the AutoStart task.
+  echo [OK] No logon autostart task present.
 )
 echo.
 
@@ -90,23 +102,13 @@ REM PowerShell can. It also clears the schtasks defaults that
 REM would stop the tasks on battery power or kill the app
 REM after the default 3-day execution limit.
 if "%WAKE_OK%"=="1" (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = Get-ScheduledTask -TaskName 'ASIN Scraper Wake' -ErrorAction Stop; $t.Settings.WakeToRun = $true; $t.Settings.StartWhenAvailable = $true; $t.Settings.MultipleInstances = 'IgnoreNew'; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; $t.Settings.ExecutionTimeLimit = 'PT0S'; Set-ScheduledTask -InputObject $t | Out-Null; Write-Host '[OK] Wake task: WakeToRun + StartWhenAvailable set, battery limits cleared.'"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = Get-ScheduledTask -TaskName 'ASIN Scraper Wake' -ErrorAction Stop; $t.Settings.WakeToRun = $true; $t.Settings.StartWhenAvailable = $false; $t.Settings.MultipleInstances = 'IgnoreNew'; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; $t.Settings.ExecutionTimeLimit = 'PT0S'; Set-ScheduledTask -InputObject $t | Out-Null; Write-Host '[OK] Wake task: WakeToRun set (no start-when-available: a missed wake does not fire on later power-on), battery limits cleared.'"
   if errorlevel 1 (
     echo [WARN] Could not set WakeToRun automatically.
     echo        Open Task Scheduler, double-click "ASIN Scraper Wake",
     echo        Conditions tab, and tick "Wake the computer to run
     echo        this task" yourself. Also untick the two AC-power
     echo        boxes there.
-  )
-  echo.
-)
-if "%AUTOSTART_OK%"=="1" (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = Get-ScheduledTask -TaskName 'ASIN Scraper AutoStart' -ErrorAction Stop; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; $t.Settings.ExecutionTimeLimit = 'PT0S'; Set-ScheduledTask -InputObject $t | Out-Null; Write-Host '[OK] AutoStart task: battery limits cleared.'"
-  if errorlevel 1 (
-    echo [WARN] Could not clear the AutoStart battery limits.
-    echo        Open Task Scheduler, double-click "ASIN Scraper
-    echo        AutoStart", Conditions tab, and untick the two
-    echo        AC-power boxes yourself.
   )
   echo.
 )
@@ -130,23 +132,20 @@ exit /b 0
 :manual_steps
 echo.
 echo ------------------------------------------------------------
-echo The tasks could not be created automatically. They are
-echo OPTIONAL: without them, keep the app open at the run time,
-echo or the catch-up run collects the queue at the next app
-echo start. To create them by hand in Task Scheduler:
+echo The Wake task could not be created automatically. It is
+echo OPTIONAL: without it, keep the app open at the run time.
+echo A missed night never auto-runs later; leftover queue is a
+echo manual "Run Auto Collect Now". To create the task by hand
+echo in Task Scheduler:
 echo.
-echo 1. "ASIN Scraper AutoStart"
-echo    Trigger: At log on.
-echo    Action: Start a program "%APP_DIR%run.bat"
-echo            Arguments: --autostart
-echo.
-echo 2. "ASIN Scraper Wake"
+echo 1. "ASIN Scraper Wake"
 echo    Trigger: Daily at %WAKE_TIME%.
 echo    Action: Start a program "%APP_DIR%run.bat"
 echo            Arguments: --autostart
 echo    Conditions tab: tick "Wake the computer to run this
-echo    task". Settings tab: tick "Run task as soon as possible
-echo    after a scheduled start is missed".
+echo    task". Settings tab: leave "Run task as soon as possible
+echo    after a scheduled start is missed" UNTICKED, so a missed
+echo    wake does not fire when the laptop is switched on later.
 echo ------------------------------------------------------------
 echo.
 pause

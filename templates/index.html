@@ -675,16 +675,11 @@
               </div>
               <span class="label-sub">The PC wake time is set separately by install-autostart.bat — if you change this run time, re-run it with a wake time 5 minutes earlier (e.g. run 21:30 &rarr; install-autostart.bat 21:25).</span>
 
-              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
-                title="If the PC or app was off at run time, run once shortly after the app starts">
+              <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20">
                 <div>
-                  <span class="text-xs font-semibold block">Catch up on start if the run was missed</span>
-                  <span class="text-[11px] text-muted-foreground">Runs once after startup if PC was off</span>
+                  <span class="text-xs font-semibold block">Once a day only</span>
+                  <span class="text-[11px] text-muted-foreground">The run fires at the nightly time only. If the PC was off, leftover queue waits for your manual Run — starting the app later never auto-runs it.</span>
                 </div>
-                <label class="switch">
-                  <input type="checkbox" id="autoCollectScheduleCatchUp" data-checked="{{ 'true' if settings.autoCollectSchedule.catch_up else 'false' }}">
-                  <span class="slider"></span>
-                </label>
               </div>
 
               <div id="autoCollectScheduleStatus" class="label-sub font-mono"></div>
@@ -1005,7 +1000,7 @@
         autoCollectSchedule: {
           enabled: $('autoCollectScheduleEnabled') ? $('autoCollectScheduleEnabled').checked : true,
           time: $('autoCollectScheduleTime') ? $('autoCollectScheduleTime').value : '21:30',
-          catch_up: $('autoCollectScheduleCatchUp') ? $('autoCollectScheduleCatchUp').checked : true
+          catch_up: false
         }
       };
     }
@@ -1686,8 +1681,8 @@
 
     function renderAutoSchedule(auto, busy) {
       const sched = (auto && auto.schedule) || {};
-      ['autoCollectScheduleEnabled', 'autoCollectScheduleTime',
-       'autoCollectScheduleCatchUp'].forEach(id => {
+      ['autoCollectScheduleEnabled', 'autoCollectScheduleTime'
+      ].forEach(id => {
         const el = $(id);
         if (el) el.disabled = !!(auto && auto.running);
       });
@@ -1818,7 +1813,7 @@
         'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload',
         'drivePrimaryProject', 'verifyGate', 'verifyGateOverride',
         'autoCollectMaxKeywords', 'autoCollectScheduleEnabled',
-        'autoCollectScheduleTime', 'autoCollectScheduleCatchUp'];
+        'autoCollectScheduleTime'];
       SETTING_FIELD_IDS.forEach(id => {
         const el = $(id);
         if (!el) return;
