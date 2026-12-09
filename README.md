@@ -433,6 +433,21 @@ collected.
   pages (`amazon.com` only). It does not scrape product detail pages,
   bestseller lists, or other marketplaces.
 
+
+## Job queue
+
+Only one Amazon job (Scraper / Verify ASINs / Video Inputs
+download / Auto Collect) runs at a time — they share one browser
+profile. Starting a job while another runs no longer fails: the
+job is queued and starts by itself when the current job finishes.
+The strip under the header shows the running job and the queue on
+every tab; each queued job can be removed with its ✕ button.
+**Stop** also pauses the queue (queued jobs wait for **Resume
+queue** instead of firing into a possible Amazon block). The
+nightly Auto Collect run queues the same way when the PC is busy
+at 23:30. The queue is kept in memory — restarting the app
+clears it (the nightly schedule itself is unaffected).
+
 ## Auto Collect (Phase A)
 
 The Video Inputs tab's **Auto Collect** card runs the whole
@@ -496,15 +511,18 @@ in Drive).
    tasks needs administrator permission on most PCs, so the
    installer asks Windows for it — click **Yes** on the
    permission prompt (without it, `schtasks` fails with
-   "Access is denied"). It creates **ASIN Scraper AutoStart**
-   (starts the scraper minimized at every logon) and **ASIN
-   Scraper Wake** (daily 21:25, five minutes before the run,
-   with "Wake the computer to run this task"). If your run
-   time is not 21:30, pass the wake time:
-   `install-autostart.bat 22:55` for a 23:00 run. Re-running
-   the installer safely replaces both tasks. If the installer
-   still cannot create a task, it prints the manual Task
-   Scheduler steps for both.
+   "Access is denied"). It creates **ASIN Scraper Wake**
+   (daily 21:25, five minutes before the run, with "Wake the
+   computer to run this task") and removes the old logon
+   autostart task if present: the scraper starts by itself
+   once a day only — never at logon, and a missed wake does
+   not fire when the laptop is switched on later. A missed
+   night stays missed; collect leftover queue with a manual
+   **Run Auto Collect Now**. If your run time is not 21:30,
+   pass the wake time: `install-autostart.bat 22:55` for a
+   23:00 run. Re-running the installer safely replaces the
+   task. If the installer still cannot create it, it prints
+   the manual Task Scheduler steps.
 2. Allow wake timers in Windows power settings:
    **Settings → System → Power & battery → Additional power
    settings → Change plan settings → Change advanced power

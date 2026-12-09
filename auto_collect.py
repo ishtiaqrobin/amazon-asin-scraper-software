@@ -726,7 +726,7 @@ def zip_name_for_keyword(keyword):
 #   each tick until the window ends.
 # - Past the window: if the app itself only started after the
 #   window (PC/app was off), catch-up fires once within 2h of
-#   app start when catch_up is on. Otherwise the night is
+#   app start. Otherwise the night is
 #   marked missed — honestly, in the UI — and never retried.
 # - A fired run is marked at start, so a blocked (CAPTCHA) or
 #   crashed run does not auto-retry that night.
@@ -809,16 +809,13 @@ def scheduler_decision(now, schedule, sched_state, busy=False,
         return {**base,
                 "action": "busy-wait" if busy else "fire",
                 "source": "scheduled"}
-    # Past the window. Catch-up only when the app was not running
-    # during the window (it started after window_end) — an app
-    # that sat busy through the whole window marks the night
-    # missed instead of firing hours late.
-    if sched["catch_up"] and app_started_at is not None \
-            and app_started_at > window_end:
-        if now < app_started_at + CATCH_UP_GRACE:
-            return {**base,
-                    "action": "busy-wait" if busy else "fire",
-                    "source": "catch-up"}
+    # Past the window: the night is missed, full stop. The
+    # scheduled run fires once a day at its set time; a PC or
+    # app that comes up later does NOT catch up on its own —
+    # leftover queue is the user's manual "Run Auto Collect
+    # Now" (user decision 2026-12-08). The catch_up setting is
+    # kept in sanitize_schedule for settings compatibility but
+    # no longer fires anything.
     return {**base, "action": "missed"}
 
 

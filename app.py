@@ -74,6 +74,7 @@ state = {
     "drivePrimaryProject": "", "driveStatus": "",
     "autoCollect": {"running": False, "status": "", "channels": [],
                     "schedule": {}},
+    "jobQueue": [], "queuePaused": False, "currentJob": "",
 }
 lock = threading.Lock()
 worker = None
@@ -653,6 +654,126 @@ def _scheduler_busy():
     return busy or _upload_busy()
 
 
+# -- Job queue --------------------------------------------------------
+# One Amazon job runs at a time (single browser profile). A start
+# request that arrives while a job runs is queued instead of
+# rejected, and starts by itself when the current job finishes.
+# Stop pauses dispatch (the user stopped Amazon work on purpose);
+# Resume or a fresh manual start unpauses it. The queue lives in
+# memory: an app restart clears it (the nightly Auto Collect
+# schedule persists separately in the registry).
+job_queue = []
+_job_seq = 0
+
+JOB_LABELS = {"scrape": "Scraper", "verify": "Verify ASINs",
+              "download": "Video Inputs", "autocollect": "Auto Collect"}
+
+
+def _amazon_busy():
+    with lock:
+        return bool(state["isRunning"] or state.get("isVerifying")
+                    or state.get("isDownloadingInputs")
+                    or state["autoCollect"].get("running"))
+
+
+def _current_job_label():
+    with lock:
+        if state["autoCollect"].get("running"):
+            return "Auto Collect"
+        if state.get("isDownloadingInputs"):
+            return "Video Inputs download"
+        if state.get("isVerifying"):
+            return "Verify ASINs"
+        if state["isRunning"]:
+            kw = state.get("currentKeyword") or ""
+            return f"Scraper — {kw}" if kw else "Scraper"
+    return ""
+
+
+def _sync_queue_state():
+    with lock:
+        state["jobQueue"] = [
+            {"id": j["id"], "type": j["type"], "label": j["label"],
+             "queued_at": j["queued_at"]} for j in job_queue]
+    state["currentJob"] = _current_job_label()
+
+
+def _enqueue_job(job_type, payload, label=None):
+    """Append a job; Auto Collect dedupes (one queued run is
+    enough). Returns the job dict."""
+    global _job_seq
+    with lock:
+        if job_type == "autocollect":
+            for j in job_queue:
+                if j["type"] == "autocollect":
+                    return j
+        _job_seq += 1
+        job = {"id": _job_seq, "type": job_type, "payload": payload,
+               "label": label or JOB_LABELS.get(job_type, job_type),
+               "queued_at": datetime.datetime.now().isoformat(
+                   timespec="seconds")}
+        job_queue.append(job)
+    _sync_queue_state()
+    return job
+
+
+def _start_job(job):
+    """Start one job now. Returns "started", "busy" (try later),
+    or "dropped" (payload no longer valid; a status note says
+    why)."""
+    if _amazon_busy():
+        return "busy"
+    kind, payload = job["type"], job["payload"]
+    if kind == "scrape":
+        ok, err = _start_scrape(payload)
+    elif kind == "verify":
+        ok, err = _start_verify(payload)
+    elif kind == "download":
+        ok, err = _start_download(payload)
+    elif kind == "autocollect":
+        ok = _claim_auto_collect_start(
+            payload.get("status_text", "Auto Collect starting..."))
+        err = None if ok else "busy"
+        if not ok:
+            return "busy"
+    else:
+        ok, err = False, f"Unknown job type {kind}"
+    if ok:
+        _sync_queue_state()
+        return "started"
+    with lock:
+        state["status"] = f"Queued {job['label']} dropped: {err}"
+    return "dropped"
+
+
+def _dispatch_jobs():
+    """Start queued jobs while the Amazon slot is free."""
+    while True:
+        with lock:
+            if state.get("queuePaused") or not job_queue:
+                return
+            job = job_queue[0]
+        result = _start_job(job)
+        if result == "busy":
+            return
+        with lock:
+            if job_queue and job_queue[0]["id"] == job["id"]:
+                job_queue.pop(0)
+        _sync_queue_state()
+        if result == "started":
+            return
+
+
+def _job_watcher_loop():
+    while True:
+        try:
+            _dispatch_jobs()
+            _sync_queue_state()
+        except Exception as exc:  # never let the watcher die
+            print(f"Job watcher failed: {exc}")
+        time.sleep(2)
+
+
 def refresh_auto_collect_state():
     """Channel rows for the Auto Collect card: Drive connection,
     pending queue keywords (registry snapshot), last run result,
@@ -779,13 +900,14 @@ def run_auto_collect():
     date = _dt.date.today().isoformat()
     max_keywords = int(settings.get("autoCollectMaxKeywords") or 25)
     work, channel_files, fetch_notes = [], {}, {}
-    remaining = max_keywords
+    skipped_channels = []
     for channel in settings.get("channels") or []:
         if not channel.get("enabled"):
             continue
         if not _channel_connected(channel):
             fetch_notes[channel["id"]] = [
                 "Drive not connected for this channel — skipped"]
+            skipped_channels.append(channel)
             continue
         entries, file_ids, notes = _fetch_channel_queue(channel,
                                                         settings)
@@ -821,29 +943,21 @@ def run_auto_collect():
                 continue
             kept.append(entry)
         auto_registry.save()
-        if remaining <= 0:
+        # The cap is PER CHANNEL: a shared budget let the first
+        # channel (Smart Picks, 20 + 5 recollects = 25) starve
+        # every later channel to zero, silently (2026-12-07:
+        # Neat Habitat's 40 queued keywords never ran).
+        if len(kept) > max_keywords:
             fetch_notes[channel["id"]].append(
-                f"run cap ({max_keywords}) reached — "
-                f"{len(kept)} keyword(s) left for next run")
-            kept = []
-        elif len(kept) > remaining:
-            fetch_notes[channel["id"]].append(
-                f"run cap ({max_keywords}) — "
-                f"{len(kept) - remaining} keyword(s) left for "
-                f"next run")
-            kept = kept[:remaining]
-        remaining -= len(kept)
+                f"channel cap ({max_keywords}) — "
+                f"{len(kept) - max_keywords} keyword(s) left "
+                f"for next run")
+            kept = kept[:max_keywords]
         if kept:
             work.append({"channel": channel, "keywords": kept})
+        elif fetch_notes[channel["id"]]:
+            skipped_channels.append(channel)
     refresh_auto_collect_state()
-    if not work:
-        with lock:
-            state["autoCollect"]["running"] = False
-        _set_auto_status(
-            "Auto Collect: no pending keywords in any connected "
-            "channel queue.")
-        refresh_auto_collect_state()
-        return
 
     # Recollect bookkeeping: manual-needed outcomes consume the
     # recollect retry budget, and a recollected zip replaces the
@@ -948,6 +1062,30 @@ def run_auto_collect():
                                  "negativeKeywords", "")).split(",")
                              if w.strip()],
     }
+    # Channels that had queue notes but no work (cap overflow,
+    # all duplicate-guarded, Drive disconnected) still get a
+    # report, so the skip is visible in Drive + the UI card
+    # instead of silent.
+    for channel in skipped_channels:
+        try:
+            on_channel_done(channel, [], [])
+        except Exception as exc:
+            print(f"Auto Collect skip report failed: {exc}")
+    if not work:
+        with lock:
+            state["autoCollect"]["running"] = False
+        if skipped_channels:
+            names = ", ".join(c.get("name") or c["id"]
+                              for c in skipped_channels)
+            _set_auto_status(
+                f"Auto Collect: nothing collected — {names} "
+                f"skipped, see channel report.")
+        else:
+            _set_auto_status(
+                "Auto Collect: no pending keywords in any "
+                "connected channel queue.")
+        refresh_auto_collect_state()
+        return
     try:
         scraper.auto_collect(work, config, {
             "on_keyword": on_keyword,
@@ -958,6 +1096,12 @@ def run_auto_collect():
             state["autoCollect"]["running"] = False
             state["inputsZips"] = scan_inputs_zips()
         refresh_auto_collect_state()
+    if skipped_channels:
+        names = ", ".join(c.get("name") or c["id"]
+                          for c in skipped_channels)
+        _set_auto_status(
+            f"Auto Collect finished. {names}: keywords left "
+            f"for next run — see channel report.")
 
 
 refresh_auto_collect_state()
@@ -1001,7 +1145,19 @@ def _scheduler_tick(now=None):
         now, settings.get("autoCollectSchedule"),
         auto_registry.schedule_state(), busy=_scheduler_busy(),
         app_started_at=APP_STARTED_AT)
-    if decision["action"] == "fire":
+    if decision["action"] == "busy-wait":
+        # Queue tonight's run behind the current job instead of
+        # risking a missed window; mark it so it fires once.
+        _enqueue_job("autocollect", {
+            "status_text": "Auto Collect scheduled run starting..."})
+        auto_registry.mark_schedule_run(
+            decision["due_date"], decision["source"],
+            now.isoformat(timespec="seconds"))
+        auto_registry.save()
+        _set_auto_status(
+            "Auto Collect: tonight's run is queued behind the "
+            "current job and will start when it finishes.")
+    elif decision["action"] == "fire":
         source = decision["source"]
         label = ("catch-up run" if source == "catch-up"
                  else "scheduled run")
@@ -1049,6 +1205,7 @@ def start_scheduler():
     _scheduler_started = True
     threading.Thread(target=_scheduler_loop, daemon=True).start()
     threading.Thread(target=_keep_awake_loop, daemon=True).start()
+    threading.Thread(target=_job_watcher_loop, daemon=True).start()
 
 
 # -- Keep-awake hold (Windows) ----------------------------------------
@@ -1081,7 +1238,7 @@ def _keep_awake_loop():
                 datetime.datetime.now(),
                 settings.get("autoCollectSchedule"),
                 auto_registry.schedule_state(),
-                busy=_scheduler_busy())
+                busy=_scheduler_busy() or bool(job_queue))
         except Exception:
             wanted = False
         if wanted:
@@ -1149,19 +1306,13 @@ def api_settings():
     return jsonify({"success": True, "settings": merged})
 
 
-@app.route("/api/start", methods=["POST"])
-def api_start():
+def _start_scrape(data):
+    """Start a scrape now; (False, error) when the payload is
+    invalid. Caller checked the Amazon slot is free."""
     global worker
-    with lock:
-        if (state["isRunning"] or state.get("isVerifying")
-                or state.get("isDownloadingInputs")
-                or state["autoCollect"].get("running")):
-            return jsonify({"error": "Scraping is already running."}), 400
-    data = request.get_json(force=True) or {}
-    save_settings_merged(data)
     config = parse_config(data)
     if not config["keywords"]:
-        return jsonify({"error": "Please enter at least one keyword."}), 400
+        return False, "Please enter at least one keyword."
     scraper.cancelled = False
     with lock:
         # Set the busy flag here, not in the worker thread, so a
@@ -1169,6 +1320,23 @@ def api_start():
         state["isRunning"] = True
     worker = threading.Thread(target=scraper.run, args=(config,), daemon=True)
     worker.start()
+    return True, None
+
+
+@app.route("/api/start", methods=["POST"])
+def api_start():
+    data = request.get_json(force=True) or {}
+    save_settings_merged(data)
+    if not parse_config(data)["keywords"]:
+        return jsonify({"error": "Please enter at least one keyword."}), 400
+    if _amazon_busy():
+        job = _enqueue_job("scrape", data)
+        return jsonify({"success": True, "queued": True,
+                        "jobId": job["id"],
+                        "position": len(job_queue)})
+    ok, err = _start_scrape(data)
+    if not ok:
+        return jsonify({"error": err}), 400
     return jsonify({"success": True})
 
 
@@ -1177,6 +1345,31 @@ def api_stop():
     scraper.stop()
     with lock:
         state["status"] = "Stopping..."
+        # Stop means stop Amazon work: queued jobs wait for an
+        # explicit Resume instead of firing into a possible block.
+        if job_queue:
+            state["queuePaused"] = True
+    _sync_queue_state()
+    return jsonify({"success": True})
+
+
+@app.route("/api/jobs/cancel", methods=["POST"])
+def api_jobs_cancel():
+    data = request.get_json(force=True, silent=True) or {}
+    job_id = data.get("id")
+    with lock:
+        before = len(job_queue)
+        job_queue[:] = [j for j in job_queue if j["id"] != job_id]
+        removed = len(job_queue) != before
+    _sync_queue_state()
+    return jsonify({"success": removed})
+
+
+@app.route("/api/jobs/resume", methods=["POST"])
+def api_jobs_resume():
+    with lock:
+        state["queuePaused"] = False
+    _dispatch_jobs()
     return jsonify({"success": True})
 
 
@@ -1186,16 +1379,24 @@ def api_verify():
     compare the live title against its keyword with the same relevance
     engine, and flag ok / mismatch / unavailable / not found. Runs in
     the background like a scrape; verdicts persist in results.json."""
-    global worker
-    with lock:
-        if (state["isRunning"] or state.get("isVerifying")
-                or state.get("isDownloadingInputs")
-                or state["autoCollect"].get("running")):
-            return jsonify({"error": "A run is already in progress."}), 400
-        if not state.get("results"):
-            return jsonify({"error": "No collected ASINs to verify."}), 400
     data = request.get_json(force=True, silent=True) or {}
     save_settings_merged(data)
+    if _amazon_busy():
+        job = _enqueue_job("verify", data)
+        return jsonify({"success": True, "queued": True,
+                        "jobId": job["id"],
+                        "position": len(job_queue)})
+    ok, err = _start_verify(data)
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"success": True})
+
+
+def _start_verify(data):
+    global worker
+    with lock:
+        if not state.get("results"):
+            return False, "No collected ASINs to verify."
     config = parse_config({**load_settings(), **data})
     scraper.cancelled = False
     with lock:
@@ -1203,7 +1404,7 @@ def api_verify():
     worker = threading.Thread(target=scraper.verify, args=(config,),
                               daemon=True)
     worker.start()
-    return jsonify({"success": True})
+    return True, None
 
 
 def _sanitize_jobs(data):
@@ -1241,17 +1442,32 @@ def api_download_inputs():
     title/About/Product information/images/video from each dp page,
     write info.txt and zip it into outputs/<keyword>.zip. Runs in the
     background like a scrape; progress lands in state."""
-    global worker
-    with lock:
-        if (state["isRunning"] or state.get("isVerifying")
-                or state.get("isDownloadingInputs")
-                or state["autoCollect"].get("running")):
-            return jsonify({"error": "A run is already in progress."}), 400
     data = request.get_json(force=True, silent=True) or {}
     jobs = _sanitize_jobs(data)
     if not jobs:
         return jsonify({"error": "Pick at least one keyword with ASINs."}), 400
     save_settings_merged(data)
+    label = "Video Inputs: " + ", ".join(
+        j["keyword"] for j in jobs[:2]) + (
+        f" +{len(jobs) - 2} more" if len(jobs) > 2 else "")
+    if _amazon_busy():
+        job = _enqueue_job("download", {"jobs": jobs}, label=label)
+        return jsonify({"success": True, "queued": True,
+                        "jobId": job["id"],
+                        "position": len(job_queue),
+                        "total": sum(len(j["asins"]) for j in jobs)})
+    ok, err = _start_download({"jobs": jobs})
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"success": True,
+                    "total": sum(len(j["asins"]) for j in jobs)})
+
+
+def _start_download(payload):
+    global worker
+    jobs = payload.get("jobs") or []
+    if not jobs:
+        return False, "Pick at least one keyword with ASINs."
     settings = load_settings()
     config = {"jobs": jobs,
               "showBrowser": bool(settings.get("showBrowser", False)),
@@ -1272,8 +1488,7 @@ def api_download_inputs():
     worker = threading.Thread(target=scraper.download_inputs,
                               args=(config,), daemon=True)
     worker.start()
-    return jsonify({"success": True,
-                    "total": sum(len(j["asins"]) for j in jobs)})
+    return True, None
 
 
 @app.route("/api/clear-inputs-files", methods=["POST"])
@@ -1467,6 +1682,12 @@ def api_auto_collect_run():
     through the shared scraper stop flag."""
     data = request.get_json(force=True, silent=True) or {}
     save_settings_merged(data)
+    if _amazon_busy():
+        job = _enqueue_job(
+            "autocollect", {"status_text": "Auto Collect starting..."})
+        return jsonify({"success": True, "queued": True,
+                        "jobId": job["id"],
+                        "position": len(job_queue)})
     if not _claim_auto_collect_start("Auto Collect starting..."):
         return jsonify(
             {"error": "A run is already in progress."}), 400
@@ -1590,6 +1811,10 @@ def open_browser():
 
 
 if __name__ == "__main__":
+    # The UI polls /api/state every second; Werkzeug would log
+    # every poll and flood the terminal. Keep warnings/errors.
+    import logging as _logging
+    _logging.getLogger("werkzeug").setLevel(_logging.WARNING)
     if not os.environ.get("ASIN_SCRAPER_NO_BROWSER"):
         threading.Timer(1.2, open_browser).start()
     start_scheduler()
