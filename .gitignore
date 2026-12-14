@@ -10,6 +10,7 @@ settings.json
 results.json
 browser-profile/
 outputs/
+outputs-post-data/
 drive-credentials/
 drive_state.json
 auto_collect_state.json

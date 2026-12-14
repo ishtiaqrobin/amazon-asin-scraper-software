@@ -50,8 +50,9 @@ ranks them, and exports a CSV — exactly like the extension.
   shown), **✕ dp mismatch** (the dp page is a different product — the
   relevance engine's reason is in the badge tooltip),
   **⚠ unavailable** (no buyable offer), **✕ not found** (no product
-  title — likely a dead ASIN), **✕ blocked** (Amazon block page; the
-  run stops there and is never bypassed). Verdicts are saved with the
+  title — likely a dead ASIN), **✕ blocked** (Amazon block page or a
+  human-verification checkpoint page; the run stops there and is
+  never bypassed). Verdicts are saved with the
   results and exported in the CSV's `dp Verify` column. Run it after
   collecting, before the ASINs go into a video.
 - **Duplicate ASIN alert** — if the same ASIN is collected more than
@@ -390,13 +391,107 @@ This writes `test_result.json` (and `amazon_products_data.csv` on
 success) next to the app. Exit code 0 only if at least one ASIN was
 collected.
 
+## Post Data (blog) tab
+
+A separate tab for blog-post data (SweepPick / BurrPick) — it never
+touches the Video Inputs flow or folders.
+
+1. Open the **Post Data** tab, pick the **site** (SweepPick or
+   BurrPick) and **post type** (roundup / review / comparison /
+   guide), enter the **keyword** and paste **ASINs** (or click
+   **Use Scraper Results** to fill from the first Scraper group).
+2. Click **Collect Post Data**. Each ASIN's dp page is scraped for:
+   exact title, brand, model, store name/URL, **Top highlights**,
+   About bullets, description + A+ text (including A+ Premium
+   modules), all Product information tables (Product overview,
+   Product facts accordion, tech specs, detail bullets), what's in
+   the box, warranty, variants with ASINs, the dp **comparison
+   table** (Customer Reviews / Price / attribute rows, structured
+   per column ASIN), and up to **8 gallery images** (largest size).
+   No product video, and no description/A+ images — the 8 gallery
+   images are the AI reference set, exactly as in Video Inputs.
+3. Output zip: `outputs-post-data/post-data-<site>-<keyword>-<date>.zip`
+   containing `post.json`, `products.csv` (25 columns), `notes.txt`,
+   and per ASIN `<ASIN>/product.json`, `<ASIN>/info.txt`,
+   `<ASIN>/images/` (`01-hero.jpg`, `gallery-02.jpg` …).
+   Re-running the same keyword reuses ASINs already complete in the
+   previous zip (see **Reuse already-collected ASINs** below).
+4. **Drive upload** (per zip) goes to the site's own folder —
+   **SweepPick Post Data** or **BurrPick Post Data** — never the
+   Video Inputs folder.
+
+Price, rating and review data are collected for **internal research
+only** and are labelled `internal_only` in the JSON / info.txt —
+they must never be published on the sites (no Amazon Creator API).
+Amazon images in the zip are AI-reference material only and must
+not be hosted. A block page stops the run; a failed dp page skips
+that ASIN with a note in `notes.txt`. Gate verdicts (title match +
+stock) are recorded per ASIN in `post.json` / `products.csv`.
+
+**Data completeness.** Not every listing has every field (Top
+highlights, comparison table, variants and A+ content are often
+absent). Each product records `data_completeness` — a `present` /
+`missing` list plus an `n/13` score — in `product.json`, in
+`post.json` under `data_completeness`, in `info.txt` as a
+`== Data completeness ==` section, and in `products.csv` as the
+`data_completeness` and `missing_fields` columns. A blank cell is
+therefore a documented absence, not a silent bug.
+
+**Human-verification (checkpoint) pages.** Amazon sometimes answers
+a dp request with `amazon.com/checkpoint/continue?token=…` ("Check
+the box to continue" / "I am human"). That page has no
+`#productTitle`, so it used to be misreported as a dead ASIN
+(`gate not_found`). It is now detected by page text **and** by URL
+(`/checkpoint/`, `/errors/validateCaptcha`) and reported as
+`blocked`, with the page text and URL shown in the UI. The checkbox
+is **never** clicked — that would be captcha bypass. Turn on
+**Show Browser**, solve the check yourself, then re-run.
+
+**Why Post Data hit the checkpoint and Scraper / Video Inputs did
+not.** Post Data used to make roughly 4–5× the requests of Video
+Inputs for the same ASIN set:
+
+| | dp loads | scroll XHRs | images | ≈ total |
+|---|---|---|---|---|
+| Video Inputs | 1 | 0 | 8 | ~9 |
+| Post Data (before) | 1 | ~10–20 | 24 | ~35–45 |
+
+Four causes, all fixed:
+
+1. **No resume.** Video Inputs reuses ASINs already complete on
+   disk; Post Data re-fetched every dp page on every run. Post Data
+   now reuses ASINs from the previous zip for the same keyword
+   (toggle: **Reuse already-collected ASINs**, on by default). A
+   repeat run with an unchanged ASIN set makes **zero** dp requests.
+2. **Page scroll.** Only Post Data scrolled, and it jumped straight
+   to the bottom, firing every lazy-load XHR at once. It now scrolls
+   in 3 gentle steps with a pause after each.
+3. **No readiness wait.** Post Data scraped after a fixed
+   `sleep(2.5)` without checking the page was a product page. It now
+   waits for `#productTitle` (8 s) like Video Inputs does.
+4. **3× the images.** Post Data downloaded up to 24 images per ASIN
+   (gallery + description/A+). It now downloads the same 8 gallery
+   images as Video Inputs.
+
+Plus a **jittered 2–4 s pause between ASINs** — a fixed interval is
+itself a bot signature.
+
+If the checkpoint still appears, the profile/IP is already flagged:
+delete the `browser-profile/` folder once (it is recreated on the
+next run) and let the run cool down for a few hours.
+
+Tests: `venv\Scripts\python.exe test_run.py --post-data-tests`
+(Windows) — parser/zip/CSV/reuse unit tests, no network.
+
 ## Privacy — what it does NOT do
 
 - **No Amazon login, no purchases.** The scraper never signs in to
   Amazon and never touches cart or checkout.
 - **No captcha bypass.** It does not solve captchas, does not use
   stealth / evasion plugins, proxies or rotation. If Amazon shows a
-  block page, the run **stops** and records the exact page text.
+  block page **or a human-verification checkpoint page** ("Check the
+  box to continue" / "I am human"), the run **stops** and records the
+  exact page text and URL. The checkbox is never clicked.
 - **No data leaves your computer.** Keywords, settings and results
   stay local (settings in `settings.json`, collected results in
   `results.json`). Nothing is sent to any server.
@@ -557,6 +652,7 @@ amazon-asin-scraper-software/
 ├── app.py             # Flask UI + API (start/stop/state/csv/copy/delete/clear)
 ├── scraper.py         # Core: Playwright driver, relevance engine, ranking, CSV
 ├── auto_collect.py    # Auto Collect logic: queues, gate-fill, registry, reports
+├── post_data.py       # Post Data (blog) dp extraction + zip builder
 ├── drive_upload.py    # Google Drive API upload (primary/standby, per-channel)
 ├── test_run.py        # Headless CLI test runner (writes test_result.json)
 ├── templates/

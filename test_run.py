@@ -17,13 +17,15 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auto_collect as ac  # noqa: E402
+import post_data as pd  # noqa: E402
 import drive_upload  # noqa: E402
 from drive_upload import DriveError, DriveUploader  # noqa: E402
 from scraper import (  # noqa: E402
     Scraper, build_csv, build_info_txt, build_products_json,
     build_youtube_draft, check_relevance, gate_decision,
     clean_info_sections, copy_text, find_duplicate_asins, pick_image_urls,
-    pick_video_url, slugify, verdict_from_dp)
+    pick_video_url, slugify, verdict_from_dp,
+    is_blocked_or_checkpoint, is_checkpoint_url)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 
@@ -171,6 +173,24 @@ VERIFY_CASES = [
       "body_text": "Access restricted. Unauthorized AI agent access "
                    "violates the Conditions of Use."},
      "blocked"),
+    # 2026-12-14 live bug: the "Check the box to continue" / "I am
+    # human" checkpoint page has no #productTitle, so it was reported
+    # as a dead ASIN (not_found) instead of blocked.
+    ("human checkpoint page (text only)",
+     {"keyword": "yogurt maker", "dp_title": "",
+      "body_text": "Amazon\nCheck the box to continue.\nI am human\n"
+                   "Continue shopping"},
+     "blocked"),
+    ("human checkpoint page (url only)",
+     {"keyword": "yogurt maker", "dp_title": "",
+      "body_text": "",
+      "page_url": "https://www.amazon.com/checkpoint/continue?token=v1.abc"},
+     "blocked"),
+    ("captcha url only",
+     {"keyword": "yogurt maker", "dp_title": "",
+      "body_text": "",
+      "page_url": "https://www.amazon.com/errors/validateCaptcha"},
+     "blocked"),
 ]
 
 
@@ -185,28 +205,44 @@ def run_verify_tests():
     # Price comes from DP_JS candidates, never from a whole-page $ hunt
     # (2026-12-03 live bug: $34.99 badge on a $276.21 machine).
     base = dict(VERIFY_CASES[0][1])
+    n = len(VERIFY_CASES)
     v = verdict_from_dp(**base, dp_price_candidates=[
         {"text": "$49.99", "kind": "main"}])
     ok = v["price"] == "$49.99"
     passed += ok
-    print(f"[07] {'PASS' if ok else 'FAIL'} main price picked ({v['price']!r})")
+    print(f"[{n+1:02d}] {'PASS' if ok else 'FAIL'} main price picked ({v['price']!r})")
     v = verdict_from_dp(**base, dp_price_candidates=[
         {"text": "$138.11", "kind": "unit"},
         {"text": "$349.99", "kind": "list"},
         {"text": "$276.21", "kind": "main"}])
     ok = v["price"] == "$276.21"
     passed += ok
-    print(f"[08] {'PASS' if ok else 'FAIL'} deal price beats list/unit ({v['price']!r})")
+    print(f"[{n+2:02d}] {'PASS' if ok else 'FAIL'} deal price beats list/unit ({v['price']!r})")
     v = verdict_from_dp(**base, dp_price_candidates=[
         {"text": "$349.99", "kind": "list"},
         {"text": "$138.11", "kind": "unit"}])
     ok = v["price"] == ""
     passed += ok
-    print(f"[09] {'PASS' if ok else 'FAIL'} no main price -> empty, no guess ({v['price']!r})")
+    print(f"[{n+3:02d}] {'PASS' if ok else 'FAIL'} no main price -> empty, no guess ({v['price']!r})")
     v = verdict_from_dp(**base, dp_price_candidates=[])
     ok = v["price"] == ""
     passed += ok
-    print(f"[10] {'PASS' if ok else 'FAIL'} body $ amounts ignored ({v['price']!r})")
+    print(f"[{n+4:02d}] {'PASS' if ok else 'FAIL'} body $ amounts ignored ({v['price']!r})")
+    # Checkpoint detection helpers (2026-12-14).
+    ok = is_checkpoint_url(
+        "https://www.amazon.com/checkpoint/continue?token=v1.abc")
+    passed += ok
+    print(f"[{n+5:02d}] {'PASS' if ok else 'FAIL'} checkpoint URL detected")
+    ok = not is_checkpoint_url("https://www.amazon.com/dp/B0GXF7ZQPY")
+    passed += ok
+    print(f"[{n+6:02d}] {'PASS' if ok else 'FAIL'} normal dp URL not a checkpoint")
+    ok = is_blocked_or_checkpoint("Check the box to continue", "")
+    passed += ok
+    print(f"[{n+7:02d}] {'PASS' if ok else 'FAIL'} checkpoint text detected")
+    ok = not is_blocked_or_checkpoint(
+        "In Stock. Add to Cart.", "https://www.amazon.com/dp/B0GXF7ZQPY")
+    passed += ok
+    print(f"[{n+8:02d}] {'PASS' if ok else 'FAIL'} normal dp page not blocked")
     # Duplicate detection across keyword groups.
     fixture = [
         {"keyword": "juicer machine",
@@ -219,11 +255,11 @@ def run_verify_tests():
     ok = dups == {"B0BR8HZL9V": ["citrus juicer", "juicer machine"],
                   "B07S65293D": ["blender", "citrus juicer"]}
     passed += ok
-    print(f"[11] {'PASS' if ok else 'FAIL'} duplicate ASINs found ({dups!r})")
+    print(f"[{n+9:02d}] {'PASS' if ok else 'FAIL'} duplicate ASINs found ({dups!r})")
     ok = find_duplicate_asins([]) == {}
     passed += ok
-    print(f"[12] {'PASS' if ok else 'FAIL'} no duplicates in empty results")
-    total = len(VERIFY_CASES) + 6
+    print(f"[{n+10:02d}] {'PASS' if ok else 'FAIL'} no duplicates in empty results")
+    total = len(VERIFY_CASES) + 10
     print(f"VERIFY TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
@@ -686,13 +722,17 @@ def run_inputs_tests():
     # Settings persistence: gate toggles must round-trip through
     # POST /api/settings (regression: cfg() once omitted them).
     r = client.post("/api/settings",
-                    json={"verifyGate": False, "verifyGateOverride": True})
+                    json={"verifyGate": False, "verifyGateOverride": True,
+                          "postDataReuse": False})
     saved = app_module.load_settings()
     check("gate settings persist",
           r.status_code == 200 and saved.get("verifyGate") is False
           and saved.get("verifyGateOverride") is True, repr(saved))
+    check("postDataReuse setting persists",
+          saved.get("postDataReuse") is False, repr(saved))
     client.post("/api/settings",
-                json={"verifyGate": True, "verifyGateOverride": False})
+                json={"verifyGate": True, "verifyGateOverride": False,
+                      "postDataReuse": True})
     # Selected Keywords persistence: inputJobs round-trip through
     # POST /api/settings so a reload/restart restores the selection.
     jobs = [{"keyword": "Pie Weights", "asins": [
@@ -2366,6 +2406,259 @@ def run_channelcap_tests():
     print(f"CHANNELCAP TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
+
+# ---------------------------------------------------------------------------
+# Post Data unit tests (no network): Top highlights + comparison
+# table fixture HTML, shaping, CSV columns, zip structure.
+# ---------------------------------------------------------------------------
+TOP_HIGHLIGHTS_FIXTURE = """
+<div><h3>Top highlights</h3><ul>
+<li>✓ Absorbs water fast, keeps counters bone dry</li>
+<li>✓ Folds flat for easy storage in tight spaces</li>
+<li>✓ Neutral gray blends seamlessly with any kitchen</li>
+<li>Summarized from product information</li>
+</ul></div><h3>Product information</h3><ul><li>not a highlight</li></ul>
+"""
+
+COMPARISON_FIXTURE = """
+<table><tr><th></th>
+<th><a href="/Some-Ladder/dp/B0AAAAAAAA">Ladder A</a></th>
+<th><a href="/Other-Ladder/dp/B0BBBBBBBB">Ladder B</a></th></tr>
+<tr><th>Customer Reviews</th><td>4.5 out of 5 stars 416</td>
+<td>4.5 out of 5 stars 416</td></tr>
+<tr><th>Price</th><td>$67.96</td><td>$54.38</td></tr>
+<tr><th>Finish</th><td>Grain-pattern finish</td><td>White Finish</td></tr>
+<tr><th>Material</th><td>Aluminum</td><td>Aluminum</td></tr>
+<tr><th>Open Dimensions:</th><td>27.2"L x 17.5"W x 42.3"H</td>
+<td>19.9"L x 17.5"W x 33.1"H</td></tr></table>
+<table><tr><th>Brand</th><td>Acme</td></tr></table>
+"""
+
+
+def run_post_data_tests():
+    import csv as _csv
+    import io as _io
+    import tempfile
+    import zipfile as _zipfile
+    cases = []
+
+    def check(label, cond):
+        cases.append((label, bool(cond)))
+
+    highlights = pd.parse_top_highlights_html(TOP_HIGHLIGHTS_FIXTURE)
+    check("top highlights parsed (3, footnote dropped)",
+          highlights == ["Absorbs water fast, keeps counters bone dry",
+                         "Folds flat for easy storage in tight spaces",
+                         "Neutral gray blends seamlessly with any kitchen"])
+    check("top highlights absent -> []",
+          pd.parse_top_highlights_html("<p>nothing</p>") == [])
+
+    comp = pd.parse_comparison_table_html(COMPARISON_FIXTURE)
+    check("comparison table found with 2 ASIN columns",
+          comp and [c["asin"] for c in comp["columns"]]
+          == ["B0AAAAAAAA", "B0BBBBBBBB"])
+    check("comparison rows keep Customer Reviews/Price/Finish",
+          comp and [r["label"] for r in comp["rows"]][:3]
+          == ["Customer Reviews", "Price", "Finish"])
+    check("comparison cell lookup by ASIN",
+          pd.comparison_value_for(comp, "B0BBBBBBBB", "Price")
+          == "$54.38")
+    check("spec-only table is not a comparison table",
+          pd.parse_comparison_table_html(
+              "<table><tr><th>Brand</th><td>Acme</td></tr></table>")
+          is None)
+
+    raw = {
+        "title": "Roborock Q7 M5+ Robot Vacuum",
+        "store": {"name": "Visit the roborock Store",
+                  "url": "https://www.amazon.com/stores/roborock"},
+        "availability": "In Stock", "coupon": "Apply 10% coupon",
+        "sales_badge": "10K+ bought in past month",
+        "rating_text": "4.2 out of 5 stars",
+        "review_count_text": "453 ratings",
+        "rating_distribution": {"5 star": "60%"},
+        "review_themes": ["Mapping", "Dock size"],
+        "top_highlights": highlights,
+        "about": ["LiDAR mapping", "Self-empty dock"],
+        "description": "Desc", "aplus_text": "A+ text",
+        "info_sections": [{"heading": "Product information", "rows": [
+            ["Brand", "roborock"], ["Model Name", "Q7 M5+"],
+            ["Included Components", "Robot, dock"],
+            ["Warranty Description", "1 year"]]}],
+        "variants": [{"dimension": "color", "label": "Black",
+                      "asin": "B0GXF7ZQPY", "selected": True}],
+        "comparison": comp,
+        "gallery_images": ["https://img.example/1.jpg"],
+        "description_images": ["https://img.example/d1.jpg"],
+        "tabular": {"Sold by": "Roborock Official",
+                    "Ships from": "Amazon.com"},
+    }
+    verdict = {"status": "ok", "reason": "", "title": raw["title"],
+               "price": "$299.99"}
+    prod = pd.shape_product(raw, "B0GXF7ZQPY",
+                            "best budget robot vacuum",
+                            verdict=verdict,
+                            checked_date="2026-12-14")
+    check("shape: brand/model/box/warranty from info table",
+          prod["brand"] == "roborock" and prod["model"] == "Q7 M5+"
+          and prod["whats_in_the_box"] == "Robot, dock"
+          and prod["warranty"] == "1 year")
+    check("shape: internal_only price/rating/sales labelled",
+          prod["internal_only"]["price"] == "$299.99"
+          and prod["internal_only"]["rating"] == 4.2
+          and prod["internal_only"]["review_count"] == 453
+          and "never publish" in prod["internal_only"]["note"])
+    check("shape: dp_verified + comparison kept",
+          prod["dp_verified"] and prod["comparison_table"] == comp)
+    prod["images"]["downloaded"] = [
+        {"filename": "01-hero.jpg", "kind": "gallery", "url": "x"}]
+
+    csv_text = pd.build_products_csv("best budget robot vacuum",
+                                     "roundup", [prod])
+    rows = list(_csv.DictReader(_io.StringIO(csv_text)))
+    check("csv: 25 template columns",
+          list(rows[0].keys()) == pd.CSV_COLUMNS
+          and len(pd.CSV_COLUMNS) == 25)
+    check("csv: row values (asin/verified/hero/internal price)",
+          rows[0]["asin"] == "B0GXF7ZQPY"
+          and rows[0]["dp_verified"] == "yes"
+          and rows[0]["hero_image_filename"] == "01-hero.jpg"
+          and rows[0]["internal_price_usd"] == "$299.99")
+    check("csv: data_completeness score + missing fields",
+          rows[0]["data_completeness"].count("/") == 1
+          and "comparison table" not in rows[0]["missing_fields"])
+    # dock_bundle: configuration variant wins, spec row is the fallback.
+    check("dock_bundle from configuration variant",
+          pd.dock_bundle_value({"variants": [
+              {"dimension": "color", "label": "Black"},
+              {"dimension": "configuration", "label": "with dock"}]})
+          == "with dock")
+    check("dock_bundle from spec row fallback",
+          pd.dock_bundle_value({"variants": [], "product_information": [
+              {"heading": "Product information",
+               "rows": [["Style", "Dock bundle"]]}]}) == "Dock bundle")
+    check("dock_bundle empty when listing has none",
+          pd.dock_bundle_value({"variants": [], "product_information": []})
+          == "")
+    # data_completeness reports genuinely absent fields, not a crash.
+    comp = pd.data_completeness({"exact_title": "X", "brand": "Y"})
+    check("data_completeness lists missing fields",
+          "title" in comp["present"] and "brand" in comp["present"]
+          and "A+ content" in comp["missing"]
+          and comp["score"].endswith("/13"))
+    # Images are downloaded after shape_product(), so completeness must
+    # be recomputed or "images" would always read missing.
+    check("data_completeness counts downloaded images",
+          "images" in pd.data_completeness(
+              {"images": {"downloaded": [{"filename": "01-hero.jpg"}]}}
+          )["present"]
+          and "images" in pd.data_completeness(
+              {"images": {"downloaded": []}})["missing"])
+
+    info = pd.build_info_txt("best budget robot vacuum", "sweeppick",
+                             "roundup", prod)
+    check("info.txt: internal label + highlights + comparison",
+          "INTERNAL ONLY" in info and "Top highlights" in info
+          and "Comparison table" in info
+          and "Customer Reviews:" in info)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        img = os.path.join(tmp, "01-hero.jpg")
+        with open(img, "wb") as f:
+            f.write(b"x" * 2048)
+        dest = os.path.join(
+            tmp, pd.zip_filename("sweeppick",
+                                 "Best Budget Robot Vacuums",
+                                 "2026-12-14"))
+        pd.build_post_zip(dest, "sweeppick",
+                          "best budget robot vacuum", "roundup",
+                          [prod], ["note line"],
+                          {"B0GXF7ZQPY": [("01-hero.jpg", img)]})
+        names = _zipfile.ZipFile(dest).namelist()
+        check("zip filename pattern",
+              os.path.basename(dest) ==
+              "post-data-sweeppick-best-budget-robot-vacuums-"
+              "2026-12-14.zip")
+        check("zip structure (post.json/csv/notes/ASIN files/image)",
+              names == ["post.json", "products.csv", "notes.txt",
+                        "B0GXF7ZQPY/product.json",
+                        "B0GXF7ZQPY/info.txt",
+                        "B0GXF7ZQPY/images/01-hero.jpg"])
+        meta = json.loads(_zipfile.ZipFile(dest).read("post.json"))
+        check("post.json site/order/verdicts",
+              meta["site"] == "sweeppick"
+              and meta["asin_order"] == ["B0GXF7ZQPY"]
+              and meta["gate_verdicts"]["B0GXF7ZQPY"]["status"]
+              == "ok")
+
+    check("parse_asins dedupes + uppercases",
+          pd.parse_asins("b0gxf7zqpy, B0GXF7ZQPY B0G5Y3LN8M")
+          == ["B0GXF7ZQPY", "B0G5Y3LN8M"])
+    check("drive folders per site, never Video Inputs",
+          pd.SITES["sweeppick"]["drive_folder"]
+          == "SweepPick Post Data"
+          and pd.SITES["burrpick"]["drive_folder"]
+          == "BurrPick Post Data")
+
+    # --- Resume / pacing (2026-12-14) -------------------------------
+    # Post Data used to re-fetch every ASIN on every run, which is
+    # what pushed it into Amazon's human-verification checkpoint.
+    prev = [
+        {"asin": "B0GXF7ZQPY", "exact_title": "Roborock Q7",
+         "dp_verdict": {"status": "ok"},
+         "images": {"downloaded": [{"filename": "01-hero.jpg"}]}},
+        {"asin": "B0DEAD0001", "exact_title": "",
+         "dp_verdict": {"status": "not_found"},
+         "images": {"downloaded": []}},
+    ]
+    check("reuse: complete ASIN is reused",
+          pd.find_reusable_product("B0GXF7ZQPY", prev) is not None)
+    check("reuse: ASIN case-insensitive",
+          pd.find_reusable_product("b0gxf7zqpy", prev) is not None)
+    check("reuse: failed ASIN is never reused",
+          pd.find_reusable_product("B0DEAD0001", prev) is None)
+    check("reuse: unknown ASIN returns None",
+          pd.find_reusable_product("B0NEW00001", prev) is None)
+    check("reuse: empty history returns None",
+          pd.find_reusable_product("B0GXF7ZQPY", []) is None)
+
+    # load_existing_products / copy_reused_images round-trip.
+    with tempfile.TemporaryDirectory() as tmp:
+        src_zip = os.path.join(tmp, "prev.zip")
+        with _zipfile.ZipFile(src_zip, "w") as zf:
+            zf.writestr("B0GXF7ZQPY/product.json",
+                        json.dumps(prev[0]))
+            zf.writestr("B0GXF7ZQPY/images/01-hero.jpg", b"x" * 2048)
+        loaded = pd.load_existing_products(src_zip)
+        check("reuse: products loaded from previous zip",
+              len(loaded) == 1
+              and loaded[0]["asin"] == "B0GXF7ZQPY")
+        check("reuse: missing zip -> []",
+              pd.load_existing_products(os.path.join(tmp, "nope.zip"))
+              == [])
+        dest_dir = os.path.join(tmp, "out")
+        os.makedirs(dest_dir)
+        copied = pd.copy_reused_images(loaded[0], src_zip, dest_dir)
+        check("reuse: images extracted from previous zip",
+              len(copied) == 1
+              and os.path.isfile(os.path.join(dest_dir, "01-hero.jpg")))
+
+    # Pacing: the gap must be jittered, never a fixed interval.
+    gaps = {pd.asin_gap_seconds() for _ in range(40)}
+    check("pacing: inter-ASIN gap is jittered",
+          len(gaps) > 1
+          and all(pd.ASIN_GAP_SECONDS[0] <= g <= pd.ASIN_GAP_SECONDS[1]
+                  for g in gaps))
+    check("pacing: scroll is stepped, not one jump",
+          pd.SCROLL_STEPS >= 2 and pd.SCROLL_PAUSE_SECONDS > 0)
+
+    passed = sum(1 for _label, ok in cases if ok)
+    for label, ok in cases:
+        print(f"{'PASS' if ok else 'FAIL'}  {label}")
+    print(f"POST-DATA TESTS: {passed}/{len(cases)} passed")
+    return 0 if passed == len(cases) else 1
+
+
 def main():
     args = sys.argv[1:]
     if args and args[0] == "--relevance-tests":
@@ -2384,6 +2677,8 @@ def main():
         return run_jobqueue_tests()
     if args and args[0] == "--channelcap-tests":
         return run_channelcap_tests()
+    if args and args[0] == "--post-data-tests":
+        return run_post_data_tests()
     keywords = args or ["Sourdough Starter Kit", "Salsa Bowl Set", "Turkey Baster"]
     config = {"keywords": keywords, "count": 5, "minRating": 0, "minReviews": 0,
               "minSales": 0, "minPrice": 0, "maxPrice": 0, "strictRelevance": True,

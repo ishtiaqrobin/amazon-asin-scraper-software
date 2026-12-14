@@ -92,6 +92,10 @@
             <span>Video Inputs</span>
             <span id="navInputsCount" class="px-1.5 py-0.5 rounded bg-muted text-[10px] font-mono border border-border hidden">0</span>
           </button>
+          <button type="button" id="tabPostDataBtn" class="nav-tab">
+            <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+            <span>Post Data</span>
+          </button>
           <button type="button" id="tabAutoCollectBtn" class="nav-tab">
             <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i>
             <span>Auto Collect &amp; Drive</span>
@@ -139,6 +143,7 @@
       <div class="flex md:hidden border-t border-border px-4 py-2 gap-1.5 bg-card/50">
         <button type="button" id="mobScraperBtn" class="flex-1 nav-tab active">Scraper</button>
         <button type="button" id="mobInputsBtn" class="flex-1 nav-tab">Video Inputs</button>
+        <button type="button" id="mobPostDataBtn" class="flex-1 nav-tab">Post Data</button>
         <button type="button" id="mobAutoCollectBtn" class="flex-1 nav-tab">Auto &amp; Drive</button>
       </div>
     </header>
@@ -626,6 +631,121 @@
           </div>
         </div>
       </div><!-- /inputsPane -->
+      <!-- ================================================================
+           TAB: POST DATA PANE (blog data for SweepPick / BurrPick)
+           ================================================================ -->
+      <div id="postDataPane" class="grid grid-cols-1 lg:grid-cols-12 gap-6" style="display: none;">
+        <div class="lg:col-span-6 space-y-6">
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="file-text" class="w-4 h-4 text-primary"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Post Data Collect</h2>
+                <p class="text-[11px] text-muted-foreground">Full dp data for a blog post — separate from Video Inputs.</p>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-xs font-semibold block mb-1" for="postDataSite">Site</label>
+                <select id="postDataSite" class="shadcn-select" data-shadcn="true">
+                  <option value="sweeppick">SweepPick</option>
+                  <option value="burrpick">BurrPick</option>
+                </select>
+              </div>
+              <div>
+                <label class="text-xs font-semibold block mb-1" for="postDataType">Post type</label>
+                <select id="postDataType" class="shadcn-select" data-shadcn="true">
+                  <option value="roundup">Roundup</option>
+                  <option value="review">Review</option>
+                  <option value="comparison">Comparison</option>
+                  <option value="guide">Guide</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="text-xs font-semibold block mb-1" for="postDataKeyword">Keyword</label>
+              <input type="text" id="postDataKeyword" class="shadcn-input h-9 px-3" placeholder="e.g. best budget robot vacuum">
+            </div>
+            <div>
+              <label class="text-xs font-semibold block mb-1" for="postDataAsins">ASINs</label>
+              <textarea id="postDataAsins" rows="4" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated"></textarea>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" id="postDataFromResultsBtn" title="Fill keyword + ASINs from the first Scraper result group">Use Scraper Results</button>
+              <span class="text-[11px] text-muted-foreground">Price/rating/review data is internal only — never published.</span>
+            </div>
+          </div>
+        </div>
+        <div class="lg:col-span-6 space-y-6">
+          <div class="shadcn-card p-5 space-y-4">
+            <div class="flex items-center gap-2.5 pb-3 border-b border-border">
+              <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                <i data-lucide="database" class="w-4 h-4 text-emerald-500"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-semibold tracking-tight">Collect &amp; Export</h2>
+                <p class="text-[11px] text-muted-foreground">Zip → outputs-post-data/ · Drive: SweepPick Post Data / BurrPick Post Data</p>
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+              title="Reuse ASINs already collected in the previous zip for this keyword instead of re-fetching every product page. Repeat runs then make almost no Amazon requests, which avoids the human-verification checkpoint.">
+              <div>
+                <span class="text-xs font-semibold block">Reuse already-collected ASINs</span>
+                <span class="text-[11px] text-muted-foreground">Skip dp pages already in the last zip</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="postDataReuse" data-checked="{{ 'true' if settings.postDataReuse else 'false' }}">
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <button id="postDataCollectBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>Collect Post Data</span>
+              </button>
+              <button id="postDataStopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" disabled style="display: none;">
+                <i data-lucide="square" class="w-4 h-4 fill-current"></i>
+                <span>Stop</span>
+              </button>
+            </div>
+            <div id="postDataStatus" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
+              <span class="pulse-dot"></span>
+              <span>Pick a site, keyword and ASINs, then collect.</span>
+            </div>
+          </div>
+          <div class="shadcn-card p-5 space-y-3 inputs-list-wrap" id="postDataLogWrap" style="display: none;">
+            <div class="flex items-center justify-between pb-3 border-b border-border">
+              <div class="flex items-center gap-2.5">
+                <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                  <i data-lucide="terminal" class="w-4 h-4 text-primary"></i>
+                </div>
+                <h2 class="text-sm font-semibold tracking-tight">Collect Log</h2>
+              </div>
+              <span class="kw-count-badge" id="postDataLogCount">0 ASINs</span>
+            </div>
+            <div class="max-h-60 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border">
+              <div id="postDataProgress"></div>
+            </div>
+          </div>
+          <div class="shadcn-card p-5 space-y-3 inputs-list-wrap" id="postDataZipsWrap" style="display: none;">
+            <div class="flex items-center justify-between pb-3 border-b border-border">
+              <div class="flex items-center gap-2.5">
+                <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                  <i data-lucide="file-archive" class="w-4 h-4 text-primary"></i>
+                </div>
+                <h2 class="text-sm font-semibold tracking-tight">Post Data Zip Files</h2>
+              </div>
+              <span class="kw-count-badge" id="postDataZipsCount">0 Files</span>
+            </div>
+            <div class="max-h-72 overflow-y-auto pr-1">
+              <div id="postDataZips"></div>
+            </div>
+          </div>
+        </div>
+      </div><!-- /postDataPane -->
+
 
       <!-- ================================================================
            TAB 3: AUTO COLLECT & GOOGLE DRIVE PANE
@@ -993,6 +1113,7 @@
         drivePrimaryProject: $('drivePrimaryProject') ? $('drivePrimaryProject').value : '',
         verifyGate: $('verifyGate') ? $('verifyGate').checked : true,
         verifyGateOverride: $('verifyGateOverride') ? $('verifyGateOverride').checked : false,
+        postDataReuse: $('postDataReuse') ? $('postDataReuse').checked : true,
         negativeKeywords: $('negativeKeywords').value.trim(),
         inputJobs: inputJobs,
         channels: currentChannels,
@@ -1347,6 +1468,84 @@
 
       renderJobQueue(state);
       renderInputs(state);
+      renderPostData(state);
+    }
+
+
+    // ---- Post Data tab ----
+    function renderPostData(state) {
+      const busy = !!(state.isRunning || state.isVerifying ||
+        state.isDownloadingInputs || state.isCollectingPostData ||
+        (state.autoCollect && state.autoCollect.running));
+      const btn = $('postDataCollectBtn');
+      if (btn) {
+        if (busy && !state.isCollectingPostData) setQueueBtn(btn, 'Queue Collect');
+        else if (state.isCollectingPostData) { btn.disabled = true; setBtnState(btn, true, 'Collecting...'); }
+        else { btn.disabled = false; setBtnState(btn, false); }
+      }
+      const stopBtn = $('postDataStopBtn');
+      if (stopBtn) {
+        stopBtn.style.display = state.isCollectingPostData ? "inline-flex" : "none";
+        stopBtn.disabled = !state.isCollectingPostData;
+      }
+      const st = $('postDataStatus');
+      if (st) st.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.postDataStatus || 'Pick a site, keyword and ASINs, then collect.')}</span>`;
+      const rows = state.postDataProgress || [];
+      const logWrap = $('postDataLogWrap');
+      if (logWrap) logWrap.style.display = rows.length ? '' : 'none';
+      const logBadge = $('postDataLogCount');
+      if (logBadge) logBadge.textContent =
+        `${rows.filter(r => r.status === 'done').length}/${rows.length} ASINs done`;
+      const prog = $('postDataProgress');
+      if (prog) prog.innerHTML = rows.map(r =>
+        `<div class="inputs-progress-row"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`).join('');
+      const zips = state.postDataZips || [];
+      const zipsWrap = $('postDataZipsWrap');
+      if (zipsWrap) zipsWrap.style.display = zips.length ? '' : 'none';
+      const zipsBadge = $('postDataZipsCount');
+      if (zipsBadge) zipsBadge.textContent = `${zips.length} Files`;
+      const zipsEl = $('postDataZips');
+      if (zipsEl) {
+        zipsEl.innerHTML = zips.map(z => {
+          const up = (state.postDataUploads || {})[z.filename] || {};
+          const reg = (state.driveUploaded || {})['post-data/' + z.filename];
+          let driveSlot = '';
+          if (up.status === 'done' || reg) {
+            driveSlot = `<span class="verify-badge verify-ok" title="Uploaded to ${escapeHtml(z.drive_folder || '')}">✓ Drive</span>`;
+          } else if (up.status === 'uploading') {
+            driveSlot = `<span class="drive-upload-progress">Uploading…</span>`;
+          } else {
+            driveSlot = `<button type="button" class="remove-keyword-btn post-upload-btn" data-filename="${escapeHtml(z.filename)}" title="Upload to Drive folder ${escapeHtml(z.drive_folder || '')}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"></path><path d="M12 12v9"></path><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg></button>`;
+          }
+          return `<div class="inputs-zip-row"><span class="min-w-0 truncate"><strong>${escapeHtml(z.filename)}</strong> — ${formatMB(z.size)} MB</span><span class="inputs-zip-actions">${driveSlot}<a class="copy-keyword-btn zip-download-btn" href="/api/post-data/download/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn post-delete-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
+        }).join('');
+        zipsEl.querySelectorAll('.post-upload-btn').forEach(b => {
+          b.onclick = async () => {
+            b.disabled = true; b.innerHTML = SPINNER_SVG;
+            const filename = b.getAttribute('data-filename');
+            const res = await fetch('/api/post-data/upload', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ filename })
+            });
+            const d = await res.json().catch(() => ({}));
+            showToast(res.ok ? `Uploading ${filename} to '${d.folder}'...`
+                             : (d.error || `Could not start upload for ${filename}.`));
+            ensurePolling(); fetchState();
+          };
+        });
+        zipsEl.querySelectorAll('.post-delete-btn').forEach(b => {
+          b.onclick = async () => {
+            const filename = b.getAttribute('data-filename');
+            if (!confirm(`Delete ${filename}?`)) return;
+            b.disabled = true;
+            await fetch('/api/post-data/delete', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ filename })
+            });
+            fetchState();
+          };
+        });
+      }
     }
 
     // ---- Video Inputs tab ----
@@ -1812,6 +2011,7 @@
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
         'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload',
         'drivePrimaryProject', 'verifyGate', 'verifyGateOverride',
+        'postDataReuse',
         'autoCollectMaxKeywords', 'autoCollectScheduleEnabled',
         'autoCollectScheduleTime'];
       SETTING_FIELD_IDS.forEach(id => {
@@ -2047,17 +2247,20 @@
       const tabScraperBtn = $('tabScraperBtn');
       const tabInputsBtn = $('tabInputsBtn');
       const tabAutoCollectBtn = $('tabAutoCollectBtn');
+      const tabPostDataBtn = $('tabPostDataBtn');
       const mobScraperBtn = $('mobScraperBtn');
       const mobInputsBtn = $('mobInputsBtn');
       const mobAutoCollectBtn = $('mobAutoCollectBtn');
+      const mobPostDataBtn = $('mobPostDataBtn');
       const scraperPane = $('scraperPane');
       const inputsPane = $('inputsPane');
       const autoCollectPane = $('autoCollectPane');
+      const postDataPane = $('postDataPane');
 
       function showTab(which) {
-        const panes = { scraper: scraperPane, inputs: inputsPane, autocollect: autoCollectPane };
-        const desktopBtns = { scraper: tabScraperBtn, inputs: tabInputsBtn, autocollect: tabAutoCollectBtn };
-        const mobileBtns = { scraper: mobScraperBtn, inputs: mobInputsBtn, autocollect: mobAutoCollectBtn };
+        const panes = { scraper: scraperPane, inputs: inputsPane, postdata: postDataPane, autocollect: autoCollectPane };
+        const desktopBtns = { scraper: tabScraperBtn, inputs: tabInputsBtn, postdata: tabPostDataBtn, autocollect: tabAutoCollectBtn };
+        const mobileBtns = { scraper: mobScraperBtn, inputs: mobInputsBtn, postdata: mobPostDataBtn, autocollect: mobAutoCollectBtn };
         Object.keys(panes).forEach(k => {
           if (panes[k]) panes[k].style.display = (k === which) ? '' : 'none';
           const db = desktopBtns[k];
@@ -2069,9 +2272,52 @@
       if (tabScraperBtn) tabScraperBtn.onclick = () => showTab('scraper');
       if (tabInputsBtn) tabInputsBtn.onclick = () => showTab('inputs');
       if (tabAutoCollectBtn) tabAutoCollectBtn.onclick = () => showTab('autocollect');
+      if (tabPostDataBtn) tabPostDataBtn.onclick = () => showTab('postdata');
       if (mobScraperBtn) mobScraperBtn.onclick = () => showTab('scraper');
       if (mobInputsBtn) mobInputsBtn.onclick = () => showTab('inputs');
       if (mobAutoCollectBtn) mobAutoCollectBtn.onclick = () => showTab('autocollect');
+      if (mobPostDataBtn) mobPostDataBtn.onclick = () => showTab('postdata');
+
+
+      // Post Data tab handlers
+      const postFromResultsBtn = $('postDataFromResultsBtn');
+      if (postFromResultsBtn) postFromResultsBtn.onclick = () => {
+        const groups = (currentScrapeState && currentScrapeState.results) || [];
+        if (!groups.length) { showToast('Scrape ASINs first, then use results.'); return; }
+        const grp = groups[0];
+        $('postDataKeyword').value = grp.keyword || '';
+        $('postDataAsins').value = (grp.items || []).map(it => it.asin).join('\n');
+        showToast(`Filled from "${grp.keyword}" (${(grp.items || []).length} ASINs).`);
+      };
+      const postCollectBtn = $('postDataCollectBtn');
+      if (postCollectBtn) postCollectBtn.onclick = async () => {
+        const payload = {
+          site: ($('postDataSite') || {}).value || 'sweeppick',
+          post_type: ($('postDataType') || {}).value || 'roundup',
+          keyword: (($('postDataKeyword') || {}).value || '').trim(),
+          asins: (($('postDataAsins') || {}).value || '').trim()
+        };
+        if (!payload.keyword || !payload.asins) {
+          showToast('Enter a keyword and at least one ASIN.'); return;
+        }
+        postCollectBtn.disabled = true;
+        const res = await fetch('/api/post-data/collect', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) showToast(d.error || 'Could not start Post Data collect.');
+        else showToast(d.queued ? 'Post Data queued — it starts when the current job finishes.'
+                                : `Collecting post data for ${d.total} ASINs...`);
+        ensurePolling(); fetchState();
+      };
+      const postStopBtn = $('postDataStopBtn');
+      if (postStopBtn) postStopBtn.onclick = async () => {
+        postStopBtn.disabled = true;
+        await fetch('/api/stop', { method: 'POST' });
+        showToast('Stopping Post Data collect...');
+        ensurePolling(); fetchState();
+      };
 
       const addKwBtn = $('inputsAddKeywordBtn');
       if (addKwBtn) addKwBtn.onclick = () => {

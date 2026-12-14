@@ -27,6 +27,13 @@ from urllib.parse import quote
 
 # ---------------------------------------------------------------------------
 # Block-page detection (exact markers seen on Amazon's refusal pages)
+#
+# 2026-12-14: the "Check the box to continue" / "I am human" checkpoint
+# page (amazon.com/checkpoint/continue?token=...) was NOT detected, so
+# POST_DETAILS_JS ran on it, found no #productTitle, and the ASIN was
+# reported as gate "not_found" (a dead ASIN) instead of "blocked". The
+# checkpoint markers below fix that misreport. Detection only — the
+# checkbox is never clicked (no captcha/bot-check bypass).
 # ---------------------------------------------------------------------------
 BLOCK_MARKERS = [
     "access restricted",
@@ -36,7 +43,24 @@ BLOCK_MARKERS = [
     "sorry, we just need to make sure you're not a robot",
     "to continue, please enter the characters",
     "automated access",
+    # Human-verification / checkpoint page (2026-12-14)
+    "check the box to continue",
+    "i am human",
+    "verify you are human",
+    "type the characters you see",
+    "enter the characters below",
+    "robot check",
 ]
+
+# URL fragments that identify a checkpoint / captcha interstitial even
+# when the page text is localized or still rendering. Checked in
+# addition to BLOCK_MARKERS because the URL is language-independent.
+CHECKPOINT_URL_MARKERS = (
+    "/checkpoint/",
+    "/errors/validatecaptcha",
+    "validatecaptcha",
+    "/gp/aw/d.html",
+)
 
 # ---------------------------------------------------------------------------
 # content.js port: JS run inside the Amazon page via page.evaluate().
@@ -743,6 +767,25 @@ def is_blocked_page(page_text):
     return any(m in low for m in BLOCK_MARKERS)
 
 
+def is_checkpoint_url(url):
+    """True when a URL is an Amazon checkpoint / captcha interstitial.
+
+    Language-independent companion to is_blocked_page(): the checkpoint
+    page text is localized, but the URL path is not. Used so a
+    human-verification page is reported as `blocked` (with the URL)
+    instead of being misread as a dead ASIN (`not_found`).
+    """
+    low = (url or "").lower()
+    return any(m in low for m in CHECKPOINT_URL_MARKERS)
+
+
+def is_blocked_or_checkpoint(page_text, url=""):
+    """Blocked when the page text carries a block marker OR the URL is
+    a checkpoint/captcha interstitial. Single call site for every
+    runner so the two signals can never drift apart."""
+    return is_blocked_page(page_text) or is_checkpoint_url(url)
+
+
 # ---------------------------------------------------------------------------
 # ASIN verification (dp check) + duplicate-ASIN alert
 #
@@ -853,18 +896,26 @@ def pick_dp_price(candidates):
 
 def verdict_from_dp(keyword, dp_title, body_text, config=None,
                     dp_price="", dp_availability="",
-                    dp_price_candidates=None):
+                    dp_price_candidates=None, page_url=""):
     """Judge one dp page. Returns {status, reason, title, price}.
 
     status: ok | mismatch | unavailable | not_found | blocked.
     Pure function (no network) so it is unit-testable with fixtures.
+
+    page_url (2026-12-14): when the page is a checkpoint/captcha
+    interstitial the verdict is `blocked`, never `not_found`. The
+    checkpoint page has no #productTitle, so without this check a
+    human-verification page was reported as a dead ASIN.
     """
     config = config or {}
     body = body_text or ""
     title = (dp_title or "").strip()
-    if is_blocked_page(body):
+    if is_blocked_or_checkpoint(body, page_url):
         return {"status": "blocked",
-                "reason": "Amazon showed a block page on the dp check",
+                "reason": ("Amazon showed a human-verification "
+                           "(checkpoint) page on the dp check"
+                           if is_checkpoint_url(page_url)
+                           else "Amazon showed a block page on the dp check"),
                 "title": title, "price": dp_price or ""}
     if not title:
         return {"status": "not_found",
@@ -1281,6 +1332,13 @@ class Scraper:
                                     "() => document.body ? document.body.innerText : ''")
                             except Exception:
                                 pass
+                            # Live URL after redirects: a dp request can
+                            # land on /checkpoint/... (human verification).
+                            page_url = url
+                            try:
+                                page_url = page.url or url
+                            except Exception:
+                                pass
                             if load_error and not body_text.strip():
                                 item["verify"] = {
                                     "status": "blocked",
@@ -1300,7 +1358,8 @@ class Scraper:
                                     config=config,
                                     dp_price_candidates=dp.get(
                                         "price_candidates"),
-                                    dp_availability=dp.get("availability"))
+                                    dp_availability=dp.get("availability"),
+                                    page_url=page_url)
                                 item["verify"] = verdict
                                 # Scrape missed the price ($ N/A) but the
                                 # dp page has it: fill the price slot with
@@ -1804,13 +1863,23 @@ class Scraper:
                                                 f"dp page failed — skipped, "
                                                 f"continuing"))
                                     continue
-                                if is_blocked_page(body_text):
+                                # Live URL after redirects (checkpoint).
+                                page_url = url
+                                try:
+                                    page_url = page.url or url
+                                except Exception:
+                                    pass
+                                if is_blocked_or_checkpoint(body_text,
+                                                            page_url):
                                     entry["status"] = "failed"
-                                    entry["note"] = "Amazon block page"
+                                    entry["note"] = ("Amazon human-verification "
+                                                     "page"
+                                                     if is_checkpoint_url(page_url)
+                                                     else "Amazon block page")
                                     notes.append(
                                         f"{asin}: Amazon block page — run stopped")
                                     self._set(block_text=body_text[:2000],
-                                              block_url=url,
+                                              block_url=page_url,
                                               inputsProgress=list(progress))
                                     stopped = "blocked"
                                     break
@@ -1844,7 +1913,8 @@ class Scraper:
                                         dp_price_candidates=dp.get(
                                             "price_candidates"),
                                         dp_availability=dp.get(
-                                            "availability"))
+                                            "availability"),
+                                        page_url=page_url)
                                     if verdict["status"] == "blocked":
                                         entry["status"] = "failed"
                                         entry["note"] = "Amazon block page"
@@ -2253,7 +2323,7 @@ class Scraper:
             if load_error and not body_text.strip():
                 self._set(block_url=url)
                 return items, True
-            if is_blocked_page(body_text):
+            if is_blocked_or_checkpoint(body_text, url):
                 self._set(block_text=body_text[:2000], block_url=url)
                 return items, True
             page_data = self._extract_page(page)
@@ -2317,6 +2387,13 @@ class Scraper:
                     "reason": f"dp page could not be loaded: "
                               f"{load_error}",
                     "title": "", "price": ""}
+        # Live URL after redirects: a dp request can land on
+        # /checkpoint/... (human verification), which `url` hides.
+        page_url = url
+        try:
+            page_url = page.url or url
+        except Exception:
+            pass
         dp = {}
         try:
             dp = page.evaluate(DP_JS) or {}
@@ -2325,9 +2402,10 @@ class Scraper:
         verdict = verdict_from_dp(
             keyword, dp.get("title"), body_text, config=config,
             dp_price_candidates=dp.get("price_candidates"),
-            dp_availability=dp.get("availability"))
+            dp_availability=dp.get("availability"),
+            page_url=page_url)
         if verdict.get("status") == "blocked":
-            self._set(block_text=body_text[:2000], block_url=url)
+            self._set(block_text=body_text[:2000], block_url=page_url)
         return verdict
 
     def _zip_outcome_on_disk(self, channel_id, keyword):
@@ -2645,7 +2723,7 @@ class Scraper:
                                           status=f"STOPPED: Amazon search page could not be loaded: {load_error}")
                                 blocked = True
                                 break
-                            if is_blocked_page(body_text):
+                            if is_blocked_or_checkpoint(body_text, url):
                                 blocked = True
                                 self._set(block_text=body_text[:2000], block_url=url)
                                 break

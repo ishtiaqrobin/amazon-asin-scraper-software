@@ -24,6 +24,7 @@ from flask import (Flask, jsonify, render_template, request, Response,
                    send_from_directory)
 
 import auto_collect as ac
+import post_data as pd
 from drive_upload import DriveError, DriveUploader, UploadCancelled
 from scraper import Scraper, build_csv, copy_text, find_duplicate_asins
 
@@ -42,6 +43,11 @@ DEFAULT_SETTINGS = {
     "negativeKeywords": "",
     "driveFolderName": "Video Inputs", "driveAutoUpload": False,
     "verifyGate": True, "verifyGateOverride": False,
+    # Post Data resume (2026-12-14): reuse ASINs already complete in
+    # the previous zip for the same keyword instead of re-fetching
+    # every dp page. This is what keeps repeat runs out of Amazon's
+    # human-verification checkpoint.
+    "postDataReuse": True,
     "drivePrimaryProject": "",
     "inputJobs": [],
     # Auto Collect (Phase A): per-channel config + per-run keyword
@@ -70,6 +76,8 @@ state = {
     "lastCsvFilename": None, "error": None, "block_text": None, "block_url": None,
     "isVerifying": False, "duplicateAsins": {},
     "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
+    "isCollectingPostData": False, "postDataProgress": [],
+    "postDataZips": [], "postDataStatus": "", "postDataUploads": {},
     "driveProjects": [], "driveUploads": {}, "driveUploaded": {},
     "drivePrimaryProject": "", "driveStatus": "",
     "autoCollect": {"running": False, "status": "", "channels": [],
@@ -130,7 +138,7 @@ _SETTINGS_NUMERIC = {
 _SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
                   "excludeSponsored", "kitchenRelevance", "showBrowser",
                   "usLocation", "driveAutoUpload", "verifyGate",
-                  "verifyGateOverride")
+                  "verifyGateOverride", "postDataReuse")
 
 
 def _sanitize_input_jobs(value):
@@ -626,10 +634,12 @@ def _cleanup_temp_in(outputs):
 
 scraper = Scraper(state, lock, on_results_changed=save_results,
                   on_zip_ready=_on_zip_ready)
+post_collector = pd.PostDataCollector(state, lock)
 refresh_drive_state()
 _cleanup_temp_bundles()
 with lock:
     state["inputsZips"] = scan_inputs_zips()
+    state["postDataZips"] = pd.scan_post_data_zips()
 
 # -- Auto Collect ---------------------------------------------------
 AUTO_STATE_FILE = os.path.join(BASE_DIR, "auto_collect_state.json")
@@ -650,6 +660,7 @@ def _scheduler_busy():
     with lock:
         busy = bool(state["isRunning"] or state.get("isVerifying")
                     or state.get("isDownloadingInputs")
+                    or state.get("isCollectingPostData")
                     or state["autoCollect"].get("running"))
     return busy or _upload_busy()
 
@@ -666,13 +677,15 @@ job_queue = []
 _job_seq = 0
 
 JOB_LABELS = {"scrape": "Scraper", "verify": "Verify ASINs",
-              "download": "Video Inputs", "autocollect": "Auto Collect"}
+              "download": "Video Inputs", "autocollect": "Auto Collect",
+              "postdata": "Post Data"}
 
 
 def _amazon_busy():
     with lock:
         return bool(state["isRunning"] or state.get("isVerifying")
                     or state.get("isDownloadingInputs")
+                    or state.get("isCollectingPostData")
                     or state["autoCollect"].get("running"))
 
 
@@ -680,6 +693,8 @@ def _current_job_label():
     with lock:
         if state["autoCollect"].get("running"):
             return "Auto Collect"
+        if state.get("isCollectingPostData"):
+            return "Post Data collect"
         if state.get("isDownloadingInputs"):
             return "Video Inputs download"
         if state.get("isVerifying"):
@@ -730,6 +745,8 @@ def _start_job(job):
         ok, err = _start_verify(payload)
     elif kind == "download":
         ok, err = _start_download(payload)
+    elif kind == "postdata":
+        ok, err = _start_post_data(payload)
     elif kind == "autocollect":
         ok = _claim_auto_collect_start(
             payload.get("status_text", "Auto Collect starting..."))
@@ -1343,6 +1360,7 @@ def api_start():
 @app.route("/api/stop", methods=["POST"])
 def api_stop():
     scraper.stop()
+    post_collector.stop()
     with lock:
         state["status"] = "Stopping..."
         # Stop means stop Amazon work: queued jobs wait for an
@@ -1489,6 +1507,143 @@ def _start_download(payload):
                               args=(config,), daemon=True)
     worker.start()
     return True, None
+
+
+
+# -- Post Data (blog) ---------------------------------------------------
+# Separate from Video Inputs: zips land in outputs-post-data/ and
+# Drive folders "SweepPick Post Data" / "BurrPick Post Data" only.
+
+def _start_post_data(payload):
+    global worker
+    keyword = str(payload.get("keyword") or "").strip()
+    asins = pd.parse_asins(" ".join(payload.get("asins") or []))
+    if not keyword or not asins:
+        return False, "Enter a keyword and at least one ASIN."
+    settings = load_settings()
+    config = {"site": payload.get("site") or "sweeppick",
+              "post_type": payload.get("post_type") or "roundup",
+              "keyword": keyword, "asins": asins,
+              "showBrowser": bool(settings.get("showBrowser", False)),
+              "usLocation": bool(settings.get("usLocation", True)),
+              "reuseExisting": bool(settings.get("postDataReuse", True)),
+              "strictRelevance": bool(settings.get("strictRelevance", True)),
+              "strictGender": bool(settings.get("strictGender", True)),
+              "excludeAccessories": bool(settings.get("excludeAccessories", True)),
+              "kitchenRelevance": bool(settings.get("kitchenRelevance", True)),
+              "negativeKeywords": [w.strip() for w in
+                                   str(settings.get("negativeKeywords", "")).split(",")
+                                   if w.strip()]}
+    post_collector.cancelled = False
+    with lock:
+        state["isCollectingPostData"] = True
+        state["postDataStatus"] = "Starting Post Data collect..."
+    worker = threading.Thread(target=post_collector.collect,
+                              args=(config,), daemon=True)
+    worker.start()
+    return True, None
+
+
+@app.route("/api/post-data/collect", methods=["POST"])
+def api_post_data_collect():
+    data = request.get_json(force=True, silent=True) or {}
+    keyword = str(data.get("keyword") or "").strip()
+    asins = pd.parse_asins(str(data.get("asins") or ""))
+    if not keyword or not asins:
+        return jsonify({"error": "Enter a keyword and at least one ASIN."}), 400
+    payload = {"site": data.get("site"), "post_type": data.get("post_type"),
+               "keyword": keyword, "asins": asins}
+    label = f"Post Data: {keyword}"
+    if _amazon_busy():
+        job = _enqueue_job("postdata", payload, label=label)
+        return jsonify({"success": True, "queued": True,
+                        "jobId": job["id"], "position": len(job_queue),
+                        "total": len(asins)})
+    ok, err = _start_post_data(payload)
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"success": True, "total": len(asins)})
+
+
+def _post_data_zip_path(filename):
+    name = os.path.basename(str(filename or ""))
+    if not name.startswith("post-data-") or not name.endswith(".zip"):
+        return None
+    path = os.path.join(pd.OUTPUTS_DIR, name)
+    return path if os.path.isfile(path) else None
+
+
+@app.route("/api/post-data/download/<filename>")
+def api_post_data_download(filename):
+    path = _post_data_zip_path(filename)
+    if not path:
+        return jsonify({"error": "Zip not found."}), 404
+    return send_from_directory(pd.OUTPUTS_DIR, os.path.basename(path),
+                               as_attachment=True)
+
+
+@app.route("/api/post-data/delete", methods=["POST"])
+def api_post_data_delete():
+    data = request.get_json(force=True, silent=True) or {}
+    path = _post_data_zip_path(data.get("filename"))
+    if not path:
+        return jsonify({"error": "Zip not found."}), 404
+    try:
+        os.remove(path)
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
+    with lock:
+        state["postDataZips"] = pd.scan_post_data_zips()
+    return jsonify({"success": True})
+
+
+@app.route("/api/post-data/upload", methods=["POST"])
+def api_post_data_upload():
+    """Upload one post-data zip to its site's Drive folder
+    ("SweepPick Post Data" / "BurrPick Post Data") — never the
+    Video Inputs folder. Runs in a thread; progress in state."""
+    data = request.get_json(force=True, silent=True) or {}
+    path = _post_data_zip_path(data.get("filename"))
+    if not path:
+        return jsonify({"error": "Zip not found."}), 404
+    filename = os.path.basename(path)
+    site = next((k for k in pd.SITES
+                 if filename.startswith(f"post-data-{k}-")), "")
+    folder = pd.SITES.get(site, {}).get("drive_folder")
+    if not folder:
+        return jsonify({"error": "Unknown site in zip name."}), 400
+    with lock:
+        current = state["postDataUploads"].get(filename) or {}
+        if current.get("status") in ("queued", "uploading"):
+            return jsonify({"success": True, "already": True})
+        state["postDataUploads"][filename] = {
+            "status": "uploading", "folder": folder}
+
+    def run():
+        settings = load_settings()
+        try:
+            result = uploader.upload_file(
+                path, folder,
+                primary_project=settings.get("drivePrimaryProject") or None,
+                registry_key=f"post-data/{filename}")
+            with lock:
+                state["postDataUploads"][filename] = {
+                    "status": "done", "folder": folder,
+                    "project": result["project"]}
+                state["postDataStatus"] = (
+                    f"Uploaded {filename} to Drive folder "
+                    f"'{folder}' ({result['project']}).")
+        except Exception as exc:  # noqa: BLE001 - terminal state
+            with lock:
+                state["postDataUploads"][filename] = {
+                    "status": "failed", "folder": folder,
+                    "error": str(exc)}
+                state["postDataStatus"] = (
+                    f"Drive upload failed for {filename}: {exc}")
+        refresh_drive_state()
+
+    threading.Thread(target=run, daemon=True).start()
+    return jsonify({"success": True, "folder": folder})
 
 
 @app.route("/api/clear-inputs-files", methods=["POST"])
