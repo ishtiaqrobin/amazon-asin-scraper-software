@@ -2477,7 +2477,8 @@ def run_post_data_tests():
         "rating_text": "4.2 out of 5 stars",
         "review_count_text": "453 ratings",
         "rating_distribution": {"5 star": "60%"},
-        "review_themes": ["Mapping", "Dock size",
+        "review_themes": ["Positive aspect, mapping, 210 mentions",
+                          "Mixed aspect, dock size, 64 mentions",
                           "Customer Reviews, including Product Star "
                           "Ratings help customers to learn more about "
                           "the product"],
@@ -2711,7 +2712,8 @@ def run_post_data_tests():
           prod["internal_only"]["review_ai_summary"].startswith(
               "Customers say")
           and prod["internal_only"]["review_themes"]
-          == ["Mapping", "Dock size"]
+          == ["Positive aspect, mapping, 210 mentions",
+              "Mixed aspect, dock size, 64 mentions"]
           and len(prod["internal_only"]["top_reviews"]) == 2
           and prod["internal_only"]["top_reviews"][0]["rating"] == 5.0
           and len(prod["internal_only"]["top_reviews"][0]["body"])
@@ -2747,6 +2749,173 @@ def run_post_data_tests():
     check("comparison HTML parser drops <style> content",
           styled and styled["rows"][0]["values"]
           == ["4.6 out of 5 stars 3,150"])
+
+    # Aspect serialized-state parser + reviews scroll plan
+    # (owner zip 2026-12-14: summary present, themes/top empty).
+    snippets = [
+        '{"aspectName":"Durability","positiveCount":38,'
+        '"negativeCount":7,"mentionCount":45}',
+        '{"name":"Ease of assembly","sentiment":"positive",'
+        '"count":21}',
+        '{"name":"Unrelated Product","price":1999}',
+        'not json at all {{{',
+    ]
+    themes = pd.parse_aspect_state(snippets)
+    check("aspect state: name+counts parsed, unrelated dropped",
+          themes == ["Durability (45 mentions; 38 positive, "
+                     "7 negative)",
+                     "Ease of assembly (21 mentions)"])
+    check("aspect state: empty/garbage -> []",
+          pd.parse_aspect_state([]) == []
+          and pd.parse_aspect_state([None, ""]) == [])
+    import random as _r2
+    rplan = pd.scroll_to_reviews_plan(6000, 900, rng=_r2.Random(5))
+    check("reviews scroll: gradual capped steps toward anchor",
+          0 < len(rplan) <= pd.REVIEWS_SCROLL_MAX_STEPS
+          and all(0 < d < 900 for d, _p in rplan)
+          and sum(p for _d, p in rplan)
+          <= pd.REVIEWS_SCROLL_MAX_SECONDS + 0.001)
+    check("reviews scroll: past anchor scrolls up gently",
+          all(d < 0 for d, _p in pd.scroll_to_reviews_plan(
+              -4000, 900, rng=_r2.Random(5))))
+    check("reviews scroll: in view / unknown -> no scroll",
+          pd.scroll_to_reviews_plan(100, 900) == []
+          and pd.scroll_to_reviews_plan(None, None) == [])
+    note = pd.review_section_note({"internal_only": {
+        "review_ai_summary": "Customers say it works.",
+        "review_themes": [], "top_reviews": [],
+        "review_debug": {"reviews_section_present": True,
+                         "review_cards": 0, "aspect_elements": 0}}})
+    check("review note: themes-only diagnostic, top reviews "
+          "opportunistic (never flagged)",
+          "aspect themes" in note and "top reviews" not in note
+          and pd.review_section_note({"internal_only": {
+              "review_ai_summary": "Customers say it works.",
+              "review_themes": ["Positive aspect, quality, "
+                                "10 mentions"],
+              "top_reviews": []}}) == "")
+    check("review note: complete data -> no note",
+          pd.review_section_note(prod) == "")
+
+    check("reviews reach: keeps going while anchor far below",
+          pd.reviews_scroll_should_continue(5000, 900, 3, 4.0)
+          and pd.reviews_scroll_should_continue(
+              5000, 900, pd.REVIEWS_SCROLL_MAX_STEPS - 1, 4.0))
+    check("reviews reach: stops in view / bottom / caps",
+          not pd.reviews_scroll_should_continue(100, 900, 3, 4.0)
+          and not pd.reviews_scroll_should_continue(
+              5000, 900, 3, 4.0, near_bottom=True)
+          and not pd.reviews_scroll_should_continue(
+              5000, 900, pd.REVIEWS_SCROLL_MAX_STEPS, 4.0)
+          and not pd.reviews_scroll_should_continue(
+              5000, 900, 3, pd.REVIEWS_SCROLL_MAX_SECONDS))
+    check("reviews reach: anchor missing -> scroll until bottom",
+          pd.reviews_scroll_should_continue(
+              900, 900, 3, 4.0, anchor_found=False)
+          and not pd.reviews_scroll_should_continue(
+              900, 900, 3, 4.0, near_bottom=True,
+              anchor_found=False))
+    check("reviews reach: caps sufficient for tall pages",
+          pd.REVIEWS_SCROLL_MAX_STEPS >= 24
+          and pd.REVIEWS_SCROLL_MAX_SECONDS >= 30)
+
+    # Theme junk filter (exact owner-zip variant lines).
+    # Top reviews opportunistic: parser kept, no extra scroll.
+    junk_themes = [
+        "Color: WhiteSize: 2 PackVerified Purchase",
+        "Color: BlackSize: 2 PackVerified Purchase",
+        'Size: 21"D X 12-20"W (4 Pack)Color: WhiteVerified Purchase',
+        "Condition: Used - Very GoodSize: 21\"D X 12-20\"W "
+        "(4 Pack)Color: WhiteVerified Purchase",
+        "Style: Modern", "Pattern Name: Striped",
+    ]
+    real_themes = [
+        "Positive aspect, quality, 1524 mentions",
+        "Mixed aspect, sturdiness, 836 mentions",
+        "Durability (45 mentions; 38 positive, 7 negative)",
+    ]
+    check("theme junk: variant/verified lines dropped, real kept",
+          pd.clean_review_themes(junk_themes + real_themes)
+          == real_themes
+          and all(pd.is_theme_junk(t) for t in junk_themes)
+          and not any(pd.is_theme_junk(t) for t in real_themes))
+    card_text = ("5.0 out of 5 stars\nWorks great in our cabinet\n"
+                 "Reviewed in the United States on December 1, 2026\n"
+                 "Color: WhiteSize: 2 PackVerified Purchase\n"
+                 "Slides smoothly and holds heavy pans without "
+                 "wobbling at all.\n"
+                 "12 people found this helpful")
+    parsed = pd.parse_review_card_text(card_text)
+    check("review card text fallback parses rating/title/body",
+          parsed and parsed["title"] == "Works great in our cabinet"
+          and "Slides smoothly" in parsed["body"]
+          and "Verified Purchase" not in parsed["body"]
+          and parsed["helpful"].startswith("12 people"))
+    check("review card text fallback rejects placeholder",
+          pd.parse_review_card_text(
+              "Sign in to see all reviews and write a review") is None
+          and pd.parse_review_card_text("") is None
+          and pd.parse_review_card_text("Top reviews from the "
+                                      "United States") is None)
+    shaped = pd.shape_top_reviews([
+        {"rating": "", "title": "", "body": "", "text": card_text},
+        {"rating": "", "title": "", "body": "", "text": card_text},
+        {"rating": "4.0 out of 5 stars", "title": "Good",
+         "body": "Solid.", "helpful": ""}])
+    check("shape top reviews: text fallback + dedupe",
+          len(shaped) == 2 and shaped[0]["rating"] == 5.0
+          and shaped[1]["title"] == "Good")
+    mashed1 = (
+        "Fantastic to install very easyReviewed in the United "
+        "States on November 23, 2026Brief content visible, double "
+        "tap to read full content.Full content visible, double tap "
+        "to read brief content.Fantastic to install very easy and "
+        "as long as you measure properly these are perfect to "
+        "organize !Read moreRead lessHelpfulSending feedback..."
+        "Thank you for your feedback.Sorry, we failed to record "
+        "your vote. Please try againReportSending feedback..."
+        "Thanks, we'll investigate in the next few days.Sorry, We "
+        "failed to report this review. Please try again")
+    mashed2 = (
+        "A+++ So far!Reviewed in the United States on December 8, "
+        "2026Brief content visible, double tap to read full "
+        "content.Full content visible, double tap to read brief "
+        "content.I'm going to give this a five to start off "
+        "because I have not stuck anything on them yet but they "
+        "were pretty easy to install and you will have no issues."
+        "Read moreRead lessHelpfulSending feedback...Thank you "
+        "for your feedback.")
+    p1 = pd.parse_mashed_review_text(mashed1)
+    p2 = pd.parse_mashed_review_text(mashed2)
+    check("mashed review parse: title/body/date split, junk cut",
+          p1 and p1["title"] == "Fantastic to install very easy"
+          and p1["body"].startswith("Fantastic to install very "
+                                    "easy and as long as")
+          and p1["body"].endswith("perfect to organize !")
+          and "feedback" not in p1["body"]
+          and p1["review_date"] == "November 23, 2026"
+          and p2 and p2["title"] == "A+++ So far!"
+          and p2["body"].endswith("you will have no issues.")
+          and p2["review_date"] == "December 8, 2026")
+    shaped_mashed = pd.shape_top_reviews([
+        {"rating": 5.0, "title": mashed1, "body": "", "helpful": ""},
+        {"rating": 5.0, "title": mashed1, "body": "", "helpful": ""},
+        {"rating": "", "title": "Read moreRead lessHelpfulSending "
+         "feedback...Thank you for your feedback.", "body": ""}])
+    check("shape top reviews: mashed title re-parsed + dedupe",
+          len(shaped_mashed) == 1
+          and shaped_mashed[0]["title"]
+          == "Fantastic to install very easy"
+          and "perfect to organize" in shaped_mashed[0]["body"]
+          and shaped_mashed[0]["review_date"]
+          == "November 23, 2026")
+    check("mashed parse rejects junk-only / clean text",
+          pd.parse_mashed_review_text(
+              "Read moreRead lessHelpfulSending feedback...") is None
+          and pd.parse_mashed_review_text(
+              "Works great. Slides smoothly.") is None
+          and pd.parse_review_card_text(card_text)["title"]
+          == "Works great in our cabinet")
 
     passed = sum(1 for _label, ok in cases if ok)
     for label, ok in cases:

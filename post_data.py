@@ -221,12 +221,39 @@ def is_review_boilerplate(text):
     return any(marker in low for marker in REVIEW_BOILERPLATE_MARKERS)
 
 
+_THEME_JUNK_PREFIX_RE = re.compile(
+    r"^(color|colour|size|condition|style|pattern name|material|"
+    r"configuration|flavor|flavour|scent|count|pack|model|brand)\s*:",
+    re.I)
+_THEME_EVIDENCE_RE = re.compile(
+    r"\baspect\b|\bmentions?\b|\bpositive\b|\bnegative\b|"
+    r"\bmixed\b|\(\d[\d,]*\s+mentions", re.I)
+
+
+def is_theme_junk(text):
+    """True for variant/review-meta lines polluting themes.
+
+    Owner zip 2026-12-14: first theme entries were lines like
+    'Color: WhiteSize: 2 PackVerified Purchase' picked up by the
+    mentions scan. Real themes carry aspect/sentiment/mention
+    evidence ('Positive aspect, quality, 1524 mentions',
+    'Durability (45 mentions; ...)')."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(t) <= 2 or is_review_boilerplate(t):
+        return True
+    if "verified purchase" in t.lower():
+        return True
+    if _THEME_JUNK_PREFIX_RE.match(t):
+        return True
+    return not _THEME_EVIDENCE_RE.search(t)
+
+
 def clean_review_themes(themes):
-    """Aspect/theme strings with boilerplate + duplicates removed."""
+    """Aspect/theme strings, boilerplate/junk/dupes removed."""
     out = []
     for theme in themes or []:
         text = re.sub(r"\s+", " ", str(theme or "")).strip()
-        if len(text) <= 2 or is_review_boilerplate(text):
+        if is_theme_junk(text):
             continue
         if text not in out:
             out.append(text)
@@ -239,6 +266,99 @@ def clean_review_summary(text):
     if not text or is_review_boilerplate(text):
         return ""
     return text
+
+
+# Serialized-state aspect fallback (2026-12-14): owner zip had the
+# Customers-say summary but no aspect chips / top reviews — the
+# chips are often only in embedded JSON state, not rendered DOM.
+# JS returns bounded script snippets around aspect mentions; this
+# parser extracts name + sentiment/mention counts defensively.
+_ASPECT_NAME_RE = re.compile(
+    r'"(?:aspectName|attributeName|aspect|attribute|name|title)"'
+    r'\s*:\s*"([^"\\]{2,48})"', re.I)
+_ASPECT_COUNT_RES = (
+    ("positive", re.compile(
+        r'"(?:positiveCount|positiveMentions|positive)"\s*:\s*"?'
+        r'(\d{1,3}(?:,\d{3})+|\d+)', re.I)),
+    ("negative", re.compile(
+        r'"(?:negativeCount|negativeMentions|negative)"\s*:\s*"?'
+        r'(\d{1,3}(?:,\d{3})+|\d+)', re.I)),
+    ("mentions", re.compile(
+        r'"(?:mentionCount|mentions|totalCount|count)"\s*:\s*"?'
+        r'(\d{1,3}(?:,\d{3})+|\d+)', re.I)),
+)
+_ASPECT_SENTIMENT_RE = re.compile(
+    r'"sentiment"\s*:\s*"?(positive|negative|mixed|neutral)',
+    re.I)
+_ASPECT_STOP = {"positive", "negative", "mixed", "neutral",
+                "customers say", "customer reviews"}
+
+
+def parse_aspect_state(snippets):
+    """Embedded-JSON snippets -> aspect theme strings.
+
+    Requires an aspect-ish name near sentiment/count data in the
+    same snippet window, so unrelated JSON names are not absorbed.
+    Returns [] on anything unparseable (never raises)."""
+    out, seen = [], set()
+    for snippet in snippets or []:
+        text = str(snippet or "")[:8000]
+        for m in _ASPECT_NAME_RE.finditer(text):
+            name = re.sub(r"\s+", " ", m.group(1)).strip(" -_")
+            low = name.lower()
+            if (len(name) < 3 or low in _ASPECT_STOP
+                    or not re.search(r"[A-Za-z]", name)
+                    or is_review_boilerplate(name)):
+                continue
+            window = text[max(0, m.start() - 200):m.end() + 400]
+            counts = {}
+            for label, rx in _ASPECT_COUNT_RES:
+                cm = rx.search(window)
+                if cm:
+                    counts[label] = cm.group(1)
+            sentiment = _ASPECT_SENTIMENT_RE.search(window)
+            # A bare "name" key needs sentiment/count evidence;
+            # explicit aspect keys are evidence on their own.
+            explicit = not m.group(0).lower().startswith(
+                ('"name"', '"title"'))
+            if not explicit and not counts and not sentiment:
+                continue
+            parts = []
+            if counts.get("mentions"):
+                parts.append(f"{counts['mentions']} mentions")
+            if counts.get("positive") or counts.get("negative"):
+                parts.append(
+                    f"{counts.get('positive', '0')} positive, "
+                    f"{counts.get('negative', '0')} negative")
+            if sentiment and not counts:
+                parts.append(sentiment.group(1).lower())
+            theme = name + (f" ({'; '.join(parts)})" if parts else "")
+            if low not in seen:
+                seen.add(low)
+                out.append(theme)
+            if len(out) >= 20:
+                return out
+    return out
+
+
+def review_section_note(product):
+    """Diagnostic note when summary loaded but aspect themes did
+    not, or '' when nothing to report. Top reviews are
+    opportunistic and their absence is never flagged."""
+    internal = (product or {}).get("internal_only") or {}
+    if not internal.get("review_ai_summary"):
+        return ""
+    # Top reviews are opportunistic only (owner decision
+    # 2026-12-14): empty top_reviews is never flagged. Only
+    # missing aspect themes are worth a diagnostic note.
+    if internal.get("review_themes"):
+        return ""
+    debug = internal.get("review_debug") or {}
+    return ("Customers-say summary present but aspect themes "
+            + "empty (reviews section present: "
+            + str(bool(debug.get("reviews_section_present")))
+            + f", aspect elements seen: "
+            + f"{debug.get('aspect_elements', 0)}).")
 
 
 _CSS_RULE_RE = re.compile(r"\.[A-Za-z][\w-]*(?:\s+[^{}]*)?\{[^{}]*\}")
@@ -267,32 +387,188 @@ def clean_comparison_value(value):
     return text
 
 
+_REVIEW_PLACEHOLDER_MARKERS = (
+    "sign in", "see all reviews", "write a review",
+    "there was a problem filtering reviews",
+    "no customer reviews", "top reviews from")
+
+
+_REVIEWED_IN_RE = re.compile(
+    r"Reviewed in (?:the )?(.+?) on "
+    r"([A-Z][a-z]+ \d{1,2}, \d{4})")
+_BODY_START_MARKERS = (
+    "Full content visible, double tap to read brief content.",
+    "Brief content visible, double tap to read full content.")
+_BODY_END_MARKERS = ("Read more", "Read less", "Helpful",
+                     "Sending feedback", "Thank you for your feedback",
+                     "Sorry, we failed", "Report")
+
+
+def parse_mashed_review_text(text):
+    """Mashed one-line review card text -> parsed dict or None.
+
+    Live shape (2026-12-14, no spaces between segments):
+    '<title>Reviewed in the United States on November 23, 2026'
+    'Brief content visible, double tap to read full content.'
+    'Full content visible, double tap to read brief content.'
+    '<body>Read moreRead lessHelpfulSending feedback...<junk>'
+    Title is before 'Reviewed in', body after the content-visible
+    marker, cut at the first footer marker."""
+    raw = re.sub(r"\s+", " ", str(text or "")).strip()
+    m = _REVIEWED_IN_RE.search(raw)
+    if not m or not any(mk in raw for mk in _BODY_START_MARKERS):
+        return None
+    title = raw[:m.start()].strip()
+    title = re.sub(r"^\d+(\.\d+)? out of 5 stars\s*", "", title,
+                   flags=re.I).strip()
+    # A leading reviewer name/star line may precede the title on
+    # some layouts; the title is the last segment before the date
+    # line when a star rating is embedded.
+    star = _STAR_RE.search(title)
+    rating = star.group(0) if star else ""
+    if star:
+        title = title[star.end():].strip(" -")
+    rest = raw[m.end():]
+    body = ""
+    for marker in _BODY_START_MARKERS:
+        idx = rest.rfind(marker)
+        if idx >= 0:
+            body = rest[idx + len(marker):]
+            break
+    # When both markers exist, rfind on the first (Full...) is
+    # correct; if only Brief... exists it is used above. But if
+    # Full marker appears before Brief in text, prefer the later
+    # of the two so no marker text leaks into the body.
+    starts = [(rest.rfind(mk) + len(mk)) for mk in _BODY_START_MARKERS
+              if mk in rest]
+    if starts:
+        body = rest[max(starts):]
+    cut = len(body)
+    for marker in _BODY_END_MARKERS:
+        idx = body.find(marker)
+        if 0 <= idx < cut:
+            cut = idx
+    body = body[:cut].strip()
+    helpful_m = re.search(r"([\d,]+ (?:people|person) found this "
+                          r"helpful)", raw, re.I)
+    if not title and not body:
+        return None
+    if len(title) + len(body) < 10:
+        return None
+    return {"rating": rating, "title": title, "body": (body[:600].rsplit(" ",1)[0] if len(body)>600 else body),
+            "helpful": helpful_m.group(1) if helpful_m else "",
+            "review_date": m.group(2), "review_country": m.group(1)}
+
+
+def parse_review_card_text(text):
+    """Review card innerText -> {rating,title,body,helpful} or None.
+
+    Fallback when title/body data-hooks are empty but the card
+    carries meaningful text (markup variant). Placeholder /
+    sign-in text is rejected. Pure/testable."""
+    raw = str(text or "")
+    mashed = parse_mashed_review_text(raw)
+    if mashed:
+        return mashed
+    low = raw.lower()
+    if len(raw.strip()) < 40:
+        return None
+    if any(m in low for m in _REVIEW_PLACEHOLDER_MARKERS) \
+            and "verified purchase" not in low:
+        return None
+    lines = [re.sub(r"\s+", " ", ln).strip()
+             for ln in raw.splitlines()]
+    lines = [ln for ln in lines if ln]
+    rating, title, body_lines, helpful = "", "", [], ""
+    skip_prefixes = ("reviewed in", "verified purchase",
+                     "color:", "colour:", "size:", "style:",
+                     "condition:", "pattern name:")
+    for ln in lines:
+        m = _STAR_RE.search(ln)
+        if m and not rating:
+            rating = m.group(0)
+            rest = _STAR_RE.sub("", ln).strip(" -")
+            if rest and not title:
+                title = rest
+            continue
+        if "people found this helpful" in ln.lower() or \
+                "person found this helpful" in ln.lower():
+            helpful = ln
+            continue
+        if ln.lower().startswith(skip_prefixes):
+            continue
+        if ln.lower() in ("helpful", "report", "read more"):
+            continue
+        if not title and len(ln) <= 120:
+            title = ln
+        else:
+            body_lines.append(ln)
+    body = " ".join(body_lines).strip()
+    if not title and not body:
+        return None
+    if len(title) + len(body) < 25:
+        return None
+    return {"rating": rating, "title": title,
+            "body": (body[:600].rsplit(" ",1)[0] if len(body)>600 else body), "helpful": helpful}
+
+
 def shape_top_reviews(raw_reviews):
     """Up to 5 top reviews, internal only (never publish verbatim).
 
     Each: {rating, title, body (<=600 chars), helpful}. Rating is a
     float when parseable, else the raw text/None."""
-    out = []
+    out, seen = [], set()
     for rev in raw_reviews or []:
         if not isinstance(rev, dict):
             continue
         title = re.sub(r"\s+", " ", str(rev.get("title") or "")).strip()
         body = re.sub(r"\s+", " ", str(rev.get("body") or "")).strip()
+        # Mashed card text can land in title (live 2026-12-14):
+        # title holds title+date+markers+body+footer junk, body
+        # empty. Re-parse whenever the pattern is present.
+        mashed = parse_mashed_review_text(title) or \
+            parse_mashed_review_text(rev.get("text"))
+        if mashed:
+            title, body = mashed["title"], mashed["body"] or body
+            rev = {**rev, **{k: v for k, v in mashed.items()
+                             if k not in ("title", "body") and v
+                             and not rev.get(k)}}
+        if title and not body and (
+                title.startswith(("Read more", "Read less",
+                                  "Sending feedback"))
+                or "double tap to read" in title):
+            continue  # footer junk only, no real review text
         if not title and not body:
+            parsed = parse_review_card_text(rev.get("text"))
+            if not parsed:
+                continue
+            rev = {**parsed, **{k: v for k, v in rev.items()
+                                 if k not in ("title", "body", "text")
+                                 and v}}
+            title, body = parsed["title"], parsed["body"]
+        key = (title.lower(), body[:120].lower())
+        if key in seen:
             continue
+        seen.add(key)
         rating = _parse_rating(rev.get("rating"))
         if rating is None:
             try:
                 rating = float(rev.get("rating"))
             except (TypeError, ValueError):
                 rating = None
-        out.append({
+        entry = {
             "rating": rating,
             "title": title,
-            "body": body[:600],
+            "body": (body[:600].rsplit(" ",1)[0] if len(body)>600 else body),
             "helpful": re.sub(r"\s+", " ",
                               str(rev.get("helpful") or "")).strip(),
-        })
+        }
+        if rev.get("review_date"):
+            entry["review_date"] = str(rev["review_date"]).strip()
+        if rev.get("review_country"):
+            entry["review_country"] = \
+                str(rev["review_country"]).strip()
+        out.append(entry)
         if len(out) >= 5:
             break
     return out
@@ -352,18 +628,64 @@ POST_DETAILS_JS = r"""
   // NOT '#reviewsMedley .a-expander-content p' — that is Amazon's
   // rating-explainer boilerplate, which polluted earlier zips.
   const reviewThemes = [];
-  document.querySelectorAll(
+  const isThemeJunk = t => {
+    const low = (t || '').toLowerCase();
+    if (!t || t.length <= 2 || isBoilerplate(t)) return true;
+    if (low.includes('verified purchase')) return true;
+    if (/^(color|colour|size|condition|style|pattern name|material|configuration|flavor|flavour|scent|count|pack|model|brand)\s*:/i.test(t)) return true;
+    return !/\baspect\b|\bmentions?\b|\bpositive\b|\bnegative\b|\bmixed\b/i.test(t);
+  };
+  const addTheme = t => {
+    t = (t || '').replace(/\s+/g, ' ').trim();
+    if (t && t.length < 200 && !isThemeJunk(t) &&
+        !reviewThemes.includes(t)) reviewThemes.push(t);
+  };
+  const aspectEls = document.querySelectorAll(
     '#cr-summarization-attributes-list li, ' +
     '#cr-summarization-attributes-list button, ' +
-    '[data-hook="cr-summarization-attribute"], ' +
-    '.cr-summarization-attribute, .cr-lighthouse-terms span, ' +
-    '.cr-lighthouse-term, [data-hook="cr-lighthouse-term"]')
-    .forEach(el => {
-      const t = (el.getAttribute('aria-label') || txt(el) || '')
-        .replace(/\s+/g, ' ').trim();
-      if (t && t.length > 2 && !isBoilerplate(t) &&
-          !reviewThemes.includes(t)) reviewThemes.push(t);
+    '#cr-summarization-attributes-list a, ' +
+    '[data-hook*="summarization-attribute"], ' +
+    '[data-hook*="aspect"], .cr-summarization-attribute, ' +
+    '.cr-lighthouse-terms span, .cr-lighthouse-terms button, ' +
+    '.cr-lighthouse-term, [data-hook="cr-lighthouse-term"], ' +
+    '#reviewsMedley [data-hook*="attribute"]');
+  aspectEls.forEach(el => {
+    addTheme(el.getAttribute('aria-label') || txt(el));
+  });
+  // Mentions scan: chips/buttons near the reviews medley whose
+  // label carries mention/sentiment counts (markup varies).
+  document.querySelectorAll(
+    '#reviewsMedley button, #reviewsMedley a, ' +
+    '#reviewsMedley li, #customerReviews button, ' +
+    '#cr-summarization-attributes-list *').forEach(el => {
+    const t = (el.getAttribute('aria-label') || txt(el) || '')
+      .replace(/\s+/g, ' ').trim();
+    if (t.length >= 3 && t.length < 160 &&
+        /\bmentions?\b|\bpositive\b|\bnegative\b/i.test(t) &&
+        /\d/.test(t)) addTheme(t);
+  });
+  // Serialized-state snippets for the Python aspect parser:
+  // bounded script text around aspect/summarization mentions.
+  const aspectSnippets = [];
+  try {
+    document.querySelectorAll('script').forEach(sc => {
+      if (aspectSnippets.length >= 20) return;
+      const text = sc.textContent || '';
+      if (text.length < 20 || text.length > 2000000) return;
+      const low = text.toLowerCase();
+      let idx = 0;
+      while (aspectSnippets.length < 20) {
+        const hit = Math.min(
+          ...['aspect', 'summarization']
+            .map(k => { const i = low.indexOf(k, idx);
+                        return i < 0 ? Infinity : i; }));
+        if (!isFinite(hit)) break;
+        aspectSnippets.push(
+          text.slice(Math.max(0, hit - 300), hit + 700));
+        idx = hit + 6;
+      }
     });
+  } catch (e) {}
   // 'Customers say' AI summary (internal): broad selectors, then a
   // heading-based fallback. Boilerplate is never accepted.
   let aiSummary = '';
@@ -391,22 +713,57 @@ POST_DETAILS_JS = r"""
     }
   }
   // Top reviews (internal only — never publish verbatim).
+  // Broader containers; guest sessions may render no cards at
+  // all on some listings — empty is fine, never a crash.
   const topReviews = [];
-  document.querySelectorAll('[data-hook="review"]').forEach(el => {
-    if (topReviews.length >= 5) return;
+  const reviewCards = document.querySelectorAll(
+    '#cm-cr-dp-review-list [data-hook="review"], ' +
+    '#cm-cr-global-review-list [data-hook="review"], ' +
+    '[data-hook="review"]');
+  const seenCards = new Set();
+  let cardsWithText = 0;
+  reviewCards.forEach(el => {
+    if (topReviews.length >= 5 || seenCards.has(el)) return;
+    seenCards.add(el);
     const rating = txt(el.querySelector(
       '[data-hook="review-star-rating"] .a-icon-alt, ' +
-      '[data-hook="review-rating"] .a-icon-alt, .review-rating .a-icon-alt'));
-    let title = txt(el.querySelector('[data-hook="review-title"]'));
+      '[data-hook="review-rating"] .a-icon-alt, ' +
+      '[data-hook="cmps-review-star-rating"] .a-icon-alt, ' +
+      '.review-rating .a-icon-alt, i.a-icon-star .a-icon-alt'));
+    let title = txt(el.querySelector(
+      '[data-hook="review-title"], .review-title'));
     title = title.replace(/^\d+(\.\d+)? out of 5 stars\s*/i, '');
     const body = txt(el.querySelector(
-      '[data-hook="review-body"] span, [data-hook="review-body"]'));
+      '[data-hook="review-body"] span, [data-hook="review-body"], ' +
+      '.review-text-content span, .review-text'));
     const helpful = txt(el.querySelector(
-      '[data-hook="helpful-vote-statement"]'));
+      '[data-hook="helpful-vote-statement"], .cr-vote-text'));
+    const cardText = (el.innerText || el.textContent || '')
+      .trim().slice(0, 2000);
+    const meaningful = cardText.length >= 40 &&
+      !/sign in|see all reviews|write a review/i.test(cardText);
     if (title || body) {
+      cardsWithText++;
       topReviews.push({rating, title, body: body.slice(0, 600), helpful});
+    } else if (meaningful) {
+      // Hooks empty but card has text: Python parses it
+      // defensively (parse_review_card_text).
+      cardsWithText++;
+      topReviews.push({rating, title: '', body: '', helpful,
+                       text: cardText});
     }
   });
+  const reviewDebug = {
+    reviews_section_present: !!document.querySelector(
+      '#reviewsMedley, #customerReviews, ' +
+      '[data-hook="cr-summarization-text"]'),
+    review_cards: seenCards.size,
+    cards_with_text: cardsWithText,
+    review_list_present: !!document.querySelector(
+      '#cm-cr-dp-review-list, #cm-cr-global-review-list'),
+    aspect_elements: aspectEls.length,
+    aspect_snippets: aspectSnippets.length,
+  };
   // Top highlights
   const topHighlights = [];
   const headings = [...document.querySelectorAll('h1,h2,h3,h4,span,div')];
@@ -605,6 +962,8 @@ POST_DETAILS_JS = r"""
           delivery, rating_text: ratingText, review_count_text: reviewCount,
           rating_distribution: distribution, review_themes: reviewThemes.slice(0, 20),
           review_ai_summary: aiSummary, top_reviews: topReviews,
+          aspect_state_snippets: aspectSnippets,
+          review_debug: reviewDebug,
           top_highlights: topHighlights,
           about, description, aplus_text: aplusParts.join('\n\n'),
           important_information: important, info_sections: sections,
@@ -780,7 +1139,10 @@ def shape_product(raw, asin, keyword, verdict=None, checked_date=None):
             "review_count": _parse_count(raw.get("review_count_text")),
             "rating_distribution": raw.get("rating_distribution") or {},
             "review_themes": clean_review_themes(
-                raw.get("review_themes")),
+                list(raw.get("review_themes") or [])
+                + parse_aspect_state(
+                    raw.get("aspect_state_snippets"))),
+            "review_debug": raw.get("review_debug") or {},
             "review_ai_summary": clean_review_summary(
                 raw.get("review_ai_summary")),
             "top_reviews": shape_top_reviews(raw.get("top_reviews")),
@@ -905,12 +1267,16 @@ def build_info_txt(keyword, site, post_type, prod):
         for rev in internal["top_reviews"]:
             head = " · ".join(str(x) for x in (
                 f"{rev['rating']} stars" if rev.get("rating") else "",
-                rev.get("title", "")) if x)
+                rev.get("title", ""),
+                rev.get("review_date", "")) if x)
             lines.append(f"- {head}" if head else "-")
             if rev.get("body"):
                 lines.append(f"  {rev['body']}")
             if rev.get("helpful"):
                 lines.append(f"  ({rev['helpful']})")
+    _note = review_section_note(prod)
+    if _note:
+        lines += ["", f"Review data note: {_note}"]
     if prod.get("top_highlights"):
         lines += ["", "== Top highlights =="] + \
             [f"- {h}" for h in prod["top_highlights"]]
@@ -1075,6 +1441,89 @@ def scroll_step_plan(page_height, viewport_height, rng=None):
         travelled += delta
         paused += pause
     return plan
+
+
+# Targeted reviews phase (2026-12-14): the capped main scroll can
+# stop above the reviews section (below A+/comparison), so aspect
+# chips / top-review cards never lazy-load — owner zip had the
+# Customers-say summary but empty themes/top_reviews on all 5.
+# After the main scroll, gently wheel toward the reviews anchor
+# and wait bounded time for cards/aspects to appear.
+REVIEWS_SCROLL_MAX_STEPS = 28
+REVIEWS_SCROLL_MAX_SECONDS = 36.0
+REVIEWS_WAIT_TIMEOUT_MS = 6000
+# Top reviews are opportunistic only (owner decision 2026-12-14):
+# guest sessions show at most one featured review, anecdotal next
+# to the Customers-say summary + aspect themes that carry the
+# pros/cons. Scrolling ends at the reviews anchor; review cards
+# already in the DOM at extraction time are parsed as a free
+# bonus, but no extra scroll/wait hunts for them.
+
+
+def scroll_to_reviews_plan(distance_px, viewport_height, rng=None):
+    """Signed gradual plan toward the reviews anchor.
+
+    distance_px > 0: anchor below viewport; < 0: already scrolled
+    past it. Steps are jittered sub-viewport wheel deltas with
+    jittered pauses, capped steps/total pause. [] when the anchor
+    is already roughly in view or metrics are unknown."""
+    rng = rng or random
+    try:
+        distance = float(distance_px or 0)
+        viewport = float(viewport_height or 0)
+    except (TypeError, ValueError):
+        return []
+    if viewport <= 0 or abs(distance) < viewport * 0.25:
+        return []
+    sign = 1 if distance > 0 else -1
+    remaining = abs(distance)
+    plan, paused = [], 0.0
+    while (remaining > viewport * 0.25
+           and len(plan) < REVIEWS_SCROLL_MAX_STEPS
+           and paused < REVIEWS_SCROLL_MAX_SECONDS):
+        delta = min(remaining, viewport * rng.uniform(
+            *SCROLL_STEP_VIEWPORT_FRACTION))
+        pause = rng.uniform(*SCROLL_PAUSE_SECONDS)
+        if paused + pause > REVIEWS_SCROLL_MAX_SECONDS:
+            pause = max(0.0, REVIEWS_SCROLL_MAX_SECONDS - paused)
+        plan.append((sign * round(delta), round(pause, 3)))
+        remaining -= delta
+        paused += pause
+    return plan
+
+
+def reviews_scroll_should_continue(distance_px, viewport_height,
+                                   steps_done, paused_seconds,
+                                   near_bottom=False,
+                                   anchor_found=True):
+    """Whether the targeted reviews phase should take another
+    gentle step. Owner live observation 2026-12-14: scrolling
+    stopped before the reviews section on tall dp pages, so this
+    phase re-measures the anchor after every step and keeps
+    going until the anchor is near the viewport, the page bottom
+    is reached, or the step/time caps hit. When the anchor is not
+    in the DOM yet (lazy placeholder), keep scrolling down until
+    it appears or the bottom/caps stop us."""
+    if steps_done >= REVIEWS_SCROLL_MAX_STEPS:
+        return False
+    if paused_seconds >= REVIEWS_SCROLL_MAX_SECONDS:
+        return False
+    try:
+        viewport = float(viewport_height or 0)
+        distance = float(distance_px or 0)
+    except (TypeError, ValueError):
+        return False
+    if viewport <= 0:
+        return False
+    if not anchor_found:
+        return not near_bottom
+    if abs(distance) < viewport * 0.25:
+        return False
+    if near_bottom and distance > 0:
+        return False
+    return True
+
+
 
 
 def asin_gap_seconds():
@@ -1327,6 +1776,81 @@ class PostDataCollector:
                                     break
                         except Exception:
                             pass
+                        # Targeted reviews phase: re-measure the
+                        # reviews anchor after every gentle step
+                        # and keep scrolling until it is near the
+                        # viewport, the page bottom is reached, or
+                        # caps hit (28 steps / 36s pause). Owner
+                        # observed the capped main scroll stopping
+                        # above the reviews section on tall pages.
+                        # If the anchor is not in the DOM yet,
+                        # keep scrolling down until it appears.
+                        try:
+                            steps_done, paused_total = 0, 0.0
+                            while not self.cancelled:
+                                info = page.evaluate(
+                                    "() => { const el = "
+                                    "document.querySelector("
+                                    "'#reviewsMedley, "
+                                    "#customerReviews, "
+                                    "[data-hook=\"cr-summarization-"
+                                    "text\"]'); const vh = "
+                                    "window.innerHeight || 0; "
+                                    "const bottom = (window.scrollY "
+                                    "+ vh) >= (Math.max("
+                                    "document.body ? "
+                                    "document.body.scrollHeight : 0, "
+                                    "document.documentElement ? "
+                                    "document.documentElement"
+                                    ".scrollHeight : 0) - 80); "
+                                    "if (!el) return {found: false, "
+                                    "distance: vh, viewport: vh, "
+                                    "near_bottom: bottom}; "
+                                    "const r = "
+                                    "el.getBoundingClientRect(); "
+                                    "return {found: true, distance: "
+                                    "r.top - vh * 0.3, viewport: vh, "
+                                    "near_bottom: bottom}; }") or {}
+                                if not reviews_scroll_should_continue(
+                                        info.get("distance"),
+                                        info.get("viewport"),
+                                        steps_done, paused_total,
+                                        near_bottom=bool(
+                                            info.get("near_bottom")),
+                                        anchor_found=bool(
+                                            info.get("found"))):
+                                    break
+                                plan = scroll_to_reviews_plan(
+                                    info.get("distance")
+                                    if info.get("found")
+                                    else (info.get("viewport") or 900),
+                                    info.get("viewport"))
+                                if not plan:
+                                    # Anchor far but plan empty
+                                    # (metrics edge): one gentle
+                                    # step down and re-measure.
+                                    delta, pause = 400, 1.0
+                                else:
+                                    delta, pause = plan[0]
+                                try:
+                                    page.mouse.wheel(0, delta)
+                                except Exception:
+                                    page.evaluate(
+                                        "(d) => window.scrollBy"
+                                        "(0, d)", delta)
+                                time.sleep(pause)
+                                steps_done += 1
+                                paused_total += pause
+                            try:
+                                page.wait_for_selector(
+                                    '[data-hook*="summarization-'
+                                    'attribute"], '
+                                    '.cr-lighthouse-term',
+                                    timeout=REVIEWS_WAIT_TIMEOUT_MS)
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
                         body_text = ""
                         try:
                             body_text = page.evaluate(
@@ -1387,6 +1911,9 @@ class PostDataCollector:
                                 break
                         prod = shape_product(raw, asin, keyword,
                                              verdict=verdict)
+                        _rnote = review_section_note(prod)
+                        if _rnote:
+                            notes.append(f"{asin}: {_rnote}")
                         # Images: gallery only, up to 8 (2026-12-14).
                         # Description/A+ large images are no longer
                         # downloaded: the 8 gallery images are enough

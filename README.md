@@ -408,8 +408,15 @@ touches the Video Inputs flow or folders.
    the box, warranty, variants with ASINs, the dp **comparison
    table** (Customer Reviews / Price / attribute rows, structured
    per column ASIN), the **"Customers say" review AI summary**,
-   review aspect mentions, up to 5 top reviews (internal only —
-   never publish verbatim), and up to **8 gallery images**
+   review aspect mentions (DOM chips, mentions scan, and embedded
+   JSON state), and up to 5 top reviews only if review cards are
+   already in the page when extraction runs (opportunistic,
+   internal only — never publish verbatim; scrolling ends at the
+   "Customers say" reviews section, with no extra scroll hunting
+   top-review cards, since guest sessions show at most one
+   anecdotal featured review; variant/Verified-Purchase lines are
+   filtered out of the aspect themes), and up to
+   **8 gallery images**
    (largest size).
    No product video, and no description/A+ images — the 8 gallery
    images are the AI reference set, exactly as in Video Inputs.
