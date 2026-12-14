@@ -2477,7 +2477,19 @@ def run_post_data_tests():
         "rating_text": "4.2 out of 5 stars",
         "review_count_text": "453 ratings",
         "rating_distribution": {"5 star": "60%"},
-        "review_themes": ["Mapping", "Dock size"],
+        "review_themes": ["Mapping", "Dock size",
+                          "Customer Reviews, including Product Star "
+                          "Ratings help customers to learn more about "
+                          "the product"],
+        "review_ai_summary": "Customers say the mapping is accurate "
+                             "and the dock empties reliably.",
+        "top_reviews": [
+            {"rating": "5.0 out of 5 stars", "title": "Great mapper",
+             "body": "x" * 900, "helpful": "12 people found this helpful"},
+            {"rating": "2.0 out of 5 stars", "title": "Dock is loud",
+             "body": "Empties at night.", "helpful": ""},
+            {"rating": "", "title": "", "body": "", "helpful": ""},
+        ],
         "top_highlights": highlights,
         "about": ["LiDAR mapping", "Self-empty dock"],
         "description": "Desc", "aplus_text": "A+ text",
@@ -2545,7 +2557,7 @@ def run_post_data_tests():
     check("data_completeness lists missing fields",
           "title" in comp["present"] and "brand" in comp["present"]
           and "A+ content" in comp["missing"]
-          and comp["score"].endswith("/13"))
+          and comp["score"].endswith("/14"))
     # Images are downloaded after shape_product(), so completeness must
     # be recomputed or "images" would always read missing.
     check("data_completeness counts downloaded images",
@@ -2649,8 +2661,92 @@ def run_post_data_tests():
           len(gaps) > 1
           and all(pd.ASIN_GAP_SECONDS[0] <= g <= pd.ASIN_GAP_SECONDS[1]
                   for g in gaps))
-    check("pacing: scroll is stepped, not one jump",
-          pd.SCROLL_STEPS >= 2 and pd.SCROLL_PAUSE_SECONDS > 0)
+    # Slow scroll plan: small jittered steps, capped time/steps.
+    import random as _random
+    plan = pd.scroll_step_plan(12000, 900, rng=_random.Random(7))
+    check("scroll plan: many small steps, none a viewport jump",
+          len(plan) >= 5
+          and all(0 < d < 900 for d, _pause in plan))
+    check("scroll plan: pauses jittered within bounds",
+          len({pause for _d, pause in plan}) > 1
+          and all(pd.SCROLL_PAUSE_SECONDS[0] <= pause
+                  <= pd.SCROLL_PAUSE_SECONDS[1]
+                  for _d, pause in plan))
+    check("scroll plan: capped steps + total pause",
+          len(plan) <= pd.SCROLL_MAX_STEPS
+          and sum(pause for _d, pause in plan)
+          <= pd.SCROLL_MAX_SECONDS + 0.001)
+    check("scroll plan: short/unknown page -> no scroll",
+          pd.scroll_step_plan(800, 900) == []
+          and pd.scroll_step_plan(0, 0) == []
+          and pd.scroll_step_plan(None, None) == [])
+    tall = pd.scroll_step_plan(200000, 900, rng=_random.Random(3))
+    check("scroll plan: very tall page still capped",
+          len(tall) <= pd.SCROLL_MAX_STEPS
+          and sum(pause for _d, pause in tall)
+          <= pd.SCROLL_MAX_SECONDS + 0.001)
+
+    # Review boilerplate filter (owner zip 2026-12-14 evidence).
+    boiler = [
+        "Customer Reviews, including Product Star Ratings help "
+        "customers to learn more about the product and decide "
+        "whether it is the right product for them.",
+        "To calculate the overall star rating and percentage "
+        "breakdown by star, we don't use a simple average. "
+        "Instead, our system considers things like how recent a "
+        "review is and if the reviewer bought the item on Amazon.",
+    ]
+    check("review boilerplate detected",
+          all(pd.is_review_boilerplate(t) for t in boiler)
+          and not pd.is_review_boilerplate("Durability (123 mentions)"))
+    check("review themes cleaned (boilerplate/dupes dropped)",
+          pd.clean_review_themes(boiler + ["Durability (123 mentions)",
+                                           "Durability (123 mentions)"])
+          == ["Durability (123 mentions)"])
+    check("review summary boilerplate -> empty, real kept",
+          pd.clean_review_summary(boiler[0]) == ""
+          and pd.clean_review_summary("Customers say it works.")
+          == "Customers say it works.")
+    check("shape: review summary/themes/top reviews wired internal",
+          prod["internal_only"]["review_ai_summary"].startswith(
+              "Customers say")
+          and prod["internal_only"]["review_themes"]
+          == ["Mapping", "Dock size"]
+          and len(prod["internal_only"]["top_reviews"]) == 2
+          and prod["internal_only"]["top_reviews"][0]["rating"] == 5.0
+          and len(prod["internal_only"]["top_reviews"][0]["body"])
+          == 600)
+    check("info.txt: customers say + top reviews internal label",
+          "Customers say" in info
+          and "Top reviews (internal only" in info
+          and "never publish" in info
+          and "Great mapper" in info)
+    check("completeness: review summary present",
+          "review summary" in pd.data_completeness(prod)["present"])
+
+    # Comparison CSS junk cleaning (exact owner-zip string).
+    junk = ("4.6 out of 5 stars .aplus-v2 "
+            ".aplus-review-right-padding { padding-right: 0.1rem; } "
+            "4.6 out of 5 stars 3,150")
+    check("comparison CSS junk stripped + stars deduped",
+          pd.clean_comparison_value(junk)
+          == "4.6 out of 5 stars 3,150")
+    check("comparison plain value untouched",
+          pd.clean_comparison_value("$54.38") == "$54.38"
+          and pd.clean_comparison_value("Aluminum") == "Aluminum")
+    dirty = pd.normalize_comparison({"columns": [
+        {"asin": "B0AAAAAAAA", "title": "Widget"}],
+        "rows": [{"label": "Customer Reviews", "values": [junk]}]})
+    check("normalize_comparison cleans cells",
+          dirty["rows"][0]["values"] == ["4.6 out of 5 stars 3,150"])
+    styled = pd.parse_comparison_table_html(
+        "<table><tr><th></th><th><a href='/dp/B0AAAAAAAA'>W</a></th>"
+        "</tr><tr><th>Customer Reviews</th><td><style>.aplus-v2 "
+        "{ padding: 0; }</style>4.6 out of 5 stars 3,150</td></tr>"
+        "</table>")
+    check("comparison HTML parser drops <style> content",
+          styled and styled["rows"][0]["values"]
+          == ["4.6 out of 5 stars 3,150"])
 
     passed = sum(1 for _label, ok in cases if ok)
     for label, ok in cases:

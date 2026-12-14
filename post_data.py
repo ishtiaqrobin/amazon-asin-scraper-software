@@ -76,7 +76,9 @@ def zip_filename(site, keyword, date=None):
 # ---------------------------------------------------------------------------
 
 def _strip_tags(fragment):
-    text = re.sub(r"<[^>]+>", " ", fragment or "")
+    fragment = re.sub(r"<(style|script)[^>]*>.*?</\1>", " ",
+                      fragment or "", flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", fragment)
     return re.sub(r"\s+", " ", _html.unescape(text)).strip()
 
 
@@ -138,7 +140,8 @@ def parse_comparison_table_html(html_text):
             label = _strip_tags(cells[0])
             if not label:
                 continue
-            values = [_strip_tags(c) for c in cells[1:]]
+            values = [clean_comparison_value(_strip_tags(c))
+                      for c in cells[1:]]
             # Header row (product names) is columns, not a data row.
             if cells is header and any(c["title"] for c in columns):
                 continue
@@ -157,8 +160,9 @@ def normalize_comparison(raw):
     for row in raw.get("rows") or []:
         if not isinstance(row, dict):
             continue
-        label = str(row.get("label") or "").strip()
-        values = [str(v or "").strip() for v in row.get("values") or []]
+        label = clean_comparison_value(row.get("label"))
+        values = [clean_comparison_value(v)
+                  for v in row.get("values") or []]
         if label and any(values):
             rows.append({"label": label, "values": values})
     if not rows:
@@ -167,7 +171,8 @@ def normalize_comparison(raw):
     for col in raw.get("columns") or []:
         if isinstance(col, dict):
             columns.append({"asin": str(col.get("asin") or "").upper(),
-                            "title": str(col.get("title") or "").strip()})
+                            "title": clean_comparison_value(
+                                col.get("title"))})
     return {"columns": columns, "rows": rows}
 
 
@@ -191,12 +196,123 @@ def comparison_value_for(comparison, asin, label):
 
 
 # ---------------------------------------------------------------------------
+# Review / comparison cleaning (pure, fixture-tested)
+#
+# Owner test zip 2026-12-14: review_themes contained only Amazon's
+# rating-explainer boilerplate and comparison Customer Reviews cells
+# contained raw CSS rules from embedded <style> blocks. Both are
+# filtered in the JS and again here (defense in depth), so a markup
+# change on one side cannot silently re-pollute the zip.
+# ---------------------------------------------------------------------------
+
+REVIEW_BOILERPLATE_MARKERS = (
+    "customer reviews, including product star ratings help",
+    "to calculate the overall star rating",
+    "how recent a review is",
+    "if the reviewer bought the item on amazon",
+    "analyzed reviews to verify trustworthiness",
+    "percentage breakdown by star",
+)
+
+
+def is_review_boilerplate(text):
+    """True for Amazon's rating-explainer boilerplate, never a theme."""
+    low = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    return any(marker in low for marker in REVIEW_BOILERPLATE_MARKERS)
+
+
+def clean_review_themes(themes):
+    """Aspect/theme strings with boilerplate + duplicates removed."""
+    out = []
+    for theme in themes or []:
+        text = re.sub(r"\s+", " ", str(theme or "")).strip()
+        if len(text) <= 2 or is_review_boilerplate(text):
+            continue
+        if text not in out:
+            out.append(text)
+    return out[:20]
+
+
+def clean_review_summary(text):
+    """'Customers say' AI summary, or '' when only boilerplate."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text or is_review_boilerplate(text):
+        return ""
+    return text
+
+
+_CSS_RULE_RE = re.compile(r"\.[A-Za-z][\w-]*(?:\s+[^{}]*)?\{[^{}]*\}")
+_STAR_RE = re.compile(r"(\d+(?:\.\d+)?)\s+out of\s+5\s+stars", re.I)
+
+
+def clean_comparison_value(value):
+    """One comparison cell with CSS junk stripped and the duplicated
+    star-rating phrase collapsed to a single clean form.
+
+    Live example: '4.6 out of 5 stars .aplus-v2
+    .aplus-review-right-padding { padding-right: 0.1rem; } 4.6 out
+    of 5 stars 3,150' -> '4.6 out of 5 stars 3,150'."""
+    text = re.sub(r"<(style|script)[^>]*>.*?</\1>", " ",
+                  str(value or ""), flags=re.S | re.I)
+    text = _CSS_RULE_RE.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    stars = list(_STAR_RE.finditer(text))
+    if len(stars) >= 2:
+        rating = stars[0].group(1)
+        tail = text[stars[-1].end():].strip()
+        count = re.search(r"[\d,]+", tail)
+        text = f"{rating} out of 5 stars"
+        if count:
+            text += f" {count.group(0)}"
+    return text
+
+
+def shape_top_reviews(raw_reviews):
+    """Up to 5 top reviews, internal only (never publish verbatim).
+
+    Each: {rating, title, body (<=600 chars), helpful}. Rating is a
+    float when parseable, else the raw text/None."""
+    out = []
+    for rev in raw_reviews or []:
+        if not isinstance(rev, dict):
+            continue
+        title = re.sub(r"\s+", " ", str(rev.get("title") or "")).strip()
+        body = re.sub(r"\s+", " ", str(rev.get("body") or "")).strip()
+        if not title and not body:
+            continue
+        rating = _parse_rating(rev.get("rating"))
+        if rating is None:
+            try:
+                rating = float(rev.get("rating"))
+            except (TypeError, ValueError):
+                rating = None
+        out.append({
+            "rating": rating,
+            "title": title,
+            "body": body[:600],
+            "helpful": re.sub(r"\s+", " ",
+                              str(rev.get("helpful") or "")).strip(),
+        })
+        if len(out) >= 5:
+            break
+    return out
+
+
+# ---------------------------------------------------------------------------
 # dp extraction JS (runs in the live dp page)
 # ---------------------------------------------------------------------------
 
 POST_DETAILS_JS = r"""
 () => {
-  const txt = el => el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  const txt = el => el ? (el.textContent || '')
+    .replace(/\.[A-Za-z][\w-]*(?:\s+[^{}]*)?\{[^{}]*\}/g, ' ')
+    .replace(/\s+/g, ' ').trim() : '';
+  const BOILERPLATE = ['customer reviews, including product star ratings help',
+    'to calculate the overall star rating', 'how recent a review is',
+    'if the reviewer bought the item on amazon',
+    'analyzed reviews to verify trustworthiness',
+    'percentage breakdown by star'];
+  const isBoilerplate = t => BOILERPLATE.some(m => (t || '').toLowerCase().includes(m));
   const abs = u => { try { return new URL(u, location.href).href; } catch (e) { return u || ''; } };
   const title = txt(document.querySelector('#productTitle'));
   const byline = document.querySelector('#bylineInfo');
@@ -231,13 +347,66 @@ POST_DETAILS_JS = r"""
       if (/star/i.test(k) && v) distribution[k] = v;
     }
   });
+  // Aspect mentions/themes (internal): summarization attributes and
+  // lighthouse terms carry counts/sentiment in text or aria-labels.
+  // NOT '#reviewsMedley .a-expander-content p' — that is Amazon's
+  // rating-explainer boilerplate, which polluted earlier zips.
   const reviewThemes = [];
   document.querySelectorAll(
-    '#reviewsMedley .a-expander-content p, #cr-summarization-attributes-list li, ' +
-    '[data-hook="cr-summarization-attribute"] , .cr-lighthouse-terms span')
-    .forEach(el => { const t = txt(el); if (t && t.length > 2 && !reviewThemes.includes(t)) reviewThemes.push(t); });
-  const aiSummary = txt(document.querySelector(
-    '#product-summary p, [data-hook="cr-summarization-text"], .cr-summarization-text'));
+    '#cr-summarization-attributes-list li, ' +
+    '#cr-summarization-attributes-list button, ' +
+    '[data-hook="cr-summarization-attribute"], ' +
+    '.cr-summarization-attribute, .cr-lighthouse-terms span, ' +
+    '.cr-lighthouse-term, [data-hook="cr-lighthouse-term"]')
+    .forEach(el => {
+      const t = (el.getAttribute('aria-label') || txt(el) || '')
+        .replace(/\s+/g, ' ').trim();
+      if (t && t.length > 2 && !isBoilerplate(t) &&
+          !reviewThemes.includes(t)) reviewThemes.push(t);
+    });
+  // 'Customers say' AI summary (internal): broad selectors, then a
+  // heading-based fallback. Boilerplate is never accepted.
+  let aiSummary = '';
+  const summarySelectors = [
+    '[data-hook="cr-summarization-text"]', '#cr-summarization-text',
+    '.cr-summarization-text', '#product-summary p',
+    '#reviewsMedley [data-hook="cr-summarization-text"]',
+    '#cr-summarization-attributes-list p'];
+  for (const sel of summarySelectors) {
+    const t = txt(document.querySelector(sel));
+    if (t && t.length > 20 && !isBoilerplate(t)) { aiSummary = t; break; }
+  }
+  if (!aiSummary) {
+    const head = [...document.querySelectorAll('h1,h2,h3,h4,span,div')]
+      .find(el => /^customers say$/i.test(txt(el)) &&
+                  el.children.length === 0);
+    let root = head ? head.closest('div') : null;
+    for (let i = 0; i < 5 && root && !aiSummary; i++) {
+      const paras = [...root.querySelectorAll('p, span')]
+        .map(txt)
+        .filter(t => t.length > 40 && !isBoilerplate(t) &&
+                     !/^customers say$/i.test(t));
+      if (paras.length) aiSummary = paras[0];
+      root = root.parentElement;
+    }
+  }
+  // Top reviews (internal only — never publish verbatim).
+  const topReviews = [];
+  document.querySelectorAll('[data-hook="review"]').forEach(el => {
+    if (topReviews.length >= 5) return;
+    const rating = txt(el.querySelector(
+      '[data-hook="review-star-rating"] .a-icon-alt, ' +
+      '[data-hook="review-rating"] .a-icon-alt, .review-rating .a-icon-alt'));
+    let title = txt(el.querySelector('[data-hook="review-title"]'));
+    title = title.replace(/^\d+(\.\d+)? out of 5 stars\s*/i, '');
+    const body = txt(el.querySelector(
+      '[data-hook="review-body"] span, [data-hook="review-body"]'));
+    const helpful = txt(el.querySelector(
+      '[data-hook="helpful-vote-statement"]'));
+    if (title || body) {
+      topReviews.push({rating, title, body: body.slice(0, 600), helpful});
+    }
+  });
   // Top highlights
   const topHighlights = [];
   const headings = [...document.querySelectorAll('h1,h2,h3,h4,span,div')];
@@ -435,7 +604,8 @@ POST_DETAILS_JS = r"""
           merchant_info: merchant, tabular, sales_badge: salesEl,
           delivery, rating_text: ratingText, review_count_text: reviewCount,
           rating_distribution: distribution, review_themes: reviewThemes.slice(0, 20),
-          review_ai_summary: aiSummary, top_highlights: topHighlights,
+          review_ai_summary: aiSummary, top_reviews: topReviews,
+          top_highlights: topHighlights,
           about, description, aplus_text: aplusParts.join('\n\n'),
           important_information: important, info_sections: sections,
           variants, comparison, gallery_images: gallery,
@@ -487,6 +657,10 @@ _COMPLETENESS_FIELDS = (
     ("comparison_table", "comparison table",
      lambda p: p.get("comparison_table")),
     ("images", "images", lambda p: (p.get("images") or {}).get("downloaded")),
+    ("review_summary", "review summary",
+     lambda p: (p.get("internal_only") or {}).get("review_ai_summary")
+     or (p.get("internal_only") or {}).get("review_themes")
+     or (p.get("internal_only") or {}).get("top_reviews")),
 )
 
 
@@ -605,9 +779,11 @@ def shape_product(raw, asin, keyword, verdict=None, checked_date=None):
             "rating": _parse_rating(raw.get("rating_text")),
             "review_count": _parse_count(raw.get("review_count_text")),
             "rating_distribution": raw.get("rating_distribution") or {},
-            "review_themes": raw.get("review_themes") or [],
-            "review_ai_summary":
-                str(raw.get("review_ai_summary") or "").strip(),
+            "review_themes": clean_review_themes(
+                raw.get("review_themes")),
+            "review_ai_summary": clean_review_summary(
+                raw.get("review_ai_summary")),
+            "top_reviews": shape_top_reviews(raw.get("top_reviews")),
         },
         "dp_verified": (verdict or {}).get("status") == "ok",
         "dp_verdict": verdict or {},
@@ -717,9 +893,24 @@ def build_info_txt(keyword, site, post_type, prod):
         lines.append("Rating distribution: " + ", ".join(
             f"{k} {v}" for k, v in
             internal["rating_distribution"].items()))
+    if internal.get("review_ai_summary"):
+        lines += ["", "Customers say — review AI summary (internal):",
+                  internal["review_ai_summary"]]
     if internal.get("review_themes"):
-        lines += ["", "Review themes (internal):"] + \
+        lines += ["", "Review themes/aspects (internal):"] + \
             [f"- {t}" for t in internal["review_themes"]]
+    if internal.get("top_reviews"):
+        lines += ["", "Top reviews (internal only — never publish "
+                      "verbatim):"]
+        for rev in internal["top_reviews"]:
+            head = " · ".join(str(x) for x in (
+                f"{rev['rating']} stars" if rev.get("rating") else "",
+                rev.get("title", "")) if x)
+            lines.append(f"- {head}" if head else "-")
+            if rev.get("body"):
+                lines.append(f"  {rev['body']}")
+            if rev.get("helpful"):
+                lines.append(f"  ({rev['helpful']})")
     if prod.get("top_highlights"):
         lines += ["", "== Top highlights =="] + \
             [f"- {h}" for h in prod["top_highlights"]]
@@ -841,9 +1032,49 @@ def scan_post_data_zips(outputs_dir=None):
 # 24 images per ASIN. These constants pace the run like a human
 # reader instead of a burst.
 ASIN_GAP_SECONDS = (2.0, 4.0)   # random pause between ASINs
-SCROLL_STEPS = 3                # gentle scroll passes, not a jump
-SCROLL_PAUSE_SECONDS = 1.2      # pause after each scroll step
+# Slow human-like scroll (2026-12-14): the old 3 instant scrollTo
+# jumps (33/66/100% of page height) still read as a bot burst and
+# drew a human-verification checkpoint once per run. Now: many
+# small wheel steps (a jittered fraction of the viewport each)
+# with jittered reading pauses, capped in steps and total time.
+SCROLL_STEP_VIEWPORT_FRACTION = (0.45, 0.75)
+SCROLL_PAUSE_SECONDS = (0.8, 1.6)
+SCROLL_MAX_STEPS = 14
+SCROLL_MAX_SECONDS = 20.0
 PAGE_READY_TIMEOUT_MS = 8000    # wait for #productTitle before scraping
+
+
+def scroll_step_plan(page_height, viewport_height, rng=None):
+    """Gradual scroll plan: [(delta_px, pause_seconds), ...].
+
+    Pure/testable. Each step moves less than one viewport (never an
+    instant jump), pauses are jittered, and the plan is capped at
+    SCROLL_MAX_STEPS steps / SCROLL_MAX_SECONDS total pause so a
+    very tall dp page cannot stall the run. Returns [] when the
+    page already fits the viewport (or metrics are unknown)."""
+    rng = rng or random
+    try:
+        page_height = float(page_height or 0)
+        viewport_height = float(viewport_height or 0)
+    except (TypeError, ValueError):
+        return []
+    if viewport_height <= 0 or page_height <= viewport_height:
+        return []
+    plan, travelled, paused = [], 0.0, 0.0
+    # Stop a little short of the very bottom; lazy sections load
+    # well before the footer.
+    target = page_height - viewport_height
+    while (travelled < target and len(plan) < SCROLL_MAX_STEPS
+           and paused < SCROLL_MAX_SECONDS):
+        delta = viewport_height * rng.uniform(
+            *SCROLL_STEP_VIEWPORT_FRACTION)
+        pause = rng.uniform(*SCROLL_PAUSE_SECONDS)
+        if paused + pause > SCROLL_MAX_SECONDS:
+            pause = max(0.0, SCROLL_MAX_SECONDS - paused)
+        plan.append((round(delta), round(pause, 3)))
+        travelled += delta
+        paused += pause
+    return plan
 
 
 def asin_gap_seconds():
@@ -1054,18 +1285,46 @@ class PostDataCollector:
                         except Exception:
                             pass
                         time.sleep(1.5)
-                        # Gentle scroll so lazy A+/comparison/review
-                        # blocks load. Three small steps with a pause
-                        # each, not one jump to the bottom: a single
-                        # instant jump is a strong bot signal and
-                        # fires every lazy XHR at once.
+                        # Slow human-like scroll so lazy
+                        # A+/comparison/review blocks load: small
+                        # jittered wheel steps with reading pauses
+                        # (scroll_step_plan), stopping near the
+                        # bottom. Instant scrollTo jumps drew a
+                        # human-verification checkpoint once per
+                        # run; a gradual read does not fire every
+                        # lazy XHR at once.
                         try:
-                            for step in range(1, SCROLL_STEPS + 1):
-                                page.evaluate(
-                                    "(f) => window.scrollTo(0, "
-                                    "document.body.scrollHeight * f)",
-                                    step / SCROLL_STEPS)
-                                time.sleep(SCROLL_PAUSE_SECONDS)
+                            metrics = page.evaluate(
+                                "() => ({height: Math.max("
+                                "document.body ? "
+                                "document.body.scrollHeight : 0, "
+                                "document.documentElement ? "
+                                "document.documentElement"
+                                ".scrollHeight : 0), "
+                                "viewport: window.innerHeight || 0})"
+                            ) or {}
+                            for delta, pause in scroll_step_plan(
+                                    metrics.get("height"),
+                                    metrics.get("viewport")):
+                                if self.cancelled:
+                                    break
+                                try:
+                                    page.mouse.wheel(0, delta)
+                                except Exception:
+                                    page.evaluate(
+                                        "(d) => window.scrollBy(0, d)",
+                                        delta)
+                                time.sleep(pause)
+                                near_bottom = page.evaluate(
+                                    "() => (window.scrollY + "
+                                    "window.innerHeight) >= "
+                                    "(Math.max(document.body ? "
+                                    "document.body.scrollHeight : 0, "
+                                    "document.documentElement ? "
+                                    "document.documentElement"
+                                    ".scrollHeight : 0) - 80)")
+                                if near_bottom:
+                                    break
                         except Exception:
                             pass
                         body_text = ""

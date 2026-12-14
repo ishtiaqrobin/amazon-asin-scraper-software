@@ -407,7 +407,10 @@ touches the Video Inputs flow or folders.
    Product facts accordion, tech specs, detail bullets), what's in
    the box, warranty, variants with ASINs, the dp **comparison
    table** (Customer Reviews / Price / attribute rows, structured
-   per column ASIN), and up to **8 gallery images** (largest size).
+   per column ASIN), the **"Customers say" review AI summary**,
+   review aspect mentions, up to 5 top reviews (internal only —
+   never publish verbatim), and up to **8 gallery images**
+   (largest size).
    No product video, and no description/A+ images — the 8 gallery
    images are the AI reference set, exactly as in Video Inputs.
 3. Output zip: `outputs-post-data/post-data-<site>-<keyword>-<date>.zip`
@@ -431,7 +434,7 @@ stock) are recorded per ASIN in `post.json` / `products.csv`.
 **Data completeness.** Not every listing has every field (Top
 highlights, comparison table, variants and A+ content are often
 absent). Each product records `data_completeness` — a `present` /
-`missing` list plus an `n/13` score — in `product.json`, in
+`missing` list plus an `n/14` score — in `product.json`, in
 `post.json` under `data_completeness`, in `info.txt` as a
 `== Data completeness ==` section, and in `products.csv` as the
 `data_completeness` and `missing_fields` columns. A blank cell is
@@ -464,8 +467,10 @@ Four causes, all fixed:
    (toggle: **Reuse already-collected ASINs**, on by default). A
    repeat run with an unchanged ASIN set makes **zero** dp requests.
 2. **Page scroll.** Only Post Data scrolled, and it jumped straight
-   to the bottom, firing every lazy-load XHR at once. It now scrolls
-   in 3 gentle steps with a pause after each.
+   to the bottom, firing every lazy-load XHR at once. It now reads
+   down the page slowly: small jittered wheel steps (under one
+   viewport each) with 0.8-1.6 s reading pauses, capped at 14 steps
+   / 20 s per ASIN, stopping near the bottom.
 3. **No readiness wait.** Post Data scraped after a fixed
    `sleep(2.5)` without checking the page was a product page. It now
    waits for `#productTitle` (8 s) like Video Inputs does.
