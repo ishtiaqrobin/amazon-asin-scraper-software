@@ -101,6 +101,96 @@ def parse_verify_input(text, limit=50):
     return out[:limit]
 
 
+# ---------------------------------------------------------------------------
+# Paste-clean helpers (2026-12-16 shortcuts). The UI (index.html:
+# pdExtractAsins / pdCleanCollectText / pdCleanVerifyText) runs the
+# identical algorithm client-side; these Python mirrors exist so the
+# logic is unit-tested headlessly. KEEP THE TWO IN SYNC.
+# ---------------------------------------------------------------------------
+
+_ASIN_URL_RE = re.compile(
+    r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?![A-Z0-9])",
+    re.IGNORECASE)
+_ASIN_TOKEN_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{10})(?![A-Z0-9])")
+
+
+def _is_asin_token(token):
+    """Standalone 10-char token that is plausibly an ASIN: starts
+    with B and contains a digit (B0…, B00…), all digits, or an
+    ISBN-style 9 digits + digit/X. Ordinary 10-letter words and
+    model tokens like ROBOROCKQ7 are rejected."""
+    if not re.fullmatch(r"[A-Z0-9]{10}", token or ""):
+        return False
+    if token.isdigit() or re.fullmatch(r"\d{9}[\dX]", token):
+        return True
+    return token.startswith("B") and any(c.isdigit() for c in token)
+
+
+def extract_asins_clean(text):
+    """Messy paste (Gemini lists, Amazon dp URLs, comma/space
+    separated) -> ordered unique ASINs. URL ASINs and standalone
+    ASIN tokens merge in text order."""
+    upper = str(text or "").upper()
+    found = []
+    for m in _ASIN_URL_RE.finditer(upper):
+        found.append((m.start(1), m.group(1)))
+    for m in _ASIN_TOKEN_RE.finditer(upper):
+        if _is_asin_token(m.group(1)):
+            found.append((m.start(1), m.group(1)))
+    out, seen = [], set()
+    for _pos, asin in sorted(found):
+        if asin not in seen:
+            seen.add(asin)
+            out.append(asin)
+    return out
+
+
+def _clean_model_text(line, asins):
+    """A verify line minus its ASIN/URL/numbering -> model text."""
+    text = re.sub(r"https?://\S+", " ", line or "")
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    for asin in asins:
+        text = re.sub(re.escape(asin), " ", text, flags=re.IGNORECASE)
+    text = text.replace("*", " ").replace("#", " ")
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"^(?:\d+\s*[.)]\s*|[-•·]\s*)", "", text)
+    text = text.strip(" \t-—–:;,()[]{}\"'`|")
+    if text.lower() in ("asin", "amazon", "link", "url", "dp"):
+        return ""
+    return text[:200]
+
+
+def clean_verify_lines(text):
+    """Verify-box paste-clean -> list of "ASIN" / "ASIN | Model"
+    lines. "Model — ASIN", "Model: ASIN" and "1. Model (ASIN)"
+    become "ASIN | Model"; plain ASIN lines stay plain; existing
+    "ASIN | model" lines are preserved; deduped, order kept."""
+    out, seen = [], set()
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if "|" in line:
+            left, expected = line.split("|", 1)
+            expected = expected.strip()[:200]
+            for i, asin in enumerate(extract_asins_clean(left)):
+                if asin not in seen:
+                    seen.add(asin)
+                    out.append(f"{asin} | {expected}"
+                               if i == 0 and expected else asin)
+            continue
+        asins = extract_asins_clean(line)
+        if not asins:
+            continue
+        model = _clean_model_text(line, asins)
+        for i, asin in enumerate(asins):
+            if asin not in seen:
+                seen.add(asin)
+                out.append(f"{asin} | {model}"
+                           if i == 0 and model else asin)
+    return out
+
+
 _ACCESSORY_TITLE_PATTERNS = (
     r"\breplacement\b", r"\bfilters?\b", r"\bdust bags?\b",
     r"\bparts?\b", r"\baccessor(?:y|ies)\b", r"\bcompatible with\b",

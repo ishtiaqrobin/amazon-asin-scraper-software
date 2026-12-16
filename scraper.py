@@ -1318,7 +1318,17 @@ class Scraper:
         self.cancelled = False
         with self.lock:
             results = self.state.get("results") or []
-        total = sum(len(g.get("items") or []) for g in results)
+        # Re-verify-failed scope (2026-12-16): when the UI asks
+        # for failed ASINs only, dp-check exactly that set and
+        # leave every other verdict untouched — fewer Amazon
+        # requests, never more. Absent/empty = verify all.
+        only = {str(a or "").strip().upper()
+                for a in (config.get("verifyOnlyAsins") or [])
+                if str(a or "").strip()}
+        total = sum(
+            1 for g in results for it in g.get("items") or []
+            if not only
+            or (it.get("asin") or "").strip().upper() in only)
         if not total:
             self._set(isVerifying=False,
                       status="Nothing to verify — collect ASINs first.")
@@ -1347,6 +1357,8 @@ class Scraper:
                                 break
                             asin = (item.get("asin") or "").strip().upper()
                             if not asin:
+                                continue
+                            if only and asin not in only:
                                 continue
                             done += 1
                             url = f"https://www.amazon.com/dp/{asin}"

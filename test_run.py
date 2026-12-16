@@ -1737,7 +1737,8 @@ def run_auto_collect_tests():
     html = open(os.path.join(os.path.dirname(__file__),
                              "templates", "index.html"),
                 encoding="utf-8").read()
-    toggle_at = html.find("auto-channel-toggle")
+    toggle_at = html.find(
+        "box.querySelectorAll('.auto-channel-toggle')")
     handler = html[toggle_at:toggle_at + 900] if toggle_at >= 0 else ""
     check("channel toggle saves immediately (no debounce race)",
           "await saveSettingsNow()" in handler
@@ -3038,10 +3039,584 @@ def run_post_data_tests():
           un_row["status"] == "unavailable"
           and un_row["stock"] == "Out of stock")
 
+    # Paste-clean helpers (2026-12-16 shortcuts; JS mirrors these)
+    messy = ("1. Roborock Q7 M5+ — B0DWX69JVG\n"
+             "2. Dreame D10 Plus (B0G5Y3LN8M)\n"
+             "https://www.amazon.com/dp/B0GD1XTMFN/ref=sr_1_1\n"
+             "duplicate B0DWX69JVG, ordinary ROBOROCKQ7 SOMETHING1")
+    check("paste-clean extract: list/URL/dedupe/no false positive",
+          pd.extract_asins_clean(messy)
+          == ["B0DWX69JVG", "B0G5Y3LN8M", "B0GD1XTMFN"])
+    check("paste-clean extract: comma/space/lowercase/isbn",
+          pd.extract_asins_clean("b0dwx69jvg, B0G5Y3LN8M 0306406152")
+          == ["B0DWX69JVG", "B0G5Y3LN8M", "0306406152"])
+    check("paste-clean extract: empty/words only",
+          pd.extract_asins_clean("") == []
+          and pd.extract_asins_clean("best robot vacuum deals") == [])
+    check("verify clean: model-first forms -> ASIN | Model",
+          pd.clean_verify_lines(
+              "Roborock Q7 M5+ — B0DWX69JVG\n"
+              "Dreame D10 Plus Gen 2: B0G5Y3LN8M\n"
+              "1. eufy Omni C20 (B0FK2HPNCB)\n"
+              "**Yeedi C14 Pro Plus** — "
+              "https://www.amazon.com/gp/product/B0GY6LJXRP")
+          == ["B0DWX69JVG | Roborock Q7 M5+",
+              "B0G5Y3LN8M | Dreame D10 Plus Gen 2",
+              "B0FK2HPNCB | eufy Omni C20",
+              "B0GY6LJXRP | Yeedi C14 Pro Plus"])
+    check("verify clean: plain + ASIN|model preserved, junk dropped",
+          pd.clean_verify_lines(
+              "B0GD1XTMFN | eufy C10\nB0DWFZ8Q7M\njunk line here\n"
+              "B0GD1XTMFN | duplicate")
+          == ["B0GD1XTMFN | eufy C10", "B0DWFZ8Q7M"])
+    check("zip filename preview mirrors naming + slug cap",
+          pd.zip_filename("sweeppick", "Best Budget Robot Vacuum!",
+                          date="2026-12-16")
+          == "post-data-sweeppick-best-budget-robot-vacuum-2026-12-16.zip"
+          and pd.zip_filename("burrpick", "  ", date="2026-12-16")
+          == "post-data-burrpick-keyword-2026-12-16.zip"
+          and len(slugify("word " * 30)) <= 60)
+
+    # Shortcuts backend: draft settings, clear-log, clear-downloads
+    import app as app_module
+    client = app_module.app.test_client()
+    before = app_module.load_settings()
+    draft_keys = ("postDataSite", "postDataType", "postDataKeyword",
+                  "postDataAsins", "postVerifyAsins", "postDataTarget",
+                  "postDataAutoUpload")
+    r = client.post("/api/settings", json={
+        "postDataSite": "burrpick", "postDataType": "comparison",
+        "postDataKeyword": "best espresso machine",
+        "postDataAsins": "B0DWX69JVG\nB0G5Y3LN8M",
+        "postVerifyAsins": "B0DWX69JVG | Roborock Q7 M5+",
+        "postDataTarget": 2, "postDataAutoUpload": True})
+    saved = app_module.load_settings()
+    check("post data draft settings persist",
+          r.status_code == 200
+          and saved.get("postDataSite") == "burrpick"
+          and saved.get("postDataType") == "comparison"
+          and saved.get("postDataKeyword") == "best espresso machine"
+          and saved.get("postDataAsins") == "B0DWX69JVG\nB0G5Y3LN8M"
+          and saved.get("postVerifyAsins")
+          == "B0DWX69JVG | Roborock Q7 M5+"
+          and saved.get("postDataTarget") == 2
+          and saved.get("postDataAutoUpload") is True)
+    bad = app_module.sanitize_settings({
+        "postDataSite": "evil", "postDataType": "nope",
+        "postDataTarget": 999, "postDataKeyword": "x" * 500,
+        "postDataAutoUpload": "yes"})
+    check("post data draft settings sanitized",
+          bad.get("postDataSite") == "sweeppick"
+          and bad.get("postDataType") == "roundup"
+          and bad.get("postDataTarget") == 50
+          and len(bad.get("postDataKeyword") or "") == 200
+          and bad.get("postDataAutoUpload") is True)
+    check("post data target unparseable dropped",
+          "postDataTarget" not in app_module.sanitize_settings(
+              {"postDataTarget": "abc"}))
+    page = client.get("/").get_data(as_text=True)
+    new_ids = ["postKeywordCopyBtn", "postKeywordClearBtn",
+               "postZipPreview", "postDataAsinCount", "postAsinsCopyBtn",
+               "postAsinsPasteBtn", "postAsinsCleanBtn",
+               "postAsinsClearBtn", "postDataTarget",
+               "postVerifyTheseBtn", "postClearFormBtn",
+               "postDataAutoUpload", "postDataLogElapsed",
+               "postLogCopyBtn", "postLogClearBtn",
+               "postDataZipsSize", "postZipsClearBtn", "postZipsSearch",
+               "postVerifyCount", "postVerifyCopyBtn",
+               "postVerifyPasteBtn", "postVerifyCleanBtn",
+               "postVerifyClearBtn", "postVerifySummary",
+               "postVerifyCopyResultsBtn", "postVerifyCopyOkBtn",
+               "postVerifyCopyFailedBtn", "postVerifyReverifyBtn",
+               "postVerifyRemoveFailedBtn", "toast-action"]
+    check("shortcuts UI ids render exactly once",
+          all(page.count(f'id="{i}"') == 1 for i in new_ids))
+    check("draft restored in rendered page",
+          "best espresso machine" in page
+          and "B0DWX69JVG | Roborock Q7 M5+" in page)
+    client.post("/api/settings",
+                json={k: before.get(k) for k in draft_keys})
+
+    with app_module.lock:
+        app_module.state["postDataProgress"] = [
+            {"asin": "B0DWX69JVG", "status": "done", "note": ""}]
+        app_module.state["isCollectingPostData"] = False
+    r = client.post("/api/post-data/clear-log")
+    check("clear log empties progress",
+          r.status_code == 200
+          and app_module.state["postDataProgress"] == [])
+    with app_module.lock:
+        app_module.state["postDataProgress"] = [
+            {"asin": "B0DWX69JVG", "status": "running", "note": ""}]
+        app_module.state["isCollectingPostData"] = True
+    r = client.post("/api/post-data/clear-log")
+    check("clear log refused while collecting",
+          r.status_code == 409
+          and len(app_module.state["postDataProgress"]) == 1)
+    with app_module.lock:
+        app_module.state["isCollectingPostData"] = False
+        app_module.state["postDataProgress"] = []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        real_outputs = pd.OUTPUTS_DIR
+        pd.OUTPUTS_DIR = tmp
+        try:
+            for name in ("post-data-sweeppick-a-2026-12-16.zip",
+                         "other.zip", "keep.txt"):
+                with open(os.path.join(tmp, name), "wb") as f:
+                    f.write(b"zip")
+            os.makedirs(os.path.join(tmp, "sub"))
+            with open(os.path.join(tmp, "sub", "inner.zip"), "wb") as f:
+                f.write(b"zip")
+            fd, outside = tempfile.mkstemp(suffix=".zip")
+            with os.fdopen(fd, "wb") as f:
+                f.write(b"zip")
+            try:
+                os.symlink(outside, os.path.join(tmp, "link.zip"))
+                have_symlink = True
+            except (OSError, NotImplementedError):
+                have_symlink = False
+            with app_module.lock:
+                app_module.state["isCollectingPostData"] = True
+            r = client.post("/api/post-data/clear-downloads")
+            check("clear downloads refused while collecting",
+                  r.status_code == 409
+                  and os.path.isfile(os.path.join(
+                      tmp, "post-data-sweeppick-a-2026-12-16.zip")))
+            with app_module.lock:
+                app_module.state["isCollectingPostData"] = False
+                app_module.state["postDataUploads"] = {
+                    "other.zip": {"status": "uploading"}}
+            r = client.post("/api/post-data/clear-downloads")
+            check("clear downloads refused while uploading",
+                  r.status_code == 409
+                  and os.path.isfile(os.path.join(tmp, "other.zip")))
+            with app_module.lock:
+                app_module.state["postDataUploads"] = {}
+            r = client.post("/api/post-data/clear-downloads")
+            body = r.get_json() or {}
+            check("clear downloads removes only top-level zips",
+                  r.status_code == 200 and body.get("removed") == 2
+                  and not os.path.exists(os.path.join(
+                      tmp, "post-data-sweeppick-a-2026-12-16.zip"))
+                  and not os.path.exists(os.path.join(tmp, "other.zip"))
+                  and os.path.isfile(os.path.join(tmp, "keep.txt"))
+                  and os.path.isfile(os.path.join(
+                      tmp, "sub", "inner.zip")))
+            check("clear downloads keeps symlink target",
+                  not have_symlink or os.path.isfile(outside))
+            if os.path.isfile(outside):
+                os.remove(outside)
+        finally:
+            pd.OUTPUTS_DIR = real_outputs
+            with app_module.lock:
+                app_module.state["postDataZips"] = pd.scan_post_data_zips()
+                app_module.state["postDataUploads"] = {}
+                app_module.state["isCollectingPostData"] = False
+
+
     passed = sum(1 for _label, ok in cases if ok)
     for label, ok in cases:
         print(f"{'PASS' if ok else 'FAIL'}  {label}")
     print(f"POST-DATA TESTS: {passed}/{len(cases)} passed")
+    return 0 if passed == len(cases) else 1
+
+
+def run_tabs_tests():
+    """Tabs shortcuts (2026-12-16): Scraper/Video Inputs/Auto
+    Collect small features. No network, no Amazon."""
+    import subprocess
+    import tempfile
+    import time as _time
+    cases = []
+
+    def check(label, ok):
+        cases.append((label, bool(ok)))
+
+    import app as app_module
+    client = app_module.app.test_client()
+
+    # -- Verify scope (re-verify failed only) --
+    def _item(asin, status=None):
+        item = {"asin": asin, "title": f"Product {asin}",
+                "link": f"https://www.amazon.com/dp/{asin}",
+                "price": "$9.99", "rating": 4.5, "reviewCount": 10,
+                "sales": 100, "salesString": "100+ bought"}
+        if status:
+            item["verify"] = {"status": status}
+        return item
+    results = [
+        {"keyword": "knife set", "items": [
+            _item("B0AAAAAAAA", "ok"),
+            _item("B0BBBBBBBB", "mismatch"),
+            _item("B0CCCCCCCC")]},
+        {"keyword": "air fryer", "items": [
+            _item("B0DDDDDDDD", "unavailable"),
+            _item("B0BBBBBBBB", "mismatch")]}]
+    check("verify scope onlyFailed derives failed set deduped",
+          app_module._verify_scope({"onlyFailed": True}, results)
+          == ["B0BBBBBBBB", "B0DDDDDDDD"])
+    check("verify scope onlyAsins validated/deduped/capped form",
+          app_module._verify_scope(
+              {"onlyAsins": ["b0aaaaaaaa", "junk", "B0AAAAAAAA",
+                             "B0EEEEEEEE"]}, results)
+          == ["B0AAAAAAAA", "B0EEEEEEEE"])
+    check("verify scope absent = verify all (None)",
+          app_module._verify_scope({}, results) is None
+          and app_module._verify_scope({"onlyAsins": "nope"},
+                                       results) is None)
+    check("verify scope onlyFailed with none failed = empty",
+          app_module._verify_scope(
+              {"onlyFailed": True},
+              [{"keyword": "k", "items": [
+                  {"asin": "B0AAAAAAAA",
+                   "verify": {"status": "ok"}}]}]) == [])
+
+    # -- Remove failed endpoint --
+    with app_module.lock:
+        saved_results = app_module.state.get("results")
+        saved_status = app_module.state.get("status")
+        app_module.state["results"] = json.loads(json.dumps(results))
+        app_module.state["isVerifying"] = True
+    r = client.post("/api/delete-failed-asins")
+    check("remove failed refused while Amazon busy",
+          r.status_code == 409
+          and sum(len(g["items"])
+                  for g in app_module.state["results"]) == 5)
+    with app_module.lock:
+        app_module.state["isVerifying"] = False
+    r = client.post("/api/delete-failed-asins")
+    body = r.get_json() or {}
+    kept = [it["asin"] for g in app_module.state["results"]
+            for it in g["items"]]
+    check("remove failed keeps ok + unverified only",
+          r.status_code == 200 and body.get("removed") == 3
+          and body.get("total") == 2
+          and kept == ["B0AAAAAAAA", "B0CCCCCCCC"])
+    r = client.post("/api/delete-failed-asins")
+    check("remove failed again is a no-op",
+          r.status_code == 200
+          and (r.get_json() or {}).get("removed") == 0)
+    with app_module.lock:
+        app_module.state["results"] = saved_results
+        app_module.state["status"] = saved_status
+        app_module.state["totalCollected"] = sum(
+            len(g.get("items") or []) for g in saved_results or [])
+        app_module.state["duplicateAsins"] = find_duplicate_asins(
+            saved_results or [])
+    app_module.save_results(saved_results or [])
+
+    # -- Clear Video Inputs log --
+    with app_module.lock:
+        app_module.state["inputsProgress"] = [
+            {"keyword": "k", "asin": "B0AAAAAAAA",
+             "status": "done", "note": "", "steps": {}}]
+        app_module.state["isDownloadingInputs"] = True
+    r = client.post("/api/inputs/clear-log")
+    check("inputs clear log refused while downloading",
+          r.status_code == 409
+          and len(app_module.state["inputsProgress"]) == 1)
+    with app_module.lock:
+        app_module.state["isDownloadingInputs"] = False
+    r = client.post("/api/inputs/clear-log")
+    check("inputs clear log empties progress",
+          r.status_code == 200
+          and app_module.state["inputsProgress"] == [])
+
+    # -- Manual draft settings --
+    before = app_module.load_settings()
+    r = client.post("/api/settings", json={
+        "manualKeyword": "Air Fryer Paper Liners",
+        "manualAsins": "B0AAAAAAAA\nB0BBBBBBBB"})
+    saved = app_module.load_settings()
+    check("manual draft settings persist",
+          r.status_code == 200
+          and saved.get("manualKeyword") == "Air Fryer Paper Liners"
+          and saved.get("manualAsins") == "B0AAAAAAAA\nB0BBBBBBBB")
+    bad = app_module.sanitize_settings({
+        "manualKeyword": "x" * 500, "manualAsins": "y" * 9000,
+        "unknownKey": 1})
+    check("manual draft settings sanitized/capped",
+          len(bad.get("manualKeyword") or "") == 200
+          and len(bad.get("manualAsins") or "") == 5000
+          and "unknownKey" not in bad)
+    page = client.get("/").get_data(as_text=True)
+    check("manual draft restored in rendered page",
+          "Air Fryer Paper Liners" in page)
+    client.post("/api/settings", json={
+        "manualKeyword": before.get("manualKeyword") or "",
+        "manualAsins": before.get("manualAsins") or ""})
+
+    # -- New UI ids exactly once --
+    new_ids = ["tabDotScraper", "tabDotInputs", "tabDotPostData",
+               "tabDotAutoCollect", "mobDotScraper", "mobDotInputs",
+               "mobDotPostData", "mobDotAutoCollect", "cleanKwBtn",
+               "verifyTools", "verifySummaryBadge",
+               "reverifyFailedBtn", "removeFailedBtn",
+               "resultsToolbar", "resultsSearch", "resultsSort",
+               "inputsJobsDupWarn", "manualKeywordCopyBtn",
+               "manualKeywordClearBtn", "manualAsinCount",
+               "manualAsinsCopyBtn", "manualAsinsPasteBtn",
+               "manualAsinsCleanBtn", "manualAsinsClearBtn",
+               "inputsDownloadSummary", "inputsLogElapsed",
+               "inputsLogCopyBtn", "inputsLogClearBtn",
+               "inputsZipsSize", "inputsZipsSearch",
+               "autoLastReport", "autoReportCopyBtn",
+               "driveUploadSummary", "driveRetryFailedBtn",
+               "driveCancelAllBtn"]
+    check("tabs shortcuts UI ids render exactly once",
+          all(page.count(f'id="{i}"') == 1 for i in new_ids))
+    check("results sort uses shadcn custom select",
+          'id="resultsSort" class="shadcn-select" data-shadcn="true"' in page)
+
+    # -- Last report download endpoint safety --
+    with tempfile.TemporaryDirectory() as tmp:
+        real_dir = app_module.AUTO_REPORTS_DIR
+        app_module.AUTO_REPORTS_DIR = tmp
+        try:
+            for name, payload in (
+                    ("smart-picks-collect-report-2026-12-15.json",
+                     {"date": "2026-12-15"}),
+                    ("smart-picks-collect-report-2026-12-16.json",
+                     {"date": "2026-12-16"}),
+                    ("smart-picks-secret.json", {"secret": True}),
+                    ("other-collect-report-2026-12-16.json",
+                     {"date": "x"})):
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as f:
+                    json.dump(payload, f)
+            latest = app_module._latest_report_file("smart-picks")
+            check("latest report picks newest whitelisted file",
+                  latest is not None
+                  and os.path.basename(latest)
+                  == "smart-picks-collect-report-2026-12-16.json")
+            check("latest report rejects unknown/traversal channel",
+                  app_module._latest_report_file("other") is None
+                  and app_module._latest_report_file(
+                      "../smart-picks") is None
+                  and app_module._latest_report_file("") is None)
+            r = client.get("/api/auto-collect/report/smart-picks")
+            check("report download serves latest JSON",
+                  r.status_code == 200
+                  and (r.get_json() or {}).get("date")
+                  == "2026-12-16")
+            r = client.get("/api/auto-collect/report/nope")
+            check("report download unknown channel 404",
+                  r.status_code == 404)
+        finally:
+            app_module.AUTO_REPORTS_DIR = real_dir
+
+    # -- Test connection endpoint (mocked Drive layer) --
+    uploader = app_module.uploader
+    orig_connected = uploader.channel_connected
+    orig_test = uploader.test_channel_folders
+    try:
+        uploader.channel_connected = lambda names=None: True
+        uploader.test_channel_folders = (
+            lambda q, z, primary_project=None, project_names=None: {
+                "project": "amazon-tube-pro",
+                "queueFolder": q, "queueFolderExists": True,
+                "queueFiles": 3, "zipFolder": z,
+                "zipFolderExists": True, "zipFiles": 7})
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "smart-picks"})
+        body = r.get_json() or {}
+        check("test connection ok via mocked Drive",
+              r.status_code == 200 and body.get("ok") is True
+              and body.get("queueFiles") == 3
+              and body.get("zipFiles") == 7
+              and bool(body.get("checkedAt")))
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "nope"})
+        check("test connection unknown channel 400",
+              r.status_code == 400)
+        with app_module.lock:
+            app_module.state["autoCollect"]["running"] = True
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "smart-picks"})
+        check("test connection refused while auto collect runs",
+              r.status_code == 409)
+        with app_module.lock:
+            app_module.state["autoCollect"]["running"] = False
+        uploader.channel_connected = lambda names=None: False
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "smart-picks"})
+        check("test connection not-connected reported",
+              r.status_code == 200
+              and (r.get_json() or {}).get("ok") is False)
+        # Timeout bound: slow read-only probe must not wedge.
+        uploader.channel_connected = lambda names=None: True
+
+        def slow_probe(*a, **k):
+            _time.sleep(0.3)
+            return {"project": "x"}
+        uploader.test_channel_folders = slow_probe
+        settings = app_module.load_settings()
+        channel = app_module._channel_settings("smart-picks",
+                                               settings)
+        result = app_module._test_channel_connection(
+            channel, settings, timeout=0.01)
+        check("test connection timeout bounded",
+              result.get("ok") is False
+              and "timed out" in (result.get("error") or ""))
+    finally:
+        uploader.channel_connected = orig_connected
+        uploader.test_channel_folders = orig_test
+        with app_module.lock:
+            app_module.state["autoCollect"]["running"] = False
+
+    # -- Drive test_channel_folders is GET-only --
+    with tempfile.TemporaryDirectory() as tmp:
+        du = DriveUploader(tmp)
+        calls = []
+
+        class _Proj:
+            name = "amazon-tube-pro"
+        du._channel_primary = (
+            lambda primary_project=None, project_names=None: _Proj())
+
+        def fake_api(proj, method, path, params=None,
+                     json_body=None):
+            calls.append((method, path))
+            q = (params or {}).get("q") or ""
+            if "mimeType = 'application/vnd.google-apps.folder'" in q:
+                if "Collect Queue" in q:
+                    return {"files": [{"id": "q1", "name": "Collect Queue"}]}
+                return {"files": [{"id": "z1", "name": "Video Inputs"}]}
+            if "'q1' in parents" in q:
+                return {"files": [
+                    {"id": "1", "name": "queue-2026-12-16.json"},
+                    {"id": "2", "name": "collect-report-2026-12-15.json"},
+                    {"id": "3", "name": "notes.txt"}]}
+            if "'z1' in parents" in q:
+                return {"files": [
+                    {"id": "4", "name": "a.zip"},
+                    {"id": "5", "name": "b.zip"},
+                    {"id": "6", "name": "c.txt"}]}
+            return {"files": []}
+        du._api = fake_api
+        result = du.test_channel_folders("Collect Queue",
+                                         "Video Inputs")
+        check("drive folder test counts queue/zips",
+              result.get("queueFolderExists") is True
+              and result.get("queueFiles") == 1
+              and result.get("zipFolderExists") is True
+              and result.get("zipFiles") == 2
+              and result.get("project") == "amazon-tube-pro")
+        check("drive folder test is GET-only (read-only)",
+              bool(calls)
+              and all(m == "GET" for m, _p in calls))
+
+    # -- JS logic harness (keyword clean, results sort/filter,
+    #    merge job) extracted from the real page script --
+    try:
+        import re as _re
+        with open(os.path.join(BASE, "templates", "index.html"),
+                  encoding="utf-8") as f:
+            html = f.read()
+        script = _re.findall(r"<script>(.*?)</script>", html,
+                             _re.S)[-1]
+
+        def extract(name):
+            start = script.index(f"function {name}(")
+            depth = 0
+            for i in range(script.index("{", start), len(script)):
+                if script[i] == "{":
+                    depth += 1
+                elif script[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return script[start:i + 1]
+            raise ValueError(name)
+
+        js = "\n".join([
+            "let resultsFilter = 'all';",
+            "let inputJobs = [];",
+            extract("cleanKeywordEntries"),
+            extract("cleanKeywordsText"),
+            extract("keywordPasteIsMessy"),
+            extract("parseResultPrice"),
+            extract("sortResultItems"),
+            extract("resultItemVisible"),
+            extract("mergeInputJob"),
+            """
+const assert = (label, cond) => {
+  if (!cond) { console.log('FAIL ' + label); process.exitCode = 1; }
+  else console.log('PASS ' + label);
+};
+assert('kw clean numbering/bullets/comma/tab/dedupe',
+  JSON.stringify(cleanKeywordsText(
+    '1. Chef Knife Set\\n2) air fryer, Chef Knife Set\\n- blender\\ttoaster'))
+  === JSON.stringify(['Chef Knife Set', 'air fryer', 'blender', 'toaster']));
+assert('kw messy detection',
+  keywordPasteIsMessy('1. a\\nb') && keywordPasteIsMessy('a, b')
+  && !keywordPasteIsMessy('chef knife set\\nair fryer'));
+const items = [
+  {asin:'B0AAAAAAAA', sales:10, rating:4.0, reviewCount:5, price:'$30.00'},
+  {asin:'B0BBBBBBBB', sales:99, rating:4.9, reviewCount:50, price:'$9.99'},
+  {asin:'B0CCCCCCCC', sales:50, rating:4.5, reviewCount:20, price:'N/A'}];
+assert('sort sales desc',
+  sortResultItems(items, 'sales')[0].asin === 'B0BBBBBBBB');
+assert('sort price asc, missing last',
+  sortResultItems(items, 'price-asc').map(i => i.asin).join(',')
+  === 'B0BBBBBBBB,B0AAAAAAAA,B0CCCCCCCC');
+assert('sort does not mutate input order',
+  items[0].asin === 'B0AAAAAAAA');
+const state = {duplicateAsins: {B0BBBBBBBB: ['k1', 'k2']}};
+const grp = {keyword: 'knife set'};
+resultsFilter = 'duplicate';
+assert('filter duplicate only',
+  resultItemVisible(grp, items[1], state, '')
+  && !resultItemVisible(grp, items[0], state, ''));
+resultsFilter = 'failed';
+assert('filter failed excludes ok/unverified',
+  resultItemVisible(grp, {asin:'B0DDDDDDDD', title:'x',
+    verify:{status:'mismatch'}}, state, '')
+  && !resultItemVisible(grp, {asin:'B0EEEEEEEE', title:'x',
+    verify:{status:'ok'}}, state, '')
+  && !resultItemVisible(grp, items[0], state, ''));
+resultsFilter = 'all';
+assert('search matches title/asin/keyword',
+  resultItemVisible(grp, {asin:'B0FFFFFFFF', title:'Big Blender'}, state, 'blender')
+  && resultItemVisible(grp, items[0], state, 'knife')
+  && !resultItemVisible(grp, items[0], state, 'zzz'));
+let r = mergeInputJob('Knife Set',
+  ['B0AAAAAAAA','B0BBBBBBBB','B0CCCCCCCC','B0DDDDDDDD',
+   'B0EEEEEEEE','B0FFFFFFFF']);
+assert('merge new job first5 ticked',
+  !r.merged && r.job.asins.filter(a => a.checked).length === 5);
+r = mergeInputJob('knife set', ['B0AAAAAAAA', 'B0GGGGGGGG']);
+assert('merge existing dedupes, new unticked past 5',
+  r.merged && r.added === 1 && r.job.asins.length === 7
+  && r.job.asins[6].checked === false
+  && inputJobs.length === 1);
+inputJobs[0].asins.forEach((a, i) => { a.checked = i < 3; });
+r = mergeInputJob('KNIFE SET', ['B0HHHHHHHH', 'B0IIIIIIII',
+  'B0JJJJJJJJ']);
+assert('merge new ticked up to 5 total',
+  r.added === 3
+  && r.job.asins.filter(a => a.checked).length === 5);
+"""])
+        proc = subprocess.run(
+            ["node", "-e", js], capture_output=True, text=True,
+            timeout=30)
+        for line in proc.stdout.splitlines():
+            if line.startswith("PASS "):
+                check("js: " + line[5:], True)
+            elif line.startswith("FAIL "):
+                check("js: " + line[5:], False)
+        check("js harness ran clean",
+              proc.returncode == 0 and "PASS" in proc.stdout)
+        if proc.returncode != 0:
+            print(proc.stdout)
+            print(proc.stderr)
+    except Exception as exc:  # noqa: BLE001 - reported as failure
+        check(f"js harness ran clean ({exc})", False)
+
+    passed = sum(1 for _label, ok in cases if ok)
+    for label, ok in cases:
+        print(f"{'PASS' if ok else 'FAIL'}  {label}")
+    print(f"TABS TESTS: {passed}/{len(cases)} passed")
     return 0 if passed == len(cases) else 1
 
 
@@ -3065,6 +3640,8 @@ def main():
         return run_channelcap_tests()
     if args and args[0] == "--post-data-tests":
         return run_post_data_tests()
+    if args and args[0] == "--tabs-tests":
+        return run_tabs_tests()
     keywords = args or ["Sourdough Starter Kit", "Salsa Bowl Set", "Turkey Baster"]
     config = {"keywords": keywords, "count": 5, "minRating": 0, "minReviews": 0,
               "minSales": 0, "minPrice": 0, "maxPrice": 0, "strictRelevance": True,

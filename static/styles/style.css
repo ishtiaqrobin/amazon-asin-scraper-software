@@ -468,6 +468,10 @@ input:checked + .slider:before {
 .dark .shadcn-custom-select-trigger:hover:not(:disabled) { border-color: #616161 !important; background-color: #242424 !important; }
 .dark .shadcn-custom-select-wrapper.open .shadcn-custom-select-trigger { border-color: #616161 !important; box-shadow: 0 0 0 1px #616161 !important; }
 
+/* Compact shadcn select in the results toolbar (matches h-7 search) */
+.results-sort-wrap { width: 168px; flex: none; }
+.results-sort-wrap .shadcn-custom-select-trigger { height: 1.75rem; padding: 0 0.5rem; }
+
 /* Dynamic JS-rendered component styles */
 .pulse-dot {
   width: 7px;
@@ -757,4 +761,73 @@ html.light #blockBox { color: #b91c1c; }
   z-index: 200;
 }
 .toast.show { display: flex; }
+.toast-action-btn {
+  border: 1px solid hsl(var(--border));
+  background-color: hsl(var(--muted));
+  color: hsl(var(--foreground));
+  border-radius: 6px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.toast-action-btn:hover { border-color: hsl(var(--muted-foreground) / 0.6); }
 
+/* Post Data shortcuts (2026-12-16): count badge states, filter
+   chips, drag-drop highlight, current progress row. Fixed heights
+   so badges/chips never shift the layout. */
+.kw-count-badge.badge-ok {
+  background-color: rgba(16, 185, 129, 0.12);
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.kw-count-badge.badge-warn {
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.pd-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  border: 1px solid hsl(var(--border));
+  background-color: transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pd-chip.active {
+  background-color: hsl(var(--secondary));
+  color: hsl(var(--secondary-foreground));
+  border-color: hsl(var(--muted-foreground) / 0.5);
+}
+.pd-drop-active {
+  outline: 2px dashed rgba(16, 185, 129, 0.65) !important;
+  outline-offset: -2px;
+}
+.inputs-progress-row.pd-current {
+  background-color: rgba(59, 130, 246, 0.12);
+  color: hsl(var(--foreground));
+}
+
+
+/* Tabs shortcuts (2026-12-16): running dot on tab buttons.
+   The slot is always reserved (fixed 7px) so the tab bar never
+   shifts when a job starts or finishes. */
+.tab-run-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: #10b981;
+  visibility: hidden;
+  flex-shrink: 0;
+}
+.tab-run-dot.on {
+  visibility: visible;
+  animation: pulseAnim 1.2s ease-in-out infinite;
+}

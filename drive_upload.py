@@ -550,6 +550,58 @@ class DriveUploader:
                     merged.append(f)
         return merged
 
+    def test_channel_folders(self, queue_folder, zip_folder,
+                             primary_project=None,
+                             project_names=None):
+        """Read-only connection test for one Auto Collect channel.
+
+        GET requests only: confirms the channel's primary project
+        token works, whether the queue / zip folders exist, and
+        how many queue JSON files / zips they hold. Never creates
+        folders, never writes, never touches the folder cache —
+        safe to click any time (the UI still refuses it while an
+        Auto Collect run is in flight)."""
+        proj = self._channel_primary(primary_project, project_names)
+
+        def folder_files(folder_name):
+            q = (f"name = '{folder_name.replace(chr(39), chr(92) + chr(39))}' and "
+                 f"mimeType = 'application/vnd.google-apps.folder' "
+                 f"and trashed = false")
+            folders = self._api(
+                proj, "GET", "/files",
+                params={"q": q, "fields": "files(id,name)"}
+            ).get("files") or []
+            merged, seen_ids = [], set()
+            for folder in folders:
+                found = self._api(
+                    proj, "GET", "/files",
+                    params={"q": f"'{folder['id']}' in parents and trashed = false",
+                            "fields": "files(id,name,mimeType)",
+                            "pageSize": "200"})
+                for f in found.get("files") or []:
+                    if f.get("id") not in seen_ids:
+                        seen_ids.add(f.get("id"))
+                        merged.append(f)
+            return bool(folders), merged
+
+        queue_exists, queue_files = folder_files(queue_folder)
+        zip_exists, zip_files = folder_files(zip_folder)
+        queue_json = [f for f in queue_files
+                      if (f.get("name") or "").endswith(".json")
+                      and not (f.get("name") or "").startswith(
+                          "collect-report-")]
+        zips = [f for f in zip_files
+                if (f.get("name") or "").endswith(".zip")]
+        return {
+            "project": proj.name,
+            "queueFolder": queue_folder,
+            "queueFolderExists": queue_exists,
+            "queueFiles": len(queue_json),
+            "zipFolder": zip_folder,
+            "zipFolderExists": zip_exists,
+            "zipFiles": len(zips),
+        }
+
     def download_file(self, file_id, dest_path, primary_project=None,
                       project_names=None):
         proj = self._channel_primary(primary_project, project_names)

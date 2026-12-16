@@ -86,19 +86,23 @@
           <button type="button" id="tabScraperBtn" class="nav-tab active">
             <i data-lucide="search" class="w-3.5 h-3.5"></i>
             <span>Scraper</span>
+            <span class="tab-run-dot" id="tabDotScraper" title=""></span>
           </button>
           <button type="button" id="tabInputsBtn" class="nav-tab">
             <i data-lucide="package" class="w-3.5 h-3.5"></i>
             <span>Video Inputs</span>
+            <span class="tab-run-dot" id="tabDotInputs" title=""></span>
             <span id="navInputsCount" class="px-1.5 py-0.5 rounded bg-muted text-[10px] font-mono border border-border hidden">0</span>
           </button>
           <button type="button" id="tabPostDataBtn" class="nav-tab">
             <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
             <span>Post Data</span>
+            <span class="tab-run-dot" id="tabDotPostData" title=""></span>
           </button>
           <button type="button" id="tabAutoCollectBtn" class="nav-tab">
             <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i>
             <span>Auto Collect &amp; Drive</span>
+            <span class="tab-run-dot" id="tabDotAutoCollect" title=""></span>
           </button>
         </nav>
 
@@ -141,10 +145,10 @@
 
       <!-- Mobile Tabs -->
       <div class="flex md:hidden border-t border-border px-4 py-2 gap-1.5 bg-card/50">
-        <button type="button" id="mobScraperBtn" class="flex-1 nav-tab active">Scraper</button>
-        <button type="button" id="mobInputsBtn" class="flex-1 nav-tab">Video Inputs</button>
-        <button type="button" id="mobPostDataBtn" class="flex-1 nav-tab">Post Data</button>
-        <button type="button" id="mobAutoCollectBtn" class="flex-1 nav-tab">Auto &amp; Drive</button>
+        <button type="button" id="mobScraperBtn" class="flex-1 nav-tab active"><span>Scraper</span><span class="tab-run-dot" id="mobDotScraper" title=""></span></button>
+        <button type="button" id="mobInputsBtn" class="flex-1 nav-tab"><span>Video Inputs</span><span class="tab-run-dot" id="mobDotInputs" title=""></span></button>
+        <button type="button" id="mobPostDataBtn" class="flex-1 nav-tab"><span>Post Data</span><span class="tab-run-dot" id="mobDotPostData" title=""></span></button>
+        <button type="button" id="mobAutoCollectBtn" class="flex-1 nav-tab"><span>Auto &amp; Drive</span><span class="tab-run-dot" id="mobDotAutoCollect" title=""></span></button>
       </div>
     </header>
 
@@ -242,6 +246,10 @@
                 <button type="button" id="pasteKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" title="Paste Keywords">
                   <i data-lucide="clipboard-paste" class="w-3 h-3"></i>
                   <span>Paste</span>
+                </button>
+                <button type="button" id="cleanKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" title="Clean keywords: strip numbering/bullets, split comma/tab lists, dedupe">
+                  <i data-lucide="wand-2" class="w-3 h-3"></i>
+                  <span>Clean</span>
                 </button>
                 <button type="button" id="clearKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" title="Clear Keywords">
                   <i data-lucide="trash-2" class="w-3 h-3"></i>
@@ -440,6 +448,12 @@
               </button>
             </div>
 
+            <div class="flex flex-wrap items-center gap-2" id="verifyTools" style="display: none;">
+              <span class="kw-count-badge" id="verifySummaryBadge">0 verified</span>
+              <button type="button" id="reverifyFailedBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" disabled title="dp-check only the ASINs whose verify verdict is not OK">Re-verify failed only</button>
+              <button type="button" id="removeFailedBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" disabled title="Remove ASINs whose verify verdict is not OK from the results">Remove failed</button>
+            </div>
+
             <!-- Live Status Bar -->
             <div id="status" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
               <span class="pulse-dot"></span>
@@ -458,6 +472,24 @@
                 <h2 class="text-sm font-semibold tracking-tight">Live Harvested Results</h2>
               </div>
               <span id="resultsHeaderBadge" class="kw-count-badge">0 ASINs</span>
+            </div>
+            <div class="px-4 pt-3 flex flex-wrap items-center gap-1.5" id="resultsToolbar">
+              <input type="text" id="resultsSearch" class="shadcn-input h-7 px-2" style="min-width:130px;flex:1;" placeholder="Search title / ASIN / keyword…">
+              <div class="results-sort-wrap" title="Sort ASINs inside each keyword group">
+                <select id="resultsSort" class="shadcn-select" data-shadcn="true">
+                  <option value="default">Sort: Default</option>
+                  <option value="sales">Sort: Sales</option>
+                  <option value="rating">Sort: Rating</option>
+                  <option value="reviews">Sort: Reviews</option>
+                  <option value="price-asc">Sort: Price low–high</option>
+                  <option value="price-desc">Sort: Price high–low</option>
+                </select>
+              </div>
+              <button type="button" class="pd-chip active" data-result-filter="all">All</button>
+              <button type="button" class="pd-chip" data-result-filter="ok">Verify OK</button>
+              <button type="button" class="pd-chip" data-result-filter="failed">Failed</button>
+              <button type="button" class="pd-chip" data-result-filter="unverified">Unverified</button>
+              <button type="button" class="pd-chip" data-result-filter="duplicate">Duplicate</button>
             </div>
 
             <div class="p-4">
@@ -516,6 +548,7 @@
                 <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="inputsClearAllBtn" title="Remove every selected keyword with one click">Clear all</button>
               </div>
             </div>
+            <div id="inputsJobsDupWarn" class="duplicate-banner" style="display:none;"></div>
             <div class="max-h-[340px] overflow-y-auto pr-1" id="inputsJobsBox">
               <div id="inputsJobs"></div>
             </div>
@@ -529,9 +562,33 @@
               </div>
               <h2 class="text-sm font-semibold tracking-tight">Manual Keyword + ASINs</h2>
             </div>
-            <input type="text" id="manualKeyword" class="shadcn-input h-9 px-3" placeholder="Keyword, e.g. Air Fryer Paper Liners">
-            <textarea id="manualAsins" rows="3" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated"></textarea>
-            <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" id="inputsAddManualBtn">Add Manual</button>
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label class="text-xs font-semibold" for="manualKeyword">Keyword</label>
+                <span class="flex items-center gap-1.5">
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="manualKeywordCopyBtn" title="Copy keyword"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="manualKeywordClearBtn" title="Clear keyword"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                </span>
+              </div>
+              <input type="text" id="manualKeyword" class="shadcn-input h-9 px-3" placeholder="Keyword, e.g. Air Fryer Paper Liners" value="{{ settings.manualKeyword }}">
+            </div>
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                <label class="text-xs font-semibold" for="manualAsins">ASINs</label>
+                <span class="flex items-center gap-1.5 flex-wrap">
+                  <span class="kw-count-badge" id="manualAsinCount">0 ASINs</span>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="manualAsinsCopyBtn" title="Copy ASINs"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" id="manualAsinsPasteBtn" title="Paste from clipboard (messy lists and Amazon URLs are cleaned automatically)"><i data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" id="manualAsinsCleanBtn" title="Extract ASINs from messy text, dedupe, one per line"><i data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="manualAsinsClearBtn" title="Clear ASINs"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                </span>
+              </div>
+              <textarea id="manualAsins" rows="3" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated — or drop a .txt/.csv file">{{ settings.manualAsins }}</textarea>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" id="inputsAddManualBtn">Add Manual</button>
+              <span class="text-[11px] text-muted-foreground">Shortcut: <span class="font-mono">Ctrl+Enter</span> adds. Draft auto-saves.</span>
+            </div>
           </div>
         </div>
 
@@ -574,6 +631,7 @@
               </div>
             </div>
 
+            <div id="inputsDownloadSummary" class="text-xs text-muted-foreground px-1">0 keywords · 0 ASINs selected · gate ON</div>
             <div class="flex flex-col sm:flex-row gap-2.5 pt-2">
               <button id="inputsDownloadBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold">
                 <i data-lucide="download" class="w-4 h-4"></i>
@@ -607,7 +665,17 @@
                 </div>
                 <h2 class="text-sm font-semibold tracking-tight">Download Log</h2>
               </div>
-              <span class="kw-count-badge" id="inputsLogCount">0 ASINs</span>
+              <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                <span class="kw-count-badge" id="inputsLogCount">0 ASINs</span>
+                <span class="kw-count-badge" id="inputsLogElapsed" style="display:none;">0:00</span>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="inputsLogCopyBtn" title="Copy the whole log as text"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy Log</span></button>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="inputsLogClearBtn" title="Clear the download log (zips are kept)"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear Log</span></button>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" class="pd-chip active" data-inputs-log-filter="all">All</button>
+              <button type="button" class="pd-chip" data-inputs-log-filter="failed">Failed</button>
+              <button type="button" class="pd-chip" data-inputs-log-filter="incomplete">Incomplete</button>
             </div>
             <div class="max-h-60 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border" id="inputsLogBox">
               <div id="inputsProgress"></div>
@@ -623,7 +691,17 @@
                 </div>
                 <h2 class="text-sm font-semibold tracking-tight">Zip Files</h2>
               </div>
-              <span class="kw-count-badge" id="inputsZipsCount">0 Files</span>
+              <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                <span class="kw-count-badge" id="inputsZipsCount">0 Files</span>
+                <span class="kw-count-badge" id="inputsZipsSize">0.0 MB</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <input type="text" id="inputsZipsSearch" class="shadcn-input h-7 px-2 flex-1" style="min-width:120px;" placeholder="Search filename / keyword / channel…">
+              <button type="button" class="pd-chip active" data-inputs-zip-filter="all">All</button>
+              <button type="button" class="pd-chip" data-inputs-zip-filter="uploaded">On Drive</button>
+              <button type="button" class="pd-chip" data-inputs-zip-filter="not-uploaded">Not on Drive</button>
+              <button type="button" class="pd-chip" data-inputs-zip-filter="incomplete">Incomplete</button>
             </div>
             <div class="max-h-72 overflow-y-auto pr-1" id="inputsZipsBox">
               <div id="inputsZips"></div>
@@ -650,30 +728,53 @@
               <div>
                 <label class="text-xs font-semibold block mb-1" for="postDataSite">Site</label>
                 <select id="postDataSite" class="shadcn-select" data-shadcn="true">
-                  <option value="sweeppick">SweepPick</option>
-                  <option value="burrpick">BurrPick</option>
+                  <option value="sweeppick"{{ ' selected' if settings.postDataSite == 'sweeppick' }}>SweepPick</option>
+                  <option value="burrpick"{{ ' selected' if settings.postDataSite == 'burrpick' }}>BurrPick</option>
                 </select>
               </div>
               <div>
                 <label class="text-xs font-semibold block mb-1" for="postDataType">Post type</label>
                 <select id="postDataType" class="shadcn-select" data-shadcn="true">
-                  <option value="roundup">Roundup</option>
-                  <option value="review">Review</option>
-                  <option value="comparison">Comparison</option>
-                  <option value="guide">Guide</option>
+                  <option value="roundup"{{ ' selected' if settings.postDataType == 'roundup' }}>Roundup</option>
+                  <option value="review"{{ ' selected' if settings.postDataType == 'review' }}>Review</option>
+                  <option value="comparison"{{ ' selected' if settings.postDataType == 'comparison' }}>Comparison</option>
+                  <option value="guide"{{ ' selected' if settings.postDataType == 'guide' }}>Guide</option>
                 </select>
               </div>
             </div>
             <div>
-              <label class="text-xs font-semibold block mb-1" for="postDataKeyword">Keyword</label>
-              <input type="text" id="postDataKeyword" class="shadcn-input h-9 px-3" placeholder="e.g. best budget robot vacuum">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label class="text-xs font-semibold" for="postDataKeyword">Keyword</label>
+                <span class="flex items-center gap-1.5">
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postKeywordCopyBtn" title="Copy keyword"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postKeywordClearBtn" title="Clear keyword"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                </span>
+              </div>
+              <input type="text" id="postDataKeyword" class="shadcn-input h-9 px-3" placeholder="e.g. best budget robot vacuum" value="{{ settings.postDataKeyword }}">
+              <p class="text-[11px] text-muted-foreground mt-1 font-mono truncate" id="postZipPreview" title="Zip filename this collect will produce">Zip: —</p>
             </div>
             <div>
-              <label class="text-xs font-semibold block mb-1" for="postDataAsins">ASINs</label>
-              <textarea id="postDataAsins" rows="4" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated"></textarea>
+              <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                <label class="text-xs font-semibold" for="postDataAsins">ASINs</label>
+                <span class="flex items-center gap-1.5 flex-wrap">
+                  <span class="kw-count-badge" id="postDataAsinCount">0 ASINs</span>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postAsinsCopyBtn" title="Copy ASINs"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" id="postAsinsPasteBtn" title="Paste from clipboard (messy lists and Amazon URLs are cleaned automatically)"><i data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" id="postAsinsCleanBtn" title="Extract ASINs from messy text, dedupe, one per line"><i data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postAsinsClearBtn" title="Clear ASINs"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                </span>
+              </div>
+              <textarea id="postDataAsins" rows="4" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated — or paste a messy list / Amazon URLs and hit Clean">{{ settings.postDataAsins }}</textarea>
+              <div class="flex items-center gap-2 mt-1.5">
+                <label class="text-[11px] text-muted-foreground" for="postDataTarget">Target ASINs (0 = off)</label>
+                <input type="number" id="postDataTarget" class="shadcn-input h-7 px-2" style="width:64px;" min="0" max="50" value="{{ settings.postDataTarget }}">
+                <span class="text-[11px] text-muted-foreground">Preset by post type: Roundup 9 · Review 1 · Comparison 2 · Guide off. Never blocks collect.</span>
+              </div>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
               <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" id="postDataFromResultsBtn" title="Fill keyword + ASINs from the first Scraper result group">Use Scraper Results</button>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify" id="postVerifyTheseBtn" title="Copy these ASINs to the Verify panel and start verifying (no download)">Verify these ASINs</button>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" id="postClearFormBtn" title="Clear keyword + ASINs (site and post type stay)">Clear All</button>
               <span class="text-[11px] text-muted-foreground">Price/rating/review data is internal only — never published.</span>
             </div>
           </div>
@@ -700,6 +801,17 @@
                 <span class="slider"></span>
               </label>
             </div>
+            <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
+              title="When a collect finishes, upload the new zip to the site's Drive folder automatically. If a zip with the same filename was already uploaded to Drive, auto-upload is skipped with a warning instead of overwriting.">
+              <div>
+                <span class="text-xs font-semibold block">Auto-upload to Drive after collect</span>
+                <span class="text-[11px] text-muted-foreground">Skipped with a warning if that filename is already on Drive</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="postDataAutoUpload" data-checked="{{ 'true' if settings.postDataAutoUpload else 'false' }}">
+                <span class="slider"></span>
+              </label>
+            </div>
             <div class="flex flex-col sm:flex-row gap-2.5">
               <button id="postDataCollectBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold">
                 <i data-lucide="download" class="w-4 h-4"></i>
@@ -714,6 +826,7 @@
               <span class="pulse-dot"></span>
               <span>Pick a site, keyword and ASINs, then collect.</span>
             </div>
+            <p class="text-[11px] text-muted-foreground">Shortcut: <span class="font-mono">Ctrl+Enter</span> in the keyword/ASIN box starts Collect.</p>
           </div>
           <div class="shadcn-card p-5 space-y-3 inputs-list-wrap" id="postDataLogWrap" style="display: none;">
             <div class="flex items-center justify-between pb-3 border-b border-border">
@@ -723,7 +836,12 @@
                 </div>
                 <h2 class="text-sm font-semibold tracking-tight">Collect Log</h2>
               </div>
-              <span class="kw-count-badge" id="postDataLogCount">0 ASINs</span>
+              <span class="flex items-center gap-1.5 flex-wrap">
+                <span class="kw-count-badge" id="postDataLogCount">0/0 done</span>
+                <span class="kw-count-badge" id="postDataLogElapsed" style="display:none;">0:00</span>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postLogCopyBtn" title="Copy log as text"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy Log</span></button>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postLogClearBtn" title="Clear the collect log (zips are kept)"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear Log</span></button>
+              </span>
             </div>
             <div class="max-h-60 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border">
               <div id="postDataProgress"></div>
@@ -737,7 +855,17 @@
                 </div>
                 <h2 class="text-sm font-semibold tracking-tight">Post Data Zip Files</h2>
               </div>
-              <span class="kw-count-badge" id="postDataZipsCount">0 Files</span>
+              <span class="flex items-center gap-1.5 flex-wrap">
+                <span class="kw-count-badge" id="postDataZipsCount">0 Files</span>
+                <span class="kw-count-badge" id="postDataZipsSize">0.0 MB</span>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postZipsClearBtn" title="Delete every zip in outputs-post-data/ (Drive copies are kept)"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear All Downloads</span></button>
+              </span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <input type="text" id="postZipsSearch" class="shadcn-input h-7 px-2 flex-1" style="min-width:120px;" placeholder="Search zip filename…">
+              <button type="button" class="pd-chip active" data-zip-filter="all">All</button>
+              <button type="button" class="pd-chip" data-zip-filter="uploaded">On Drive</button>
+              <button type="button" class="pd-chip" data-zip-filter="not-uploaded">Not on Drive</button>
             </div>
             <div class="max-h-72 overflow-y-auto pr-1">
               <div id="postDataZips"></div>
@@ -756,9 +884,18 @@
               </div>
             </div>
             <div>
-              <label class="text-xs font-semibold block mb-1" for="postVerifyAsins">ASINs to verify</label>
-              <textarea id="postVerifyAsins" rows="4" class="shadcn-textarea p-3 font-mono" placeholder="One ASIN per line, or comma-separated.&#10;Optional expected model: B0XXXXXXXX | Roborock Q7 M5+"></textarea>
-              <p class="text-[11px] text-muted-foreground mt-1">Add <span class="font-mono">| expected model</span> after an ASIN to check the live title really is that model. Accessory and variant-duplicate listings are flagged.</p>
+              <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                <label class="text-xs font-semibold" for="postVerifyAsins">ASINs to verify</label>
+                <span class="flex items-center gap-1.5 flex-wrap">
+                  <span class="kw-count-badge" id="postVerifyCount">0 ASINs</span>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyBtn" title="Copy verify ASINs"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" id="postVerifyPasteBtn" title="Paste from clipboard ('Model — ASIN' lines become 'ASIN | Model')"><i data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" id="postVerifyCleanBtn" title="Clean messy lines into 'ASIN | Model' form, dedupe"><i data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postVerifyClearBtn" title="Clear verify ASINs"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                </span>
+              </div>
+              <textarea id="postVerifyAsins" rows="4" class="shadcn-textarea p-3 font-mono" placeholder="One ASIN per line, or comma-separated.&#10;Optional expected model: B0XXXXXXXX | Roborock Q7 M5+">{{ settings.postVerifyAsins }}</textarea>
+              <p class="text-[11px] text-muted-foreground mt-1">Add <span class="font-mono">| expected model</span> after an ASIN to check the live title really is that model — or paste <span class="font-mono">Model — ASIN</span> lines and hit Clean. Accessory and variant-duplicate listings are flagged. Shortcut: <span class="font-mono">Ctrl+Enter</span> here starts Verify.</p>
             </div>
             <div class="flex flex-col sm:flex-row gap-2.5">
               <button id="postVerifyBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold">
@@ -776,6 +913,16 @@
               <span>Paste ASINs, then verify before collecting.</span>
             </div>
             <div id="postVerifyResultsWrap" style="display: none;">
+              <div class="flex items-center gap-1.5 flex-wrap mb-2">
+                <span class="kw-count-badge" id="postVerifySummary">0 results</span>
+                <button type="button" class="pd-chip active" data-verify-filter="all">All</button>
+                <button type="button" class="pd-chip" data-verify-filter="ok">OK</button>
+                <button type="button" class="pd-chip" data-verify-filter="failed">Failed</button>
+                <span class="flex-1"></span>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyResultsBtn" title="Copy results table (TSV — pastes into Sheets/chat)">Copy results</button>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyOkBtn" title="Copy OK ASINs only">Copy OK</button>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyFailedBtn" title="Copy failed ASINs only">Copy failed</button>
+              </div>
               <div class="overflow-x-auto rounded-lg border border-border">
                 <table class="w-full text-xs" style="min-width: 720px;">
                   <thead>
@@ -790,8 +937,10 @@
                   <tbody id="postVerifyResults"></tbody>
                 </table>
               </div>
-              <div class="flex items-center gap-2 mt-3">
+              <div class="flex items-center gap-2 mt-3 flex-wrap">
                 <button type="button" id="postVerifyUseBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" disabled>Use verified ASINs</button>
+                <button type="button" id="postVerifyReverifyBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify" disabled title="Verify only the non-OK ASINs again (expected models kept)">Re-verify failed only</button>
+                <button type="button" id="postVerifyRemoveFailedBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" disabled title="Remove the non-OK ASIN lines from the box above">Remove failed from box</button>
                 <span class="text-[11px] text-muted-foreground" id="postVerifyUseHint">Copies the OK ASINs into the Collect box above.</span>
               </div>
             </div>
@@ -819,6 +968,19 @@
 
             <!-- Auto Collect Channels -->
             <div id="autoCollectChannels" class="space-y-2"></div>
+
+            <!-- Last run report (2026-12-16) -->
+            <div class="pt-2 border-t border-border space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold">Last Run Report</span>
+                <span class="flex items-center gap-1.5">
+                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="autoReportCopyBtn" title="Copy the last-run summary as text"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy report</span></button>
+                </span>
+              </div>
+              <div id="autoLastReport" class="space-y-2">
+                <p class="text-[11px] text-muted-foreground">No Auto Collect report yet — it appears here after the first run.</p>
+              </div>
+            </div>
 
             <!-- Schedule Controls -->
             <div class="space-y-3 pt-2 border-t border-border">
@@ -918,6 +1080,12 @@
 
             <div id="driveStatus" class="label-sub"></div>
 
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="kw-count-badge" id="driveUploadSummary">Uploads: 0 uploading · 0 queued · 0 failed</span>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-upload text-muted-foreground" id="driveRetryFailedBtn" disabled title="Re-queue every failed Drive upload">Retry all failed</button>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="driveCancelAllBtn" disabled title="Cancel every queued/uploading Drive upload">Cancel all</button>
+            </div>
+
             <button type="button" class="w-full shadcn-btn shadcn-btn-outline btn-hover-upload h-9" id="driveUploadAllBtn">
               <i data-lucide="upload-cloud" class="w-4 h-4"></i>
               <span>Upload All to Drive</span>
@@ -939,6 +1107,7 @@
   <div class="toast" id="toast">
     <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500 shrink-0"></i>
     <span id="toast-text"></span>
+    <button type="button" class="toast-action-btn" id="toast-action" style="display:none;">Undo</button>
   </div>
 
   <script id="boot-settings" type="application/json">{{ {'inputJobs': settings.inputJobs, 'channels': settings.channels} | tojson }}</script>
@@ -959,6 +1128,17 @@
       ok: '✓ dp OK', mismatch: '✕ dp mismatch', unavailable: '⚠ unavailable',
       not_found: '✕ not found', blocked: '✕ blocked'
     };
+    // Tabs shortcuts state (2026-12-16): client-side filters and
+    // timers survive polling re-renders.
+    let resultsFilter = 'all';
+    let inputsLogFilter = 'all';
+    let inputsZipFilter = 'all';
+    let lastInputsProgressRows = [];
+    let inputsSawDownloading = false;
+    let inputsDownloadStartedAt = null;
+    let inputsDownloadElapsedFinal = null;
+    const channelTestResults = {};
+    let driveBulkBusy = false;
 
     function escapeHtml(str) {
       if (!str) return "";
@@ -996,12 +1176,40 @@
     function showToast(message) {
       const toast = $('toast');
       const toastText = $('toast-text');
+      const actionBtn = $('toast-action');
+      if (actionBtn) { actionBtn.style.display = 'none'; actionBtn.onclick = null; }
       if (toastText) toastText.innerText = message;
       else if (toast) toast.innerText = message;
       if (!toast) return;
       toast.classList.add('show');
       if (window._toastTimer) clearTimeout(window._toastTimer);
       window._toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    // Toast with one action button (Undo after Clear). Existing
+    // showToast calls hide the button again, so nothing breaks.
+    function showToastAction(message, actionLabel, onAction, ms) {
+      const toast = $('toast');
+      const toastText = $('toast-text');
+      const actionBtn = $('toast-action');
+      if (!toast || !actionBtn) { showToast(message); return; }
+      if (toastText) toastText.innerText = message;
+      actionBtn.textContent = actionLabel;
+      actionBtn.style.display = '';
+      actionBtn.onclick = () => {
+        actionBtn.style.display = 'none';
+        actionBtn.onclick = null;
+        toast.classList.remove('show');
+        if (window._toastTimer) clearTimeout(window._toastTimer);
+        onAction();
+      };
+      toast.classList.add('show');
+      if (window._toastTimer) clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => {
+        toast.classList.remove('show');
+        actionBtn.style.display = 'none';
+        actionBtn.onclick = null;
+      }, ms || 6000);
     }
 
     // Official shadcn/ui Custom Select Component (from Ez Writer)
@@ -1125,16 +1333,51 @@
 
     function getParsedKeywords(text) {
       if (!text) return [];
-      return text.split(/[\n,]+/).map(k => k.trim()).filter(Boolean);
+      return text.split(/[\n,;\t]+/).map(k => k.trim()).filter(Boolean);
+    }
+
+    // Keyword Clean (2026-12-16): strip numbering/bullets/quotes,
+    // split comma/semicolon/tab lists into lines, dedupe
+    // case-insensitively keeping the first form and order.
+    function cleanKeywordEntries(text) {
+      const entries = [];
+      String(text || '').split(/\r?\n/).forEach(line => {
+        line.split(/[,;\t]+/).forEach(part => {
+          let kw = part.trim();
+          kw = kw.replace(/^(?:\d+\s*[.)\]:-]\s*|[-\u2022\u00b7*]\s*)/, '');
+          kw = kw.replace(/^["'\u201c\u201d]+|["'\u201c\u201d]+$/g, '').trim();
+          if (kw) entries.push(kw);
+        });
+      });
+      return entries;
+    }
+    function cleanKeywordsText(text) {
+      const seen = new Set();
+      const out = [];
+      cleanKeywordEntries(text).forEach(kw => {
+        const key = kw.toLowerCase();
+        if (!seen.has(key)) { seen.add(key); out.push(kw); }
+      });
+      return out;
+    }
+    function keywordPasteIsMessy(text) {
+      const t = String(text || '');
+      if (/[,;\t]/.test(t)) return true;
+      return t.split(/\r?\n/).some(line =>
+        /^\s*(?:\d+\s*[.)\]:-]\s|[-\u2022\u00b7*]\s)/.test(line));
     }
 
     function updateKeywordCount() {
       const keywordInput = $('keyword');
       const kwCountBadge = $('kwCountBadge');
       if (!keywordInput || !kwCountBadge) return;
-      const count = getParsedKeywords(keywordInput.value).length;
-      kwCountBadge.textContent = `${count} ${count === 1 ? 'Keyword' : 'Keywords'}`;
-      kwCountBadge.classList.toggle('has-keywords', count > 0);
+      const entries = cleanKeywordEntries(keywordInput.value);
+      const unique = cleanKeywordsText(keywordInput.value).length;
+      const duplicates = entries.length - unique;
+      kwCountBadge.textContent = `${unique} ${unique === 1 ? 'Keyword' : 'Keywords'}`
+        + (duplicates > 0 ? ` · ${duplicates} duplicate` : '');
+      kwCountBadge.classList.toggle('has-keywords', unique > 0);
+      kwCountBadge.classList.toggle('badge-warn', duplicates > 0);
     }
 
     function updateLocationKpi() {
@@ -1167,7 +1410,18 @@
         verifyGate: $('verifyGate') ? $('verifyGate').checked : true,
         verifyGateOverride: $('verifyGateOverride') ? $('verifyGateOverride').checked : false,
         postDataReuse: $('postDataReuse') ? $('postDataReuse').checked : true,
+        postDataSite: ($('postDataSite') || {}).value || 'sweeppick',
+        postDataType: ($('postDataType') || {}).value || 'roundup',
+        postDataKeyword: ($('postDataKeyword') || {}).value || '',
+        postDataAsins: ($('postDataAsins') || {}).value || '',
+        postVerifyAsins: ($('postVerifyAsins') || {}).value || '',
+        postDataTarget: Math.max(0, Math.min(50,
+          parseInt(($('postDataTarget') || {}).value) || 0)),
+        postDataAutoUpload: $('postDataAutoUpload')
+          ? $('postDataAutoUpload').checked : false,
         negativeKeywords: $('negativeKeywords').value.trim(),
+        manualKeyword: ($('manualKeyword') || {}).value || '',
+        manualAsins: ($('manualAsins') || {}).value || '',
         inputJobs: inputJobs,
         channels: currentChannels,
         autoCollectMaxKeywords: parseInt(($('autoCollectMaxKeywords') || {}).value) || 25,
@@ -1323,6 +1577,203 @@
       }
     }
 
+
+    // ---- Tabs shortcuts helpers (2026-12-16) ----
+    function renderTabDots(state) {
+      const auto = state.autoCollect || {};
+      const uploads = Object.values(state.driveUploads || {})
+        .some(u => u && (u.status === 'uploading' || u.status === 'queued'));
+      const dots = {
+        Scraper: state.isRunning ? 'Scraping…'
+          : (state.isVerifying ? 'Verifying ASINs…' : ''),
+        Inputs: state.isDownloadingInputs
+          ? 'Downloading Video Inputs…' : '',
+        PostData: state.isCollectingPostData
+          ? 'Collecting Post Data…'
+          : (state.isVerifyingPostData ? 'Verifying ASINs…' : ''),
+        AutoCollect: auto.running ? 'Auto Collect running…'
+          : (uploads ? 'Drive upload in progress…' : '')
+      };
+      Object.entries(dots).forEach(([key, label]) => {
+        [`tabDot${key}`, `mobDot${key}`].forEach(id => {
+          const dot = $(id);
+          if (!dot) return;
+          dot.classList.toggle('on', !!label);
+          dot.title = label;
+        });
+      });
+    }
+
+    function resultVerifyCounts(state) {
+      const counts = { ok: 0, failed: 0, unverified: 0, total: 0 };
+      ((state && state.results) || []).forEach(g =>
+        (g.items || []).forEach(it => {
+          counts.total += 1;
+          const st = it.verify && it.verify.status;
+          if (!st) counts.unverified += 1;
+          else if (st === 'ok') counts.ok += 1;
+          else counts.failed += 1;
+        }));
+      return counts;
+    }
+
+    function updateVerifyTools(state, busy) {
+      const wrap = $('verifyTools');
+      if (!wrap) return;
+      const counts = resultVerifyCounts(state);
+      wrap.style.display = counts.total ? 'flex' : 'none';
+      const badge = $('verifySummaryBadge');
+      if (badge) {
+        badge.textContent = `${counts.ok} OK · ${counts.failed} failed`
+          + ` · ${counts.unverified} unverified`;
+        badge.classList.toggle('badge-ok',
+          counts.total > 0 && counts.failed === 0
+          && counts.unverified === 0);
+        badge.classList.toggle('badge-warn', counts.failed > 0);
+      }
+      const reBtn = $('reverifyFailedBtn');
+      if (reBtn) {
+        reBtn.disabled = !counts.failed || !!busy;
+        reBtn.textContent = counts.failed
+          ? `Re-verify failed only (${counts.failed})`
+          : 'Re-verify failed only';
+      }
+      const rmBtn = $('removeFailedBtn');
+      if (rmBtn) {
+        rmBtn.disabled = !counts.failed || !!busy;
+        if (rmBtn.dataset.confirming !== 'true') {
+          rmBtn.textContent = counts.failed
+            ? `Remove failed (${counts.failed})` : 'Remove failed';
+        }
+      }
+    }
+
+    function parseResultPrice(it) {
+      const raw = String((it && it.price) || '').replace(/[^0-9.]/g, '');
+      const n = parseFloat(raw);
+      return isNaN(n) ? null : n;
+    }
+    function sortResultItems(items, sortKey) {
+      const arr = (items || []).slice();
+      const num = v => (typeof v === 'number' && !isNaN(v)) ? v : 0;
+      if (sortKey === 'sales') arr.sort((a, b) => num(b.sales) - num(a.sales));
+      else if (sortKey === 'rating') arr.sort((a, b) => num(b.rating) - num(a.rating));
+      else if (sortKey === 'reviews') arr.sort((a, b) => num(b.reviewCount) - num(a.reviewCount));
+      else if (sortKey === 'price-asc' || sortKey === 'price-desc') {
+        const dir = sortKey === 'price-asc' ? 1 : -1;
+        arr.sort((a, b) => {
+          const pa = parseResultPrice(a);
+          const pb = parseResultPrice(b);
+          if (pa === null && pb === null) return 0;
+          if (pa === null) return 1;
+          if (pb === null) return -1;
+          return dir * (pa - pb);
+        });
+      }
+      return arr;
+    }
+    function resultItemVisible(group, it, state, query) {
+      const st = it.verify && it.verify.status;
+      if (resultsFilter === 'ok' && st !== 'ok') return false;
+      if (resultsFilter === 'failed' && (!st || st === 'ok')) return false;
+      if (resultsFilter === 'unverified' && st) return false;
+      if (resultsFilter === 'duplicate'
+          && !(state.duplicateAsins || {})[it.asin]) return false;
+      if (query) {
+        const hay = `${group.keyword || ''} ${it.asin || ''} ${it.title || ''}`
+          .toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    }
+
+    // Merge ASINs into a Selected Keywords job (item 10): an
+    // existing keyword (case-insensitive) absorbs new ASINs
+    // instead of duplicating the job. Existing ticked state is
+    // preserved; new ASINs tick only until 5 are ticked in total,
+    // so a merge can never silently grow the download past a
+    // Top 5. Returns {job, added, merged}.
+    function mergeInputJob(keyword, asinList, tickAllNew) {
+      const kw = String(keyword || '').trim();
+      const existing = inputJobs.find(
+        j => j.keyword.toLowerCase() === kw.toLowerCase());
+      if (!existing) {
+        const job = { keyword: kw, asins: (asinList || []).map(
+          (a, i) => ({ asin: a, checked: tickAllNew ? true : i < 5 })) };
+        inputJobs.push(job);
+        return { job, added: job.asins.length, merged: false };
+      }
+      const have = new Set(existing.asins.map(a => a.asin));
+      let ticked = existing.asins.filter(a => a.checked).length;
+      let added = 0;
+      (asinList || []).forEach(a => {
+        if (have.has(a)) return;
+        have.add(a);
+        const checked = ticked < 5;
+        if (checked) ticked += 1;
+        existing.asins.push({ asin: a, checked });
+        added += 1;
+      });
+      return { job: existing, added, merged: true };
+    }
+
+    function switchTab(which) {
+      if (window.__showTab) window.__showTab(which);
+    }
+
+    function sendGroupToVideoInputs(grp) {
+      const existing = inputJobs.find(
+        j => j.keyword.toLowerCase()
+          === String(grp.keyword || '').toLowerCase());
+      if (existing) {
+        showToast(`"${grp.keyword}" is already in Selected Keywords.`);
+        switchTab('inputs');
+        return;
+      }
+      const asins = (grp.items || []).map(it => it.asin);
+      if (!asins.length) { showToast('This group has no ASINs.'); return; }
+      mergeInputJob(grp.keyword, asins);
+      renderInputJobs();
+      saveInputJobsSoon();
+      switchTab('inputs');
+      showToast(`Added "${grp.keyword}" to Video Inputs `
+        + `(first ${Math.min(5, asins.length)} ticked).`);
+    }
+
+    function sendGroupToPostData(grp, btn) {
+      const asins = (grp.items || []).map(it => it.asin);
+      if (!asins.length) { showToast('This group has no ASINs.'); return; }
+      const kwBox = $('postDataKeyword');
+      const asinBox = $('postDataAsins');
+      const draftKw = (kwBox.value || '').trim();
+      const draftAsins = (asinBox.value || '').trim();
+      const sameDraft = draftKw === grp.keyword
+        && draftAsins === asins.join('\n');
+      const draftEmpty = !draftKw && !draftAsins;
+      if (!draftEmpty && !sameDraft
+          && btn && btn.dataset.confirming !== 'true') {
+        // Protect a non-empty Post Data draft: first click arms
+        // the button, second click within 3s replaces it.
+        btn.dataset.confirming = 'true';
+        const orig = btn.textContent;
+        btn.textContent = 'Replace draft?';
+        setTimeout(() => {
+          btn.dataset.confirming = 'false';
+          btn.textContent = orig;
+        }, 3000);
+        showToast('Post Data box already has a draft — click '
+          + '"Replace draft?" again to overwrite it.');
+        return;
+      }
+      if (btn) btn.dataset.confirming = 'false';
+      kwBox.value = grp.keyword || '';
+      asinBox.value = asins.join('\n');
+      pdAfterBoxChange();
+      switchTab('postdata');
+      showToast(`Filled Post Data from "${grp.keyword}" `
+        + `(${asins.length} ASINs).`);
+    }
+
     function handleStateUpdate(state) {
       currentScrapeState = state;
       if (!state) return;
@@ -1337,6 +1788,8 @@
 
       const autoRunning = !!(state.autoCollect && state.autoCollect.running);
       const isBusy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning);
+      renderTabDots(state);
+      updateVerifyTools(state, isBusy);
       const vb = $('verifyBtn');
       if (isBusy) {
         setQueueBtn(collectBtn, 'Queue Scrape');
@@ -1432,12 +1885,24 @@
       if (Array.isArray(state.results) && state.results.length > 0) {
         resultsDiv.style.display = "block";
         if (resultsEmpty) resultsEmpty.style.display = "none";
-        resultsDiv.innerHTML = state.results.map((group, gIdx) => `
+        const query = ((($('resultsSearch') || {}).value) || '')
+          .trim().toLowerCase();
+        const sortKey = (($('resultsSort') || {}).value) || 'default';
+        const filtering = !!query || resultsFilter !== 'all';
+        const visibleGroups = state.results.map((group, gIdx) => {
+          const items = sortResultItems(
+            (group.items || []).filter(it =>
+              resultItemVisible(group, it, state, query)), sortKey);
+          return { group, gIdx, items };
+        }).filter(v => v.items.length || !filtering);
+        resultsDiv.innerHTML = visibleGroups.length ? visibleGroups.map(({ group, gIdx, items }) => `
       <div style="margin-bottom: 12px;">
         <div class="result-keyword-header">
           <span class="result-keyword-title">${escapeHtml(group.keyword)}</span>
-          <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-            <span class="kw-count-badge">${group.items.length} ASINs</span>
+          <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end;">
+            <span class="kw-count-badge">${filtering ? `${items.length}/${group.items.length}` : group.items.length} ASINs</span>
+            <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground send-inputs-btn" data-group-index="${gIdx}" title="Add '${escapeHtml(group.keyword)}' to Video Inputs (first 5 ticked)">→ Video Inputs</button>
+            <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground send-postdata-btn" data-group-index="${gIdx}" title="Fill the Post Data Collect box with '${escapeHtml(group.keyword)}' + all its ASINs">→ Post Data</button>
             <button type="button" class="copy-keyword-btn" data-group-index="${gIdx}" title="Copy '${escapeHtml(group.keyword)}' ASINs">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -1453,7 +1918,7 @@
           </div>
         </div>
         ${group.items.length === 0 ? `<div class="empty-group-note">${escapeHtml(group.note || 'No ASINs collected for this keyword.')}</div>` : ''}
-        ${group.items.map(it => {
+        ${items.map(it => {
           const productUrl = (it.link && it.link.startsWith('http'))
             ? it.link
             : (it.link && it.link.startsWith('/')
@@ -1498,7 +1963,8 @@
         `;
         }).join('')}
       </div>
-    `).join('');
+    `).join('')
+          : '<div class="empty-group-note">No ASINs match the search/filter.</div>';
 
         resultsDiv.querySelectorAll('.copy-keyword-btn').forEach(btn => {
           btn.onclick = (e) => {
@@ -1513,24 +1979,375 @@
             }
           };
         });
+        resultsDiv.querySelectorAll('.send-inputs-btn').forEach(btn => {
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            const grp = currentScrapeState.results[
+              parseInt(btn.getAttribute('data-group-index'))];
+            if (grp) sendGroupToVideoInputs(grp);
+          };
+        });
+        resultsDiv.querySelectorAll('.send-postdata-btn').forEach(btn => {
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            const grp = currentScrapeState.results[
+              parseInt(btn.getAttribute('data-group-index'))];
+            if (grp) sendGroupToPostData(grp, btn);
+          };
+        });
       } else {
         resultsDiv.style.display = "none";
         resultsDiv.innerHTML = "";
         if (resultsEmpty) resultsEmpty.style.display = "block";
       }
-
       renderJobQueue(state);
       renderInputs(state);
       renderPostData(state);
     }
 
 
+    // ---- Post Data shortcuts (2026-12-16) ----
+    // Paste-clean mirrors post_data.py extract_asins_clean /
+    // clean_verify_lines (unit-tested there). KEEP IN SYNC.
+    let pdVerifyFilter = 'all';
+    let pdZipFilter = 'all';
+    let pdLastZips = [];
+    let pdLastVerifyRows = [];
+    let pdLastProgressRows = [];
+    let pdSawCollecting = false;
+    let pdCollectArmed = false;
+    let pdArmedStatus = '';
+    let pdCollectStartedAt = null;
+    let pdCollectSnapshot = null;
+    let pdAutoUploadDoneFor = '';
+    const PD_TARGET_PRESETS = { roundup: 9, review: 1, comparison: 2, guide: 0 };
+    const PD_STATUS_LABELS = {
+      ok: 'OK', unavailable: 'Out of stock', mismatch: 'Mismatch',
+      not_found: 'Not found', blocked: 'Blocked'
+    };
+
+    function pdIsAsinToken(t) {
+      if (!/^[A-Z0-9]{10}$/.test(t || '')) return false;
+      if (/^\d{10}$/.test(t) || /^\d{9}[\dX]$/.test(t)) return true;
+      return t.charAt(0) === 'B' && /\d/.test(t);
+    }
+
+    function pdExtractAsins(text) {
+      const upper = String(text || '').toUpperCase();
+      const found = [];
+      let m;
+      const urlRe = /\/(?:DP|GP\/PRODUCT|GP\/AW\/D)\/([A-Z0-9]{10})(?![A-Z0-9])/g;
+      while ((m = urlRe.exec(upper)) !== null) found.push([m.index, m[1]]);
+      const tokRe = /(?<![A-Z0-9])([A-Z0-9]{10})(?![A-Z0-9])/g;
+      while ((m = tokRe.exec(upper)) !== null) {
+        if (pdIsAsinToken(m[1])) found.push([m.index, m[1]]);
+      }
+      found.sort((a, b) => a[0] - b[0]);
+      const out = [];
+      const seen = new Set();
+      found.forEach(([, asin]) => {
+        if (!seen.has(asin)) { seen.add(asin); out.push(asin); }
+      });
+      return out;
+    }
+
+    function pdCleanModelText(line, asins) {
+      let text = String(line || '').replace(/https?:\/\/\S+/g, ' ');
+      text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+      asins.forEach(asin => {
+        text = text.replace(new RegExp(asin, 'gi'), ' ');
+      });
+      text = text.replace(/[*#]/g, ' ').replace(/\s+/g, ' ').trim();
+      text = text.replace(/^(?:\d+\s*[.)]\s*|[-•·]\s*)/, '');
+      text = text.replace(/^[\s\-—–:;,()[\]{}"'`|]+|[\s\-—–:;,()[\]{}"'`|]+$/g, '');
+      if (['asin', 'amazon', 'link', 'url', 'dp'].includes(text.toLowerCase())) return '';
+      return text.slice(0, 200);
+    }
+
+    function pdCleanVerifyLines(text) {
+      const out = [];
+      const seen = new Set();
+      String(text || '').split(/\r?\n/).forEach(raw => {
+        const line = raw.trim();
+        if (!line) return;
+        if (line.includes('|')) {
+          const idx = line.indexOf('|');
+          const expected = line.slice(idx + 1).trim().slice(0, 200);
+          pdExtractAsins(line.slice(0, idx)).forEach((asin, i) => {
+            if (!seen.has(asin)) {
+              seen.add(asin);
+              out.push(i === 0 && expected ? `${asin} | ${expected}` : asin);
+            }
+          });
+          return;
+        }
+        const asins = pdExtractAsins(line);
+        if (!asins.length) return;
+        const model = pdCleanModelText(line, asins);
+        asins.forEach((asin, i) => {
+          if (!seen.has(asin)) {
+            seen.add(asin);
+            out.push(i === 0 && model ? `${asin} | ${model}` : asin);
+          }
+        });
+      });
+      return out;
+    }
+
+    function pdBoxStats(text, isVerify) {
+      let scan = String(text || '');
+      if (isVerify) {
+        scan = scan.split(/\r?\n/).map(l => l.split('|')[0]).join('\n');
+      }
+      const asins = pdExtractAsins(scan);
+      let occurrences = 0;
+      let invalid = 0;
+      scan.split(/[\s,;]+/).forEach(rawTok => {
+        const tok = rawTok.replace(/^[([{"']+|[)\]}"'.]+$/g, '').toUpperCase();
+        if (!tok) return;
+        if (pdIsAsinToken(tok)) occurrences += 1;
+        else if (/^[A-Z0-9-]{6,}$/.test(tok) && /\d/.test(tok)) invalid += 1;
+      });
+      const urlHits = (scan.toUpperCase()
+        .match(/\/(?:DP|GP\/PRODUCT|GP\/AW\/D)\/[A-Z0-9]{10}(?![A-Z0-9])/g) || []).length;
+      occurrences += urlHits;
+      return {
+        asins, count: asins.length,
+        duplicate: Math.max(0, occurrences - asins.length), invalid
+      };
+    }
+
+    function pdSlugify(keyword) {
+      // Mirror of scraper.slugify (60-char cap, 'keyword' fallback).
+      const slug = String(keyword || '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      return slug.slice(0, 60).replace(/^-+|-+$/g, '') || 'keyword';
+    }
+
+    function pdZipFilename() {
+      const site = ($('postDataSite') || {}).value || 'sweeppick';
+      const keyword = (($('postDataKeyword') || {}).value || '').trim();
+      if (!keyword) return '';
+      const now = new Date();
+      const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      return `post-data-${site}-${pdSlugify(keyword)}-${date}.zip`;
+    }
+
+    function pdBadgeText(stats, target) {
+      let text = `${stats.count} ASIN${stats.count === 1 ? '' : 's'}`;
+      if (target > 0) text += ` / ${target}`;
+      if (stats.duplicate) text += ` · ${stats.duplicate} duplicate`;
+      if (stats.invalid) text += ` · ${stats.invalid} invalid`;
+      return text;
+    }
+
+    function pdUpdateCounts() {
+      const collectBox = $('postDataAsins');
+      const collectBadge = $('postDataAsinCount');
+      if (collectBox && collectBadge) {
+        const stats = pdBoxStats(collectBox.value, false);
+        const target = Math.max(0, Math.min(50,
+          parseInt(($('postDataTarget') || {}).value) || 0));
+        collectBadge.textContent = pdBadgeText(stats, target);
+        collectBadge.classList.toggle('badge-ok',
+          target > 0 && stats.count === target && !stats.duplicate && !stats.invalid);
+        collectBadge.classList.toggle('badge-warn',
+          !!(stats.duplicate || stats.invalid
+            || (target > 0 && stats.count > 0 && stats.count !== target)));
+        collectBadge.classList.toggle('has-keywords', stats.count > 0);
+      }
+      const verifyBox = $('postVerifyAsins');
+      const verifyBadge = $('postVerifyCount');
+      if (verifyBox && verifyBadge) {
+        const stats = pdBoxStats(verifyBox.value, true);
+        verifyBadge.textContent = pdBadgeText(stats, 0);
+        verifyBadge.classList.toggle('badge-warn',
+          !!(stats.duplicate || stats.invalid));
+        verifyBadge.classList.toggle('has-keywords', stats.count > 0);
+      }
+      const preview = $('postZipPreview');
+      if (preview) {
+        const filename = pdZipFilename();
+        if (!filename) {
+          preview.textContent = 'Zip: — enter a keyword';
+          preview.style.color = '';
+        } else {
+          const exists = pdLastZips.some(z => z.filename === filename);
+          preview.textContent = exists
+            ? `Zip: ${filename} · ⚠ already exists — collect reuses/overwrites it`
+            : `Zip: ${filename}`;
+          preview.style.color = exists ? '#f59e0b' : '';
+        }
+      }
+    }
+
+    function pdAfterBoxChange() {
+      pdUpdateCounts();
+      saveSettingsSoon();
+    }
+
+    function pdIsBusy(state) {
+      const s = state || currentScrapeState || {};
+      return !!(s.isRunning || s.isVerifying || s.isDownloadingInputs
+        || s.isCollectingPostData || s.isVerifyingPostData
+        || (s.autoCollect && s.autoCollect.running));
+    }
+
+    function pdMergeCollect(asins) {
+      const box = $('postDataAsins');
+      const merged = pdExtractAsins(box.value);
+      const seen = new Set(merged);
+      let added = 0;
+      asins.forEach(a => {
+        if (!seen.has(a)) { seen.add(a); merged.push(a); added += 1; }
+      });
+      box.value = merged.join('\n');
+      return { added, total: merged.length };
+    }
+
+    function pdMergeVerify(lines) {
+      const box = $('postVerifyAsins');
+      const existing = pdCleanVerifyLines(box.value);
+      const seen = new Set(existing.map(l => l.split('|')[0].trim()));
+      let added = 0;
+      lines.forEach(l => {
+        const asin = l.split('|')[0].trim();
+        if (!seen.has(asin)) { seen.add(asin); existing.push(l); added += 1; }
+      });
+      box.value = existing.join('\n');
+      return { added, total: existing.length };
+    }
+
+    async function pdPasteInto(kind) {
+      const box = $(kind === 'verify' ? 'postVerifyAsins' : 'postDataAsins');
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          const clip = await navigator.clipboard.readText();
+          if (clip && clip.trim()) {
+            if (kind === 'verify') {
+              const lines = pdCleanVerifyLines(clip);
+              if (!lines.length) { showToast('No ASIN found in clipboard.'); return; }
+              const r = pdMergeVerify(lines);
+              pdAfterBoxChange();
+              showToast(`Pasted ${r.added} ASINs (total ${r.total}).`);
+            } else {
+              const asins = pdExtractAsins(clip);
+              if (!asins.length) { showToast('No ASIN found in clipboard.'); return; }
+              const r = pdMergeCollect(asins);
+              pdAfterBoxChange();
+              showToast(`Pasted ${r.added} ASINs (total ${r.total}).`);
+            }
+            return;
+          }
+          if (clip !== undefined && !clip.trim()) {
+            showToast('Clipboard is empty!');
+            return;
+          }
+        }
+      } catch (e) { console.warn('Clipboard read error:', e); }
+      if (box) box.focus();
+      showToast('Please press Ctrl+V to paste — messy text is cleaned automatically.');
+    }
+
+    function pdIsMessy(text, isVerify) {
+      const t = String(text || '');
+      if (/https?:\/\//i.test(t)) return true;
+      return t.split(/\r?\n/).some(raw => {
+        const line = raw.trim();
+        if (!line) return false;
+        if (isVerify && line.includes('|')) return false;
+        const asins = pdExtractAsins(line);
+        if (!asins.length) return /[A-Za-z]{3,}/.test(line);
+        const rest = pdCleanModelText(line, asins);
+        return !!rest;
+      });
+    }
+
+    function pdSnapshotCollect(state) {
+      const mtimes = {};
+      (state.postDataZips || []).forEach(z => { mtimes[z.filename] = z.mtime; });
+      pdCollectSnapshot = {
+        mtimes,
+        uploaded: new Set(Object.keys(state.driveUploaded || {})),
+        preview: pdZipFilename()
+      };
+    }
+
+    function pdFormatElapsed(ms) {
+      const sec = Math.max(0, Math.floor(ms / 1000));
+      return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    }
+
+    async function pdOnCollectFinished(state) {
+      const status = state.postDataStatus || 'Post Data collect finished.';
+      showToast(status.length > 140 ? status.slice(0, 140) + '…' : status);
+      const autoUpload = $('postDataAutoUpload')
+        && $('postDataAutoUpload').checked;
+      const snap = pdCollectSnapshot;
+      pdCollectSnapshot = null;
+      if (!autoUpload || !snap) return;
+      const changed = (state.postDataZips || []).filter(z =>
+        !(z.filename in snap.mtimes) || snap.mtimes[z.filename] !== z.mtime);
+      if (!changed.length) return;
+      changed.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+      const zip = changed.find(z => z.filename === snap.preview) || changed[0];
+      const doneKey = `${zip.filename}@${zip.mtime}`;
+      if (pdAutoUploadDoneFor === doneKey) return;
+      pdAutoUploadDoneFor = doneKey;
+      if (snap.uploaded.has('post-data/' + zip.filename)) {
+        showToastAction(
+          `Auto-upload skipped: ${zip.filename} is already on Drive `
+          + '(same filename). Upload manually if this is a new version.',
+          'Upload anyway', () => pdUploadZip(zip.filename), 10000);
+        return;
+      }
+      const up = (state.postDataUploads || {})[zip.filename] || {};
+      if (up.status === 'uploading' || up.status === 'queued'
+          || up.status === 'done') return;
+      pdUploadZip(zip.filename);
+    }
+
+    async function pdUploadZip(filename) {
+      try {
+        const res = await fetch('/api/post-data/upload', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename })
+        });
+        const d = await res.json().catch(() => ({}));
+        showToast(res.ok
+          ? `Auto-uploading ${filename} to '${d.folder}'...`
+          : (d.error || `Could not auto-upload ${filename}.`));
+      } catch (e) {
+        showToast(`Could not auto-upload ${filename}.`);
+      }
+      ensurePolling(); fetchState();
+    }
+
+
     // ---- Post Data tab ----
     function renderPostData(state) {
-      const busy = !!(state.isRunning || state.isVerifying ||
-        state.isDownloadingInputs || state.isCollectingPostData ||
-        state.isVerifyingPostData ||
-        (state.autoCollect && state.autoCollect.running));
+      const busy = pdIsBusy(state);
+      // Collect start/finish transitions (completion toast +
+      // auto-upload). Armed by the Collect click; also catches a
+      // collect already running when the page loads. Old finished
+      // state on page load never toasts.
+      if (state.isCollectingPostData) {
+        if (!pdSawCollecting) {
+          if (!pdCollectSnapshot) pdSnapshotCollect(state);
+          if (!pdCollectStartedAt) pdCollectStartedAt = Date.now();
+        }
+        pdSawCollecting = true;
+      } else if (pdSawCollecting) {
+        pdSawCollecting = false;
+        pdCollectArmed = false;
+        pdOnCollectFinished(state);
+      } else if (pdCollectArmed
+          && /complete|cancelled|STOPPED|error/i.test(state.postDataStatus || '')
+          && (state.postDataStatus || '') !== pdArmedStatus) {
+        // Very fast collect that finished between polls.
+        pdCollectArmed = false;
+        pdOnCollectFinished(state);
+      }
       const btn = $('postDataCollectBtn');
       if (btn) {
         if (busy && !state.isCollectingPostData) setQueueBtn(btn, 'Queue Collect');
@@ -1545,22 +2362,70 @@
       const st = $('postDataStatus');
       if (st) st.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.postDataStatus || 'Pick a site, keyword and ASINs, then collect.')}</span>`;
       const rows = state.postDataProgress || [];
+      pdLastProgressRows = rows;
       const logWrap = $('postDataLogWrap');
       if (logWrap) logWrap.style.display = rows.length ? '' : 'none';
+      const doneCount = rows.filter(r =>
+        r.status === 'done' || r.status === 'reused').length;
+      const failedCount = rows.filter(r =>
+        r.status === 'failed' || r.status === 'blocked').length;
       const logBadge = $('postDataLogCount');
       if (logBadge) logBadge.textContent =
-        `${rows.filter(r => r.status === 'done').length}/${rows.length} ASINs done`;
+        `${doneCount}/${rows.length} done`
+        + (failedCount ? ` · ${failedCount} failed` : '');
+      const elapsedBadge = $('postDataLogElapsed');
+      if (elapsedBadge) {
+        if (state.isCollectingPostData && pdCollectStartedAt) {
+          elapsedBadge.style.display = '';
+          elapsedBadge.textContent =
+            pdFormatElapsed(Date.now() - pdCollectStartedAt);
+        } else if (!state.isCollectingPostData && pdCollectStartedAt
+            && rows.length) {
+          elapsedBadge.style.display = '';
+          elapsedBadge.textContent =
+            pdFormatElapsed(Date.now() - pdCollectStartedAt) + ' total';
+          pdCollectStartedAt = null;
+        } else if (!rows.length) {
+          elapsedBadge.style.display = 'none';
+        }
+      }
+      const logClearBtn = $('postLogClearBtn');
+      if (logClearBtn) logClearBtn.disabled = !!state.isCollectingPostData;
       const prog = $('postDataProgress');
       if (prog) prog.innerHTML = rows.map(r =>
-        `<div class="inputs-progress-row"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`).join('');
+        `<div class="inputs-progress-row${r.status === 'running' ? ' pd-current' : ''}"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`).join('');
       const zips = state.postDataZips || [];
+      pdLastZips = zips;
       const zipsWrap = $('postDataZipsWrap');
       if (zipsWrap) zipsWrap.style.display = zips.length ? '' : 'none';
+      const zipSearch = ((($('postZipsSearch') || {}).value) || '')
+        .trim().toLowerCase();
+      const zipUploaded = z => {
+        const up = (state.postDataUploads || {})[z.filename] || {};
+        const reg = (state.driveUploaded || {})['post-data/' + z.filename];
+        return up.status === 'done' || !!reg;
+      };
+      const shownZips = zips.filter(z => {
+        if (zipSearch && !z.filename.toLowerCase().includes(zipSearch)) return false;
+        if (pdZipFilter === 'uploaded' && !zipUploaded(z)) return false;
+        if (pdZipFilter === 'not-uploaded' && zipUploaded(z)) return false;
+        return true;
+      });
       const zipsBadge = $('postDataZipsCount');
-      if (zipsBadge) zipsBadge.textContent = `${zips.length} Files`;
+      if (zipsBadge) zipsBadge.textContent = shownZips.length === zips.length
+        ? `${zips.length} Files` : `${shownZips.length}/${zips.length} Files`;
+      const zipsSize = $('postDataZipsSize');
+      if (zipsSize) zipsSize.textContent =
+        `${formatMB(zips.reduce((n, z) => n + (z.size || 0), 0))} MB`;
+      const anyUploading = Object.values(state.postDataUploads || {})
+        .some(u => u && (u.status === 'uploading' || u.status === 'queued'));
+      const zipsClearBtn = $('postZipsClearBtn');
+      if (zipsClearBtn) {
+        zipsClearBtn.disabled = !!state.isCollectingPostData || anyUploading;
+      }
       const zipsEl = $('postDataZips');
       if (zipsEl) {
-        zipsEl.innerHTML = zips.map(z => {
+        zipsEl.innerHTML = shownZips.length ? shownZips.map(z => {
           const up = (state.postDataUploads || {})[z.filename] || {};
           const reg = (state.driveUploaded || {})['post-data/' + z.filename];
           let driveSlot = '';
@@ -1569,10 +2434,11 @@
           } else if (up.status === 'uploading') {
             driveSlot = `<span class="drive-upload-progress">Uploading…</span>`;
           } else {
-            driveSlot = `<button type="button" class="remove-keyword-btn post-upload-btn" data-filename="${escapeHtml(z.filename)}" title="Upload to Drive folder ${escapeHtml(z.drive_folder || '')}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"></path><path d="M12 12v9"></path><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg></button>`;
+            driveSlot = `<span class="verify-badge" title="Not uploaded to Drive yet">Not on Drive</span><button type="button" class="remove-keyword-btn post-upload-btn" data-filename="${escapeHtml(z.filename)}" title="Upload to Drive folder ${escapeHtml(z.drive_folder || '')}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"></path><path d="M12 12v9"></path><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg></button>`;
           }
-          return `<div class="inputs-zip-row"><span class="min-w-0 truncate"><strong>${escapeHtml(z.filename)}</strong> — ${formatMB(z.size)} MB</span><span class="inputs-zip-actions">${driveSlot}<a class="copy-keyword-btn zip-download-btn" href="/api/post-data/download/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn post-delete-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
-        }).join('');
+          return `<div class="inputs-zip-row"><span class="min-w-0 truncate"><strong>${escapeHtml(z.filename)}</strong> — ${formatMB(z.size)} MB</span><span class="inputs-zip-actions">${driveSlot}<button type="button" class="copy-keyword-btn post-copy-name-btn" data-filename="${escapeHtml(z.filename)}" title="Copy filename"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button><a class="copy-keyword-btn zip-download-btn" href="/api/post-data/download/${encodeURIComponent(z.filename)}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn post-delete-btn" data-filename="${escapeHtml(z.filename)}" title="Delete ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
+        }).join('')
+          : '<div class="text-[11px] text-muted-foreground px-1 py-2">No zips match the search/filter.</div>';
         zipsEl.querySelectorAll('.post-upload-btn').forEach(b => {
           b.onclick = async () => {
             b.disabled = true; b.innerHTML = SPINNER_SVG;
@@ -1585,6 +2451,13 @@
             showToast(res.ok ? `Uploading ${filename} to '${d.folder}'...`
                              : (d.error || `Could not start upload for ${filename}.`));
             ensurePolling(); fetchState();
+          };
+        });
+        zipsEl.querySelectorAll('.post-copy-name-btn').forEach(b => {
+          b.onclick = () => {
+            copyTextToClipboard(b.getAttribute('data-filename'),
+              'Filename copied!');
+            flashCopiedBtn(b);
           };
         });
         zipsEl.querySelectorAll('.post-delete-btn').forEach(b => {
@@ -1600,6 +2473,7 @@
           };
         });
       }
+      pdUpdateCounts();
 
       // Verify-only panel
       const vBusy = busy || !!state.isVerifyingPostData;
@@ -1617,11 +2491,29 @@
       const vSt = $('postVerifyStatus');
       if (vSt) vSt.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(state.postDataVerifyStatus || 'Paste ASINs, then verify before collecting.')}</span>`;
       const vRows = state.postDataVerifyResults || [];
+      pdLastVerifyRows = vRows;
       const vWrap = $('postVerifyResultsWrap');
       if (vWrap) vWrap.style.display = vRows.length ? '' : 'none';
+      const summary = $('postVerifySummary');
+      if (summary && vRows.length) {
+        const counts = {};
+        vRows.forEach(r => { counts[r.status] = (counts[r.status] || 0) + 1; });
+        summary.textContent = Object.keys(PD_STATUS_LABELS)
+          .filter(s => counts[s])
+          .map(s => `${counts[s]} ${PD_STATUS_LABELS[s]}`).join(' · ')
+          || `${vRows.length} results`;
+        summary.classList.toggle('badge-ok',
+          vRows.every(r => r.status === 'ok'));
+        summary.classList.toggle('badge-warn',
+          vRows.some(r => r.status !== 'ok'));
+      }
+      const shownRows = vRows.filter(r =>
+        pdVerifyFilter === 'all'
+        || (pdVerifyFilter === 'ok' && r.status === 'ok')
+        || (pdVerifyFilter === 'failed' && r.status !== 'ok'));
       const vBody = $('postVerifyResults');
       if (vBody) {
-        vBody.innerHTML = vRows.map(r => {
+        vBody.innerHTML = shownRows.length ? shownRows.map(r => {
           const warns = (r.warnings || []).map(w =>
             `<div class="text-[11px]" style="color:#f59e0b;">⚠ ${escapeHtml(w)}</div>`).join('');
           const reason = r.reason && r.status !== 'ok'
@@ -1629,15 +2521,17 @@
           const expected = r.expected
             ? `<div class="text-[11px] text-muted-foreground">expected: ${escapeHtml(r.expected)}</div>` : '';
           return `<tr class="border-b border-border align-top">
-            <td class="px-3 py-2 font-mono font-semibold">${escapeHtml(r.asin)}${expected}</td>
+            <td class="px-3 py-2 font-mono font-semibold"><a href="https://www.amazon.com/dp/${encodeURIComponent(r.asin)}" target="_blank" rel="noopener" title="Open dp page in a new tab">${escapeHtml(r.asin)}</a>${expected}</td>
             <td class="px-3 py-2">${escapeHtml(r.title || '—')}${warns}${reason}</td>
             <td class="px-3 py-2">${escapeHtml(r.stock || '—')}</td>
             <td class="px-3 py-2">${escapeHtml(r.price || '—')}</td>
             <td class="px-3 py-2"><span class="verify-badge verify-${escapeHtml(r.status)}">${VERIFY_LABELS[r.status] || escapeHtml(r.status)}</span></td>
           </tr>`;
-        }).join('');
+        }).join('')
+          : '<tr><td class="px-3 py-2 text-muted-foreground" colspan="5">No results match this filter.</td></tr>';
       }
       const okAsins = vRows.filter(r => r.status === 'ok').map(r => r.asin);
+      const failedRows = vRows.filter(r => r.status !== 'ok');
       const useBtn = $('postVerifyUseBtn');
       if (useBtn) {
         useBtn.disabled = !okAsins.length;
@@ -1645,8 +2539,23 @@
           ? `Use verified ASINs (${okAsins.length} OK)` : 'Use verified ASINs';
         useBtn.onclick = () => {
           $('postDataAsins').value = okAsins.join('\n');
+          pdAfterBoxChange();
           showToast(`${okAsins.length} verified ASINs copied to the Collect box.`);
         };
+      }
+      const reverifyBtn = $('postVerifyReverifyBtn');
+      if (reverifyBtn) {
+        reverifyBtn.disabled = !failedRows.length || vBusy;
+        reverifyBtn.textContent = failedRows.length
+          ? `Re-verify failed only (${failedRows.length})`
+          : 'Re-verify failed only';
+      }
+      const removeFailedBtn = $('postVerifyRemoveFailedBtn');
+      if (removeFailedBtn) {
+        removeFailedBtn.disabled = !failedRows.length || vBusy;
+        removeFailedBtn.textContent = failedRows.length
+          ? `Remove failed from box (${failedRows.length})`
+          : 'Remove failed from box';
       }
     }
 
@@ -1699,7 +2608,53 @@
       }
     }
 
+    function inputsLogRowFailed(r) {
+      return r.status === 'failed'
+        || /block|human-verification/i.test(r.note || '');
+    }
+    function inputsLogRowIncomplete(r) {
+      return r.status !== 'done' && r.status !== 'running';
+    }
+    function updateDownloadSummary() {
+      const el = $('inputsDownloadSummary');
+      if (!el) return;
+      const activeJobs = inputJobs.filter(
+        j => j.asins.some(a => a.checked));
+      const selected = inputJobs.reduce(
+        (n, j) => n + j.asins.filter(a => a.checked).length, 0);
+      const gate = $('verifyGate') && $('verifyGate').checked;
+      const override = $('verifyGateOverride')
+        && $('verifyGateOverride').checked;
+      const under = inputJobs.filter(
+        j => j.asins.filter(a => a.checked).length < 5).length;
+      el.textContent = `${activeJobs.length} keyword${activeJobs.length === 1 ? '' : 's'}`
+        + ` · ${selected} ASIN${selected === 1 ? '' : 's'} selected`
+        + ` · gate ${gate ? 'ON' : 'OFF'}`
+        + (gate && override ? ' (+override)' : '')
+        + (under ? ` · ⚠ ${under} job${under === 1 ? '' : 's'} under 5 selected` : '');
+      el.style.color = under ? '#f59e0b' : '';
+    }
+
     function renderInputs(state) {
+      // Download elapsed + completion toast (transition only —
+      // old finished state on page load never toasts).
+      if (state.isDownloadingInputs) {
+        if (!inputsSawDownloading) {
+          inputsDownloadStartedAt = Date.now();
+          inputsDownloadElapsedFinal = null;
+        }
+        inputsSawDownloading = true;
+      } else if (inputsSawDownloading) {
+        inputsSawDownloading = false;
+        if (inputsDownloadStartedAt) {
+          inputsDownloadElapsedFinal =
+            Date.now() - inputsDownloadStartedAt;
+          inputsDownloadStartedAt = null;
+        }
+        const msg = state.status || 'Video Inputs download finished.';
+        showToast(msg.length > 140 ? msg.slice(0, 140) + '…' : msg);
+      }
+      updateDownloadSummary();
       const autoRunning = !!(state.autoCollect && state.autoCollect.running);
       const busy = !!(state.isRunning || state.isVerifying || state.isDownloadingInputs || autoRunning);
       const dlBtn = $('inputsDownloadBtn');
@@ -1738,34 +2693,64 @@
       const prog = $('inputsProgress');
       if (prog) {
         const rows = state.inputsProgress || [];
+        lastInputsProgressRows = rows;
         const logWrap = $('inputsLogWrap');
         if (logWrap) logWrap.style.display = rows.length ? '' : 'none';
         const logBadge = $('inputsLogCount');
         if (logBadge) {
           const kwCount = new Set(rows.map(r => r.keyword)).size;
           const doneCount = rows.filter(r => r.status === 'done').length;
-          logBadge.textContent = `${kwCount} Keywords · ${doneCount}/${rows.length} ASINs done`;
+          const failedCount = rows.filter(inputsLogRowFailed).length;
+          logBadge.textContent = `${kwCount} Keywords · ${doneCount}/${rows.length} ASINs done`
+            + (failedCount ? ` · ${failedCount} failed` : '');
         }
+        const elapsedBadge = $('inputsLogElapsed');
+        if (elapsedBadge) {
+          if (state.isDownloadingInputs && inputsDownloadStartedAt) {
+            elapsedBadge.style.display = '';
+            elapsedBadge.textContent =
+              pdFormatElapsed(Date.now() - inputsDownloadStartedAt);
+          } else if (inputsDownloadElapsedFinal !== null && rows.length) {
+            elapsedBadge.style.display = '';
+            elapsedBadge.textContent =
+              pdFormatElapsed(inputsDownloadElapsedFinal) + ' total';
+          } else {
+            elapsedBadge.style.display = 'none';
+          }
+        }
+        const logClearBtn = $('inputsLogClearBtn');
+        if (logClearBtn) {
+          logClearBtn.disabled = !!state.isDownloadingInputs || autoRunning;
+        }
+        const shownRows = rows.filter(r =>
+          inputsLogFilter === 'all'
+          || (inputsLogFilter === 'failed' && inputsLogRowFailed(r))
+          || (inputsLogFilter === 'incomplete'
+              && inputsLogRowIncomplete(r)));
         const logBox = $('inputsLogBox');
         const stickBottom = logBox &&
           (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40);
         const prevScroll = logBox ? logBox.scrollTop : 0;
         if (!rows.length) {
           prog.innerHTML = '';
+        } else if (!shownRows.length) {
+          prog.innerHTML = '<div class="text-[11px] text-muted-foreground px-1 py-2">No log rows match this filter.</div>';
         } else {
           const groups = {};
-          rows.forEach(r => { (groups[r.keyword] = groups[r.keyword] || []).push(r); });
+          shownRows.forEach(r => { (groups[r.keyword] = groups[r.keyword] || []).push(r); });
+          const allByKw = {};
+          rows.forEach(r => { (allByKw[r.keyword] = allByKw[r.keyword] || []).push(r); });
           const mark = ok => ok ? '✓' : '—';
           prog.innerHTML =
             Object.entries(groups).map(([kw, rs]) => `
             <div style="margin-bottom: 10px;">
               <div class="result-keyword-header">
                 <span class="result-keyword-title">${escapeHtml(kw)}</span>
-                <span style="font-size: 10px; color: hsl(var(--muted-foreground));">${rs.filter(r => r.status === 'done').length}/${rs.length} done</span>
+                <span style="font-size: 10px; color: hsl(var(--muted-foreground));">${(allByKw[kw] || []).filter(r => r.status === 'done').length}/${(allByKw[kw] || []).length} done</span>
               </div>
               ${rs.map(r => {
                 const st2 = r.steps || {};
-                return `<div class="inputs-progress-row"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
+                return `<div class="inputs-progress-row${r.status === 'running' ? ' pd-current' : ''}"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
               }).join('')}
             </div>`).join('');
         }
@@ -1774,14 +2759,33 @@
       renderDrive(state);
       renderAutoCollect(state);
       const zips = $('inputsZips');
+      const allZips = state.inputsZips || [];
       const zipsWrap = $('inputsZipsWrap');
-      if (zipsWrap) zipsWrap.style.display =
-        (state.inputsZips || []).length ? '' : 'none';
+      if (zipsWrap) zipsWrap.style.display = allZips.length ? '' : 'none';
+      const zipQuery = ((($('inputsZipsSearch') || {}).value) || '')
+        .trim().toLowerCase();
+      const zipIncomplete = z =>
+        ['partial', 'stopped', 'blocked'].includes(z.outcome);
+      const shownZips = allZips.filter(z => {
+        const badge = driveBadgeState(z, state);
+        if (inputsZipFilter === 'uploaded' && badge !== 'done') return false;
+        if (inputsZipFilter === 'not-uploaded' && badge === 'done') return false;
+        if (inputsZipFilter === 'incomplete' && !zipIncomplete(z)) return false;
+        if (zipQuery) {
+          const hay = `${z.filename || ''} ${z.keyword || ''} ${z.channel || ''}`
+            .toLowerCase();
+          if (!hay.includes(zipQuery)) return false;
+        }
+        return true;
+      });
       const zipsBadge = $('inputsZipsCount');
-      if (zipsBadge) zipsBadge.textContent =
-        `${(state.inputsZips || []).length} Files`;
+      if (zipsBadge) zipsBadge.textContent = shownZips.length === allZips.length
+        ? `${allZips.length} Files` : `${shownZips.length}/${allZips.length} Files`;
+      const zipsSize = $('inputsZipsSize');
+      if (zipsSize) zipsSize.textContent =
+        `${formatMB(allZips.reduce((n, z) => n + (z.size || 0), 0))} MB`;
       if (zips) {
-        zips.innerHTML = (state.inputsZips || []).map(z => {
+        zips.innerHTML = shownZips.length ? shownZips.map(z => {
           const zkey = z.relpath || z.filename;
           const up = (state.driveUploads || {})[zkey];
           const doneUp = (state.driveUploaded || {})[zkey]
@@ -1807,12 +2811,20 @@
           } else {
             driveSlot = uploadBtn('Upload to Google Drive');
           }
-          const incomplete = ['partial', 'stopped', 'blocked'].includes(z.outcome)
+          const incomplete = zipIncomplete(z)
             ? `<span class="verify-badge verify-unavailable" title="This zip is incomplete (${escapeHtml(z.outcome)}) — it is not auto-uploaded">Incomplete</span>` : '';
           const chanBadge = (z.relpath && z.relpath.includes('/'))
             ? `<span class="verify-badge" title="Auto Collect channel">${escapeHtml(z.channel || '')}</span>` : '';
-          return `<div class="inputs-zip-row"><span class="min-w-0 truncate"><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions">${chanBadge}${incomplete}${driveSlot}<a class="copy-keyword-btn zip-download-btn" href="/api/download-zip/${zkey.split('/').map(encodeURIComponent).join('/')}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-relpath="${escapeHtml(zkey)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
-        }).join('');
+          return `<div class="inputs-zip-row"><span class="min-w-0 truncate"><strong>${escapeHtml(z.filename)}</strong> — ${escapeHtml(z.keyword)} (${z.products} products)</span><span class="inputs-zip-actions">${chanBadge}${incomplete}${driveSlot}<button type="button" class="copy-keyword-btn inputs-copy-name-btn" data-filename="${escapeHtml(z.filename)}" title="Copy filename"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button><a class="copy-keyword-btn zip-download-btn" href="/api/download-zip/${zkey.split('/').map(encodeURIComponent).join('/')}" title="Download ${escapeHtml(z.filename)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a><button type="button" class="remove-keyword-btn remove-zip-btn" data-relpath="${escapeHtml(zkey)}" title="Delete ${escapeHtml(z.filename)} and its folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button></span></div>`;
+        }).join('')
+          : '<div class="text-[11px] text-muted-foreground px-1 py-2">No zips match the search/filter.</div>';
+        zips.querySelectorAll('.inputs-copy-name-btn').forEach(btn => {
+          btn.onclick = () => {
+            copyTextToClipboard(btn.getAttribute('data-filename'),
+              'Filename copied!');
+            flashCopiedBtn(btn);
+          };
+        });
         zips.querySelectorAll('.cancel-upload-btn').forEach(btn => {
           btn.onclick = async () => {
             btn.disabled = true;
@@ -1875,7 +2887,6 @@
         });
       }
     }
-
     function renderDrive(state) {
       const box = $('driveProjects');
       if (!box) return;
@@ -1927,6 +2938,25 @@
           };
         });
       }
+      const uploadCounts = { uploading: 0, queued: 0, failed: 0 };
+      Object.values(state.driveUploads || {}).forEach(u => {
+        if (u && uploadCounts[u.status] !== undefined) {
+          uploadCounts[u.status] += 1;
+        }
+      });
+      const upSummary = $('driveUploadSummary');
+      if (upSummary) {
+        upSummary.textContent = `Uploads: ${uploadCounts.uploading} uploading`
+          + ` · ${uploadCounts.queued} queued · ${uploadCounts.failed} failed`;
+        upSummary.classList.toggle('badge-warn', uploadCounts.failed > 0);
+      }
+      const retryBtn = $('driveRetryFailedBtn');
+      if (retryBtn) retryBtn.disabled = !uploadCounts.failed || driveBulkBusy;
+      const cancelAllBtn = $('driveCancelAllBtn');
+      if (cancelAllBtn) {
+        cancelAllBtn.disabled = !(uploadCounts.uploading
+          || uploadCounts.queued) || driveBulkBusy;
+      }
       const allBtn = $('driveUploadAllBtn');
       if (allBtn) allBtn.disabled = !projects.some(p => p.connected);
       const dStatus = $('driveStatus');
@@ -1947,11 +2977,48 @@
         const pendingBadge = `<span class="kw-count-badge">${ch.queuePending || 0} queued</span>`;
         const lastRun = ch.lastRun
           ? `<div class="label-sub font-mono" style="margin-top:2px;">Last run (${escapeHtml(ch.lastRunDate)}): ${escapeHtml(ch.lastRun)}</div>` : '';
+        const testRes = channelTestResults[ch.id];
+        const testLine = testRes
+          ? `<div class="label-sub" style="margin-top:2px;color:${testRes.ok ? '#10b981' : '#f59e0b'};">${testRes.ok
+              ? `✓ Tested ${escapeHtml(testRes.checkedAt || '')} — queue ${testRes.queueFiles} file(s), zips ${testRes.zipFiles} (${escapeHtml(testRes.project || '')})`
+              : `✕ Test failed: ${escapeHtml(testRes.error || 'unknown error')}`}</div>`
+          : '';
         const local = channelTogglePending
           ? currentChannels.find(c => c.id === ch.id) : null;
         const effEnabled = local ? !!local.enabled : ch.enabled;
-        return `<div class="drive-project-row"><span class="min-w-0 flex-1"><label class="toggle-row" title="Include this channel in Auto Collect runs"><input type="checkbox" class="shadcn-checkbox auto-channel-toggle" data-channel="${escapeHtml(ch.id)}" ${effEnabled ? 'checked' : ''} ${busy ? 'disabled' : ''}><span><strong>${escapeHtml(ch.name)}</strong></span></label><div class="label-sub" style="margin-top:2px;">${escapeHtml(ch.accountLabel || '')} · queue "${escapeHtml(ch.queueFolder)}" → zips "${escapeHtml(ch.zipFolder)}"</div>${lastRun}</span><span class="inputs-zip-actions" style="flex-wrap:nowrap;">${pendingBadge}${connBadge}</span></div>`;
+        return `<div class="drive-project-row"><span class="min-w-0 flex-1"><label class="toggle-row" title="Include this channel in Auto Collect runs"><input type="checkbox" class="shadcn-checkbox auto-channel-toggle" data-channel="${escapeHtml(ch.id)}" ${effEnabled ? 'checked' : ''} ${busy ? 'disabled' : ''}><span><strong>${escapeHtml(ch.name)}</strong></span></label><div class="label-sub" style="margin-top:2px;">${escapeHtml(ch.accountLabel || '')} · queue "${escapeHtml(ch.queueFolder)}" → zips "${escapeHtml(ch.zipFolder)}"</div>${lastRun}${testLine}</span><span class="inputs-zip-actions" style="flex-wrap:nowrap;">${pendingBadge}${connBadge}<button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify channel-test-btn" data-channel="${escapeHtml(ch.id)}" ${auto.running ? 'disabled' : ''} title="Read-only Drive test: queue + zip folder listing (no Amazon, no writes)">Test connection</button></span></div>`;
       }).join('');
+      box.querySelectorAll('.channel-test-btn').forEach(btn => {
+        btn.onclick = async () => {
+          const channelId = btn.getAttribute('data-channel');
+          btn.disabled = true;
+          setBtnState(btn, true, 'Testing...');
+          try {
+            const res = await fetch('/api/auto-collect/test-connection', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ channel: channelId })
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              channelTestResults[channelId] = {
+                ok: false, error: d.error || 'Test failed.' };
+              showToast(d.error || 'Drive test failed.');
+            } else {
+              channelTestResults[channelId] = d;
+              showToast(d.ok
+                ? `Drive test OK — queue ${d.queueFiles} file(s), `
+                  + `zip folder ${d.zipFiles} zip(s).`
+                : `Drive test failed: ${d.error || 'unknown error'}`);
+            }
+          } catch (e) {
+            channelTestResults[channelId] = {
+              ok: false, error: 'Could not reach the app server.' };
+            showToast('Drive test failed.');
+          }
+          fetchState();
+        };
+      });
       box.querySelectorAll('.auto-channel-toggle').forEach(cb => {
         cb.onchange = async () => {
           const ch = currentChannels.find(c => c.id === cb.dataset.channel);
@@ -1977,7 +3044,60 @@
       }
       const status = $('autoCollectStatus');
       if (status && !isRefreshingQueues) status.textContent = auto.status || '';
+      renderLastReport(channels);
       renderAutoSchedule(auto, busy);
+    }
+
+    function lastReportText(channels) {
+      const lines = [];
+      (channels || []).forEach(ch => {
+        const sum = ch.lastReportSummary || {};
+        if (!ch.lastRun && !Object.keys(sum).length) return;
+        lines.push(`${ch.name} — last run ${ch.lastRunDate || ''}: `
+          + `${ch.lastRun || ''}`.trim());
+        lines.push(`  total ${sum.total || 0}`
+          + ` · collected ${sum.collected || 0}`
+          + ` · with replacements ${sum['collected-with-replacements'] || 0}`
+          + ` · manual-needed ${sum['manual-needed'] || 0}`
+          + ` · blocked ${sum.blocked || 0}`
+          + ` · not attempted ${sum['not-attempted'] || 0}`);
+      });
+      return lines.join('\n');
+    }
+
+    function renderLastReport(channels) {
+      const box = $('autoLastReport');
+      if (!box) return;
+      const withReport = (channels || []).filter(ch =>
+        ch.lastRun || Object.keys(ch.lastReportSummary || {}).length);
+      const copyBtn = $('autoReportCopyBtn');
+      if (copyBtn) copyBtn.disabled = !withReport.length;
+      if (!withReport.length) {
+        box.innerHTML = '<p class="text-[11px] text-muted-foreground">'
+          + 'No Auto Collect report yet — it appears here after '
+          + 'the first run.</p>';
+        return;
+      }
+      box.innerHTML = withReport.map(ch => {
+        const sum = ch.lastReportSummary || {};
+        const chips = [
+          [`${sum.collected || 0}`, 'collected'],
+          [`${sum['collected-with-replacements'] || 0}`, 'replacements'],
+          [`${sum['manual-needed'] || 0}`, 'manual-needed'],
+          [`${sum.blocked || 0}`, 'blocked'],
+          [`${sum['not-attempted'] || 0}`, 'not attempted'],
+          [`${sum.total || 0}`, 'total']
+        ].map(([n, label]) =>
+          `<span class="kw-count-badge">${n} ${label}</span>`).join(' ');
+        const dl = ch.lastReportFile
+          ? `<a class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-download text-muted-foreground" href="/api/auto-collect/report/${encodeURIComponent(ch.id)}" title="Download the latest collect-report JSON">Download JSON</a>`
+          : '';
+        return `<div class="drive-project-row"><span class="min-w-0 flex-1">`
+          + `<strong>${escapeHtml(ch.name)}</strong> `
+          + `<span class="label-sub" style="display:inline;">${escapeHtml(ch.lastRunDate || '')} · ${escapeHtml(ch.lastRun || '')}</span>`
+          + `<div class="flex flex-wrap gap-1.5" style="margin-top:4px;">${chips}</div></span>`
+          + `<span class="inputs-zip-actions">${dl}</span></div>`;
+      }).join('');
     }
 
     function renderAutoSchedule(auto, busy) {
@@ -2019,6 +3139,20 @@
         default:
           text = 'Nightly schedule is off — use Run Auto Collect Now.';
       }
+      if (sched.next_run && sched.status !== 'running') {
+        const next = new Date(sched.next_run);
+        if (!isNaN(next)) {
+          const diffMs = next - new Date();
+          if (diffMs > 0) {
+            const totalMin = Math.round(diffMs / 60000);
+            const h = Math.floor(totalMin / 60);
+            const m = totalMin % 60;
+            text += ` (in ${h ? h + 'h ' : ''}${m}m)`;
+          } else {
+            text += ' (due now)';
+          }
+        }
+      }
       if (sched.last_run_date) {
         const src = sched.last_run_source === 'catch-up'
           ? 'catch-up' : 'scheduled';
@@ -2033,20 +3167,69 @@
       const wrap = $('inputsJobsWrap');
       if (wrap) wrap.style.display = inputJobs.length ? '' : 'none';
       updateInputJobsBadge();
-      box.innerHTML = inputJobs.map((job, ji) => `
+      updateDownloadSummary();
+      // Duplicate selected ASIN across jobs warning.
+      const dupWarn = $('inputsJobsDupWarn');
+      if (dupWarn) {
+        const byAsin = {};
+        inputJobs.forEach(job => job.asins.forEach(a => {
+          if (!a.checked) return;
+          (byAsin[a.asin] = byAsin[a.asin] || []).push(job.keyword);
+        }));
+        const dups = Object.entries(byAsin)
+          .filter(([, kws]) => kws.length > 1);
+        if (dups.length) {
+          dupWarn.style.display = 'block';
+          dupWarn.innerHTML = '⚠ Duplicate selected ASIN'
+            + (dups.length > 1 ? 's' : '') + ': '
+            + dups.map(([asin, kws]) =>
+              `<strong>${escapeHtml(asin)}</strong> (${escapeHtml(kws.join(', '))})`)
+              .join('; ')
+            + ' — the same ASIN is ticked in more than one keyword.';
+        } else {
+          dupWarn.style.display = 'none';
+          dupWarn.innerHTML = '';
+        }
+      }
+      const jobsBox = $('inputsJobsBox');
+      const prevScroll = jobsBox ? jobsBox.scrollTop : 0;
+      box.innerHTML = inputJobs.map((job, ji) => {
+        const selected = job.asins.filter(a => a.checked).length;
+        return `
         <div class="inputs-job">
           <div class="inputs-job-head">
             <span class="inputs-job-title">${escapeHtml(job.keyword)}</span>
-            <button type="button" class="remove-keyword-btn" data-job="${ji}" title="Remove">✕</button>
+            <span class="flex items-center gap-1.5 flex-wrap justify-end">
+              <span class="kw-count-badge${selected < 5 ? ' badge-warn' : ' badge-ok'}">${selected}/${job.asins.length} selected</span>
+              <button type="button" class="pd-chip job-select-btn" data-job="${ji}" data-mode="first5" title="Tick only the first 5 ASINs">First 5</button>
+              <button type="button" class="pd-chip job-select-btn" data-job="${ji}" data-mode="all" title="Tick every ASIN">All</button>
+              <button type="button" class="pd-chip job-select-btn" data-job="${ji}" data-mode="none" title="Untick every ASIN">None</button>
+              <button type="button" class="remove-keyword-btn" data-job="${ji}" title="Remove">✕</button>
+            </span>
           </div>
           <div class="inputs-asin-row">
             ${job.asins.map((a, ai) => `<label><input type="checkbox" class="shadcn-checkbox" data-job="${ji}" data-asin="${ai}" ${a.checked ? 'checked' : ''}> ${escapeHtml(a.asin)}</label>`).join('')}
           </div>
-        </div>`).join('');
+        </div>`;
+      }).join('');
+      if (jobsBox) jobsBox.scrollTop = prevScroll;
       box.querySelectorAll('input[type=checkbox]').forEach(cb => {
         cb.onchange = () => {
           inputJobs[+cb.dataset.job].asins[+cb.dataset.asin].checked = cb.checked;
-          updateInputJobsBadge();
+          renderInputJobs();
+          saveInputJobsSoon();
+        };
+      });
+      box.querySelectorAll('.job-select-btn').forEach(btn => {
+        btn.onclick = () => {
+          const job = inputJobs[+btn.dataset.job];
+          if (!job) return;
+          const mode = btn.dataset.mode;
+          job.asins.forEach((a, i) => {
+            a.checked = mode === 'all' ? true
+              : mode === 'first5' ? i < 5 : false;
+          });
+          renderInputJobs();
           saveInputJobsSoon();
         };
       });
@@ -2058,7 +3241,6 @@
         };
       });
     }
-
     async function deleteAsin(asin, keyword) {
       await fetch('/api/delete-asin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2113,7 +3295,10 @@
         'negativeKeywords', 'minRating', 'minReviews', 'minSales',
         'minPrice', 'maxPrice', 'driveFolderName', 'driveAutoUpload',
         'drivePrimaryProject', 'verifyGate', 'verifyGateOverride',
-        'postDataReuse',
+        'postDataReuse', 'postDataSite', 'postDataType',
+        'postDataKeyword', 'postDataAsins', 'postVerifyAsins',
+        'postDataTarget', 'postDataAutoUpload',
+        'manualKeyword', 'manualAsins',
         'autoCollectMaxKeywords', 'autoCollectScheduleEnabled',
         'autoCollectScheduleTime'];
       SETTING_FIELD_IDS.forEach(id => {
@@ -2142,11 +3327,20 @@
             if (navigator.clipboard && navigator.clipboard.readText) {
               const clipText = await navigator.clipboard.readText();
               if (clipText && clipText.trim()) {
+                if (keywordPasteIsMessy(clipText)) {
+                  const merged = cleanKeywordsText(
+                    keywordInput.value + '\n' + clipText);
+                  keywordInput.value = merged.join('\n');
+                  updateKeywordCount();
+                  saveSettingsSoon();
+                  showToast(`Pasted + cleaned! Total: ${merged.length} ${merged.length === 1 ? 'keyword' : 'keywords'}`);
+                  return;
+                }
                 if (keywordInput.value.trim()) keywordInput.value = keywordInput.value.trim() + '\n' + clipText.trim();
                 else keywordInput.value = clipText.trim();
                 updateKeywordCount();
                 saveSettingsSoon();
-                showToast(`Pasted! Total: ${getParsedKeywords(keywordInput.value).length} ${getParsedKeywords(keywordInput.value).length === 1 ? 'keyword' : 'keywords'}`);
+                showToast(`Pasted! Total: ${cleanKeywordsText(keywordInput.value).length} keywords`);
                 return;
               } else if (clipText !== undefined && clipText.trim() === '') {
                 showToast("Clipboard is empty!");
@@ -2167,12 +3361,53 @@
       if (clearKwBtn) {
         clearKwBtn.onclick = () => {
           if (!keywordInput || !keywordInput.value.trim()) { showToast("Keywords field is already empty!"); return; }
+          const previous = keywordInput.value;
           keywordInput.value = '';
           updateKeywordCount();
           saveSettingsSoon();
-          showToast("Keywords cleared!");
+          showToastAction("Keywords cleared!", 'Undo', () => {
+            keywordInput.value = previous;
+            updateKeywordCount();
+            saveSettingsSoon();
+          });
           keywordInput.focus();
         };
+      }
+      const cleanKwBtn = $('cleanKwBtn');
+      if (cleanKwBtn) {
+        cleanKwBtn.onclick = () => {
+          if (!keywordInput || !keywordInput.value.trim()) {
+            showToast("No keywords to clean!"); return;
+          }
+          const before = cleanKeywordEntries(keywordInput.value).length;
+          const cleaned = cleanKeywordsText(keywordInput.value);
+          keywordInput.value = cleaned.join('\n');
+          updateKeywordCount();
+          saveSettingsSoon();
+          showToast(`Cleaned: ${cleaned.length} keywords`
+            + (before > cleaned.length
+              ? ` (${before - cleaned.length} duplicate removed)` : ''));
+        };
+      }
+      if (keywordInput) {
+        keywordInput.addEventListener('paste', e => {
+          const clip = (e.clipboardData || window.clipboardData)
+            && (e.clipboardData || window.clipboardData).getData('text');
+          if (!clip || !keywordPasteIsMessy(clip)) return;
+          const cleaned = cleanKeywordsText(clip).join('\n');
+          if (!cleaned) return;
+          e.preventDefault();
+          const start = keywordInput.selectionStart ?? keywordInput.value.length;
+          const end = keywordInput.selectionEnd ?? keywordInput.value.length;
+          const before = keywordInput.value.slice(0, start);
+          const after = keywordInput.value.slice(end);
+          const sepBefore = before && !before.endsWith('\n') ? '\n' : '';
+          const sepAfter = after && !after.startsWith('\n') ? '\n' : '';
+          keywordInput.value = before + sepBefore + cleaned + sepAfter + after;
+          updateKeywordCount();
+          saveSettingsSoon();
+          showToast('Pasted keywords cleaned.');
+        });
       }
 
       collectBtn.onclick = async (e) => {
@@ -2319,6 +3554,87 @@
         };
       }
 
+      // Results search/filter/sort + verify tools (2026-12-16)
+      const resultsSearch = $('resultsSearch');
+      if (resultsSearch) resultsSearch.addEventListener('input', () => {
+        if (currentScrapeState) handleStateUpdate(currentScrapeState);
+      });
+      const resultsSort = $('resultsSort');
+      if (resultsSort) resultsSort.addEventListener('change', () => {
+        if (currentScrapeState) handleStateUpdate(currentScrapeState);
+      });
+      document.querySelectorAll('[data-result-filter]').forEach(chip => {
+        chip.onclick = () => {
+          resultsFilter = chip.getAttribute('data-result-filter');
+          document.querySelectorAll('[data-result-filter]').forEach(c =>
+            c.classList.toggle('active', c === chip));
+          if (currentScrapeState) handleStateUpdate(currentScrapeState);
+        };
+      });
+      const reverifyFailedBtn = $('reverifyFailedBtn');
+      if (reverifyFailedBtn) reverifyFailedBtn.onclick = async () => {
+        const failed = [];
+        ((currentScrapeState && currentScrapeState.results) || [])
+          .forEach(g => (g.items || []).forEach(it => {
+            const st = it.verify && it.verify.status;
+            if (st && st !== 'ok' && !failed.includes(it.asin)) {
+              failed.push(it.asin);
+            }
+          }));
+        if (!failed.length) { showToast('No failed ASINs to re-verify.'); return; }
+        reverifyFailedBtn.disabled = true;
+        try {
+          const res = await fetch('/api/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...cfg(), onlyFailed: true,
+                                   onlyAsins: failed })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.error) {
+            showToast(data.error || 'Could not start re-verify.');
+            return;
+          }
+          showToast(data.queued
+            ? 'Re-verify queued — it starts when the current job finishes.'
+            : `Re-verifying ${failed.length} failed ASINs...`);
+          ensurePolling();
+          fetchState();
+        } catch (err) {
+          showToast('Could not start re-verify.');
+        }
+      };
+      const removeFailedBtn = $('removeFailedBtn');
+      if (removeFailedBtn) {
+        let confirmTimer = null;
+        removeFailedBtn.onclick = async () => {
+          const counts = resultVerifyCounts(currentScrapeState);
+          if (!counts.failed) { showToast('No failed ASINs to remove.'); return; }
+          if (removeFailedBtn.dataset.confirming !== 'true') {
+            removeFailedBtn.dataset.confirming = 'true';
+            removeFailedBtn.textContent =
+              `Sure? Remove ${counts.failed} failed`;
+            confirmTimer = setTimeout(() => {
+              removeFailedBtn.dataset.confirming = 'false';
+              if (currentScrapeState) {
+                updateVerifyTools(currentScrapeState, false);
+              }
+            }, 3000);
+            return;
+          }
+          removeFailedBtn.dataset.confirming = 'false';
+          if (confirmTimer) clearTimeout(confirmTimer);
+          removeFailedBtn.disabled = true;
+          const res = await fetch('/api/delete-failed-asins',
+            { method: 'POST' });
+          const d = await res.json().catch(() => ({}));
+          showToast(res.ok
+            ? `Removed ${d.removed} failed ASINs (${d.total} remaining).`
+            : (d.error || 'Could not remove failed ASINs.'));
+          fetchState();
+        };
+      }
+
       if (resultsDiv) {
         resultsDiv.addEventListener('click', (e) => {
           const removeAsinBtn = e.target.closest('.remove-asin-btn');
@@ -2371,6 +3687,7 @@
           if (mb) mb.classList.toggle('active', k === which);
         });
       }
+      window.__showTab = showTab;
       if (tabScraperBtn) tabScraperBtn.onclick = () => showTab('scraper');
       if (tabInputsBtn) tabInputsBtn.onclick = () => showTab('inputs');
       if (tabAutoCollectBtn) tabAutoCollectBtn.onclick = () => showTab('autocollect');
@@ -2389,10 +3706,11 @@
         const grp = groups[0];
         $('postDataKeyword').value = grp.keyword || '';
         $('postDataAsins').value = (grp.items || []).map(it => it.asin).join('\n');
+        pdAfterBoxChange();
         showToast(`Filled from "${grp.keyword}" (${(grp.items || []).length} ASINs).`);
       };
       const postCollectBtn = $('postDataCollectBtn');
-      if (postCollectBtn) postCollectBtn.onclick = async () => {
+      async function startPostCollect() {
         const payload = {
           site: ($('postDataSite') || {}).value || 'sweeppick',
           post_type: ($('postDataType') || {}).value || 'roundup',
@@ -2402,17 +3720,27 @@
         if (!payload.keyword || !payload.asins) {
           showToast('Enter a keyword and at least one ASIN.'); return;
         }
+        if (postCollectBtn.disabled) return;
         postCollectBtn.disabled = true;
+        pdCollectArmed = true;
+        pdArmedStatus = (currentScrapeState || {}).postDataStatus || '';
+        pdCollectStartedAt = Date.now();
+        if (currentScrapeState) pdSnapshotCollect(currentScrapeState);
         const res = await fetch('/api/post-data/collect', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         const d = await res.json().catch(() => ({}));
-        if (!res.ok) showToast(d.error || 'Could not start Post Data collect.');
-        else showToast(d.queued ? 'Post Data queued — it starts when the current job finishes.'
-                                : `Collecting post data for ${d.total} ASINs...`);
+        if (!res.ok) {
+          pdCollectArmed = false;
+          showToast(d.error || 'Could not start Post Data collect.');
+        } else {
+          showToast(d.queued ? 'Post Data queued — it starts when the current job finishes.'
+                              : `Collecting post data for ${d.total} ASINs...`);
+        }
         ensurePolling(); fetchState();
-      };
+      }
+      if (postCollectBtn) postCollectBtn.onclick = startPostCollect;
       const postStopBtn = $('postDataStopBtn');
       if (postStopBtn) postStopBtn.onclick = async () => {
         postStopBtn.disabled = true;
@@ -2421,11 +3749,11 @@
         ensurePolling(); fetchState();
       };
 
-
       const postVerifyBtn = $('postVerifyBtn');
-      if (postVerifyBtn) postVerifyBtn.onclick = async () => {
+      async function startPostVerify() {
         const asins = (($('postVerifyAsins') || {}).value || '').trim();
         if (!asins) { showToast('Paste at least one ASIN to verify.'); return; }
+        if (postVerifyBtn.disabled) return;
         postVerifyBtn.disabled = true;
         const res = await fetch('/api/post-data/verify', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2436,12 +3764,14 @@
         else showToast(d.queued ? 'Verify queued — it starts when the current job finishes.'
                                 : `Verifying ${d.total} ASINs (no download)...`);
         ensurePolling(); fetchState();
-      };
+      }
+      if (postVerifyBtn) postVerifyBtn.onclick = startPostVerify;
       const postVerifyFromCollectBtn = $('postVerifyFromCollectBtn');
       if (postVerifyFromCollectBtn) postVerifyFromCollectBtn.onclick = () => {
         const v = (($('postDataAsins') || {}).value || '').trim();
         if (!v) { showToast('Collect box is empty — paste ASINs there first.'); return; }
         $('postVerifyAsins').value = v;
+        pdAfterBoxChange();
         showToast('Copied ASINs from the Collect box.');
       };
       const postVerifyStopBtn = $('postVerifyStopBtn');
@@ -2451,6 +3781,342 @@
         showToast('Stopping verify...');
         ensurePolling(); fetchState();
       };
+      const postVerifyTheseBtn = $('postVerifyTheseBtn');
+      if (postVerifyTheseBtn) postVerifyTheseBtn.onclick = () => {
+        const v = (($('postDataAsins') || {}).value || '').trim();
+        if (!v) { showToast('Collect box is empty — paste ASINs there first.'); return; }
+        $('postVerifyAsins').value = pdExtractAsins(v).join('\n') || v;
+        pdAfterBoxChange();
+        const panel = $('postVerifyAsins');
+        if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (pdIsBusy()) {
+          showToast('ASINs copied to Verify — another job is running, start Verify when it finishes.');
+          return;
+        }
+        startPostVerify();
+      };
+
+      // -- Post Data shortcuts: copy/paste/clean/clear, counts,
+      // draft auto-save, target preset, log/zip tools, filters,
+      // Ctrl+Enter, drag-drop (2026-12-16) --
+      function pdClearBoxWithUndo(box, label) {
+        if (!box || !box.value.trim()) {
+          showToast(`${label} is already empty!`);
+          return;
+        }
+        const previous = box.value;
+        box.value = '';
+        pdAfterBoxChange();
+        showToastAction(`${label} cleared!`, 'Undo', () => {
+          box.value = previous;
+          pdAfterBoxChange();
+        });
+        box.focus();
+      }
+      function pdCopyBox(box, label, btn) {
+        const text = box ? box.value.trim() : '';
+        if (!text) { showToast(`No ${label} to copy!`); return; }
+        copyTextToClipboard(text, `Copied ${label}!`);
+        flashCopiedBtn(btn, 'Copied!');
+      }
+      const postKeywordCopyBtn = $('postKeywordCopyBtn');
+      if (postKeywordCopyBtn) postKeywordCopyBtn.onclick = () =>
+        pdCopyBox($('postDataKeyword'), 'keyword', postKeywordCopyBtn);
+      const postKeywordClearBtn = $('postKeywordClearBtn');
+      if (postKeywordClearBtn) postKeywordClearBtn.onclick = () =>
+        pdClearBoxWithUndo($('postDataKeyword'), 'Keyword');
+      const postAsinsCopyBtn = $('postAsinsCopyBtn');
+      if (postAsinsCopyBtn) postAsinsCopyBtn.onclick = () =>
+        pdCopyBox($('postDataAsins'), 'ASINs', postAsinsCopyBtn);
+      const postAsinsPasteBtn = $('postAsinsPasteBtn');
+      if (postAsinsPasteBtn) postAsinsPasteBtn.onclick = () => pdPasteInto('collect');
+      const postAsinsCleanBtn = $('postAsinsCleanBtn');
+      if (postAsinsCleanBtn) postAsinsCleanBtn.onclick = () => {
+        const box = $('postDataAsins');
+        const asins = pdExtractAsins(box.value);
+        if (!asins.length) { showToast('No ASIN found to clean.'); return; }
+        box.value = asins.join('\n');
+        pdAfterBoxChange();
+        showToast(`Cleaned: ${asins.length} ASINs, one per line.`);
+      };
+      const postAsinsClearBtn = $('postAsinsClearBtn');
+      if (postAsinsClearBtn) postAsinsClearBtn.onclick = () =>
+        pdClearBoxWithUndo($('postDataAsins'), 'ASINs');
+      const postClearFormBtn = $('postClearFormBtn');
+      if (postClearFormBtn) postClearFormBtn.onclick = () => {
+        const kwBox = $('postDataKeyword');
+        const asinBox = $('postDataAsins');
+        if (!kwBox.value.trim() && !asinBox.value.trim()) {
+          showToast('Keyword and ASINs are already empty!');
+          return;
+        }
+        const prevKw = kwBox.value;
+        const prevAsins = asinBox.value;
+        kwBox.value = '';
+        asinBox.value = '';
+        pdAfterBoxChange();
+        showToastAction('Keyword + ASINs cleared (site/post type kept).',
+          'Undo', () => {
+            kwBox.value = prevKw;
+            asinBox.value = prevAsins;
+            pdAfterBoxChange();
+          });
+      };
+      const postVerifyCopyBtn = $('postVerifyCopyBtn');
+      if (postVerifyCopyBtn) postVerifyCopyBtn.onclick = () =>
+        pdCopyBox($('postVerifyAsins'), 'verify ASINs', postVerifyCopyBtn);
+      const postVerifyPasteBtn = $('postVerifyPasteBtn');
+      if (postVerifyPasteBtn) postVerifyPasteBtn.onclick = () => pdPasteInto('verify');
+      const postVerifyCleanBtn = $('postVerifyCleanBtn');
+      if (postVerifyCleanBtn) postVerifyCleanBtn.onclick = () => {
+        const box = $('postVerifyAsins');
+        const lines = pdCleanVerifyLines(box.value);
+        if (!lines.length) { showToast('No ASIN found to clean.'); return; }
+        box.value = lines.join('\n');
+        pdAfterBoxChange();
+        showToast(`Cleaned: ${lines.length} ASINs (ASIN | Model form).`);
+      };
+      const postVerifyClearBtn = $('postVerifyClearBtn');
+      if (postVerifyClearBtn) postVerifyClearBtn.onclick = () =>
+        pdClearBoxWithUndo($('postVerifyAsins'), 'Verify ASINs');
+
+      // Live counts + zip preview + draft save on every edit.
+      ['postDataKeyword', 'postDataAsins', 'postVerifyAsins',
+       'postDataTarget'].forEach(id => {
+        const el = $(id);
+        if (el) el.addEventListener('input', () => {
+          pdUpdateCounts();
+          saveSettingsSoon();
+        });
+      });
+      const postSiteSel = $('postDataSite');
+      if (postSiteSel) postSiteSel.addEventListener('change', () => {
+        pdUpdateCounts();
+        saveSettingsSoon();
+      });
+      const postTypeSel = $('postDataType');
+      if (postTypeSel) postTypeSel.addEventListener('change', () => {
+        const target = $('postDataTarget');
+        if (target) target.value = PD_TARGET_PRESETS[postTypeSel.value] ?? 0;
+        pdUpdateCounts();
+        saveSettingsSoon();
+      });
+      const postAutoUploadToggle = $('postDataAutoUpload');
+      if (postAutoUploadToggle) {
+        postAutoUploadToggle.addEventListener('change', saveSettingsSoon);
+      }
+
+      // Auto-clean messy manual pastes (plain ASIN lines and
+      // existing "ASIN | model" lines pass through untouched).
+      function pdAttachPasteClean(box, isVerify) {
+        if (!box) return;
+        box.addEventListener('paste', e => {
+          const clip = (e.clipboardData || window.clipboardData)
+            && (e.clipboardData || window.clipboardData).getData('text');
+          if (!clip || !pdIsMessy(clip, isVerify)) return;
+          const cleaned = isVerify
+            ? pdCleanVerifyLines(clip).join('\n')
+            : pdExtractAsins(clip).join('\n');
+          if (!cleaned) return;
+          e.preventDefault();
+          const start = box.selectionStart ?? box.value.length;
+          const end = box.selectionEnd ?? box.value.length;
+          const before = box.value.slice(0, start);
+          const after = box.value.slice(end);
+          const sepBefore = before && !before.endsWith('\n') ? '\n' : '';
+          const sepAfter = after && !after.startsWith('\n') ? '\n' : '';
+          box.value = before + sepBefore + cleaned + sepAfter + after;
+          pdAfterBoxChange();
+          showToast('Pasted text cleaned to ASINs.');
+        });
+      }
+      pdAttachPasteClean($('postDataAsins'), false);
+      pdAttachPasteClean($('postVerifyAsins'), true);
+
+      // Drag-drop .txt/.csv (or plain text) onto either ASIN box.
+      function pdAttachDrop(box, isVerify) {
+        if (!box) return;
+        ['dragenter', 'dragover'].forEach(evt =>
+          box.addEventListener(evt, e => {
+            e.preventDefault();
+            box.classList.add('pd-drop-active');
+          }));
+        ['dragleave', 'drop'].forEach(evt =>
+          box.addEventListener(evt, () => box.classList.remove('pd-drop-active')));
+        box.addEventListener('drop', async e => {
+          e.preventDefault();
+          let text = '';
+          const files = e.dataTransfer && e.dataTransfer.files;
+          if (files && files.length) {
+            const file = files[0];
+            if (!/\.(txt|csv)$/i.test(file.name)
+                && !/^text\//.test(file.type || '')) {
+              showToast('Drop a .txt or .csv file with ASINs.');
+              return;
+            }
+            text = await file.text();
+          } else if (e.dataTransfer) {
+            text = e.dataTransfer.getData('text') || '';
+          }
+          if (!text.trim()) { showToast('Nothing to drop — no text found.'); return; }
+          if (isVerify) {
+            const lines = pdCleanVerifyLines(text);
+            if (!lines.length) { showToast('No ASIN found in the dropped text.'); return; }
+            const r = pdMergeVerify(lines);
+            pdAfterBoxChange();
+            showToast(`Dropped ${r.added} ASINs (total ${r.total}).`);
+          } else {
+            const asins = pdExtractAsins(text);
+            if (!asins.length) { showToast('No ASIN found in the dropped text.'); return; }
+            const r = pdMergeCollect(asins);
+            pdAfterBoxChange();
+            showToast(`Dropped ${r.added} ASINs (total ${r.total}).`);
+          }
+        });
+      }
+      pdAttachDrop($('postDataAsins'), false);
+      pdAttachDrop($('postVerifyAsins'), true);
+      // Never let a stray drop navigate the page away.
+      document.addEventListener('dragover', e => e.preventDefault());
+      document.addEventListener('drop', e => e.preventDefault());
+
+      // Ctrl+Enter: Collect from collect fields, Verify from the
+      // verify box. Disabled (busy) buttons never fire.
+      [['postDataKeyword', startPostCollect],
+       ['postDataAsins', startPostCollect],
+       ['postVerifyAsins', startPostVerify]].forEach(([id, fn]) => {
+        const el = $(id);
+        if (el) el.addEventListener('keydown', e => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            fn();
+          }
+        });
+      });
+
+      // Collect Log copy/clear.
+      const postLogCopyBtn = $('postLogCopyBtn');
+      if (postLogCopyBtn) postLogCopyBtn.onclick = () => {
+        if (!pdLastProgressRows.length) { showToast('Log is empty.'); return; }
+        const text = pdLastProgressRows.map(r =>
+          `${r.asin} — ${r.status}${r.note ? ' · ' + r.note : ''}`).join('\n');
+        copyTextToClipboard(text, 'Log copied!');
+        flashCopiedBtn(postLogCopyBtn, 'Copied!');
+      };
+      const postLogClearBtn = $('postLogClearBtn');
+      if (postLogClearBtn) postLogClearBtn.onclick = async () => {
+        const res = await fetch('/api/post-data/clear-log', { method: 'POST' });
+        const d = await res.json().catch(() => ({}));
+        showToast(res.ok ? 'Collect log cleared.'
+                         : (d.error || 'Could not clear the log.'));
+        fetchState();
+      };
+
+      // Zip list: search, Drive filter chips, Clear All Downloads
+      // (two-step Sure? confirm, Drive copies kept).
+      const postZipsSearch = $('postZipsSearch');
+      if (postZipsSearch) postZipsSearch.addEventListener('input', () => {
+        if (currentScrapeState) renderPostData(currentScrapeState);
+      });
+      document.querySelectorAll('[data-zip-filter]').forEach(chip => {
+        chip.onclick = () => {
+          pdZipFilter = chip.getAttribute('data-zip-filter');
+          document.querySelectorAll('[data-zip-filter]').forEach(c =>
+            c.classList.toggle('active', c === chip));
+          if (currentScrapeState) renderPostData(currentScrapeState);
+        };
+      });
+      const postZipsClearBtn = $('postZipsClearBtn');
+      if (postZipsClearBtn) {
+        let confirmTimer = null;
+        const origHtml = postZipsClearBtn.innerHTML;
+        postZipsClearBtn.onclick = async () => {
+          if (!pdLastZips.length) { showToast('No post-data zips to clear.'); return; }
+          if (postZipsClearBtn.dataset.confirming === 'true') {
+            postZipsClearBtn.dataset.confirming = 'false';
+            postZipsClearBtn.innerHTML = origHtml;
+            if (confirmTimer) clearTimeout(confirmTimer);
+            postZipsClearBtn.disabled = true;
+            const res = await fetch('/api/post-data/clear-downloads',
+              { method: 'POST' });
+            const d = await res.json().catch(() => ({}));
+            showToast(res.ok
+              ? `Cleared ${d.removed} zip${d.removed === 1 ? '' : 's'} (Drive copies kept).`
+              : (d.error || 'Could not clear downloads.'));
+            fetchState();
+          } else {
+            postZipsClearBtn.dataset.confirming = 'true';
+            postZipsClearBtn.innerHTML = '<span>Sure? Delete all zips</span>';
+            confirmTimer = setTimeout(() => {
+              postZipsClearBtn.dataset.confirming = 'false';
+              postZipsClearBtn.innerHTML = origHtml;
+            }, 3000);
+          }
+        };
+      }
+
+      // Verify results: filter chips, copy tools, re-verify /
+      // remove failed.
+      document.querySelectorAll('[data-verify-filter]').forEach(chip => {
+        chip.onclick = () => {
+          pdVerifyFilter = chip.getAttribute('data-verify-filter');
+          document.querySelectorAll('[data-verify-filter]').forEach(c =>
+            c.classList.toggle('active', c === chip));
+          if (currentScrapeState) renderPostData(currentScrapeState);
+        };
+      });
+      const postVerifyCopyResultsBtn = $('postVerifyCopyResultsBtn');
+      if (postVerifyCopyResultsBtn) postVerifyCopyResultsBtn.onclick = () => {
+        if (!pdLastVerifyRows.length) { showToast('No verify results yet.'); return; }
+        const clean = v => String(v || '').replace(/[\t\r\n]+/g, ' ').trim();
+        const lines = ['ASIN\tTitle\tStock\tPrice (internal)\tVerdict']
+          .concat(pdLastVerifyRows.map(r => [
+            r.asin, clean(r.title), clean(r.stock), clean(r.price),
+            PD_STATUS_LABELS[r.status] || r.status
+          ].join('\t')));
+        copyTextToClipboard(lines.join('\n'),
+          `Copied ${pdLastVerifyRows.length} result rows (TSV).`);
+        flashCopiedBtn(postVerifyCopyResultsBtn, 'Copied!');
+      };
+      const postVerifyCopyOkBtn = $('postVerifyCopyOkBtn');
+      if (postVerifyCopyOkBtn) postVerifyCopyOkBtn.onclick = () => {
+        const ok = pdLastVerifyRows.filter(r => r.status === 'ok')
+          .map(r => r.asin);
+        if (!ok.length) { showToast('No OK ASINs to copy.'); return; }
+        copyTextToClipboard(ok.join('\n'), `Copied ${ok.length} OK ASINs!`);
+        flashCopiedBtn(postVerifyCopyOkBtn, 'Copied!');
+      };
+      const postVerifyCopyFailedBtn = $('postVerifyCopyFailedBtn');
+      if (postVerifyCopyFailedBtn) postVerifyCopyFailedBtn.onclick = () => {
+        const failed = pdLastVerifyRows.filter(r => r.status !== 'ok')
+          .map(r => r.asin);
+        if (!failed.length) { showToast('No failed ASINs to copy.'); return; }
+        copyTextToClipboard(failed.join('\n'),
+          `Copied ${failed.length} failed ASINs!`);
+        flashCopiedBtn(postVerifyCopyFailedBtn, 'Copied!');
+      };
+      const postVerifyReverifyBtn = $('postVerifyReverifyBtn');
+      if (postVerifyReverifyBtn) postVerifyReverifyBtn.onclick = () => {
+        const failed = pdLastVerifyRows.filter(r => r.status !== 'ok');
+        if (!failed.length) { showToast('No failed ASINs to re-verify.'); return; }
+        $('postVerifyAsins').value = failed.map(r =>
+          r.expected ? `${r.asin} | ${r.expected}` : r.asin).join('\n');
+        pdAfterBoxChange();
+        startPostVerify();
+      };
+      const postVerifyRemoveFailedBtn = $('postVerifyRemoveFailedBtn');
+      if (postVerifyRemoveFailedBtn) postVerifyRemoveFailedBtn.onclick = () => {
+        const failed = new Set(pdLastVerifyRows
+          .filter(r => r.status !== 'ok').map(r => r.asin));
+        if (!failed.size) { showToast('No failed ASINs to remove.'); return; }
+        const box = $('postVerifyAsins');
+        const kept = pdCleanVerifyLines(box.value)
+          .filter(l => !failed.has(l.split('|')[0].trim()));
+        box.value = kept.join('\n');
+        pdAfterBoxChange();
+        showToast(`Removed ${failed.size} failed ASINs from the box.`);
+      };
+      pdUpdateCounts();
 
       const addKwBtn = $('inputsAddKeywordBtn');
       if (addKwBtn) addKwBtn.onclick = () => {
@@ -2458,10 +4124,14 @@
         const grp = (currentScrapeState && currentScrapeState.results || [])
           .find(g => g.keyword === kw);
         if (!grp) { showToast('Scrape ASINs first, then pick a keyword.'); return; }
-        if (inputJobs.some(j => j.keyword === kw)) { showToast('Keyword already added.'); return; }
-        inputJobs.push({ keyword: kw, asins: (grp.items || []).map((it, i) => ({ asin: it.asin, checked: i < 5 })) });
+        const r = mergeInputJob(kw, (grp.items || []).map(it => it.asin));
         renderInputJobs();
         saveInputJobsSoon();
+        showToast(r.merged
+          ? (r.added
+              ? `Merged ${r.added} new ASINs into "${r.job.keyword}".`
+              : `"${r.job.keyword}" already selected — no new ASINs.`)
+          : `Added "${kw}" (first ${Math.min(5, r.added)} ticked).`);
       };
       const inputsClearAllBtn = $('inputsClearAllBtn');
       if (inputsClearAllBtn) inputsClearAllBtn.onclick = () => {
@@ -2489,25 +4159,198 @@
         saveInputJobsSoon();
         showToast('All keywords and ASINs selected.');
       };
-      const addManualBtn = $('inputsAddManualBtn');
-      if (addManualBtn) addManualBtn.onclick = () => {
-        const kw = ($('manualKeyword').value || '').trim();
-        const asins = ($('manualAsins').value || '').split(/[\n,\s]+/)
-          .map(a => a.trim().toUpperCase()).filter(a => /^[A-Z0-9]{10}$/.test(a));
-        if (!kw || !asins.length) { showToast('Enter a keyword and at least one valid ASIN.'); return; }
-        const existingJob = inputJobs.find(j => j.keyword.toLowerCase() === kw.toLowerCase());
-        if (existingJob) {
-          const have = new Set(existingJob.asins.map(a => a.asin));
-          asins.filter(a => !have.has(a)).forEach(a =>
-            existingJob.asins.push({ asin: a, checked: true }));
-          showToast(`Merged into existing keyword "${existingJob.keyword}".`);
-        } else {
-          inputJobs.push({ keyword: kw, asins: asins.map(a => ({ asin: a, checked: true })) });
+      // Manual box shortcuts (2026-12-16): same paste-clean /
+      // count / draft behaviour as the Post Data boxes.
+      function manualParseAsins(text) {
+        const fromClean = pdExtractAsins(text);
+        const seen = new Set(fromClean);
+        const out = fromClean.slice();
+        String(text || '').split(/[\n,;\s]+/).forEach(tok => {
+          const asin = tok.trim().toUpperCase()
+            .replace(/^[([{"']+|[)\]}"'.]+$/g, '');
+          if (/^[A-Z0-9]{10}$/.test(asin) && !seen.has(asin)) {
+            seen.add(asin);
+            out.push(asin);
+          }
+        });
+        return out;
+      }
+      function manualUpdateCount() {
+        const box = $('manualAsins');
+        const badge = $('manualAsinCount');
+        if (!box || !badge) return;
+        const stats = pdBoxStats(box.value, false);
+        badge.textContent = pdBadgeText(stats, 0);
+        badge.classList.toggle('badge-warn',
+          !!(stats.duplicate || stats.invalid));
+        badge.classList.toggle('has-keywords', stats.count > 0);
+      }
+      function manualAfterChange() {
+        manualUpdateCount();
+        saveSettingsSoon();
+      }
+      function manualClearWithUndo(box, label) {
+        if (!box || !box.value.trim()) {
+          showToast(`${label} is already empty!`);
+          return;
         }
+        const previous = box.value;
+        box.value = '';
+        manualAfterChange();
+        showToastAction(`${label} cleared!`, 'Undo', () => {
+          box.value = previous;
+          manualAfterChange();
+        });
+        box.focus();
+      }
+      const manualKeywordCopyBtn = $('manualKeywordCopyBtn');
+      if (manualKeywordCopyBtn) manualKeywordCopyBtn.onclick = () =>
+        pdCopyBox($('manualKeyword'), 'keyword', manualKeywordCopyBtn);
+      const manualKeywordClearBtn = $('manualKeywordClearBtn');
+      if (manualKeywordClearBtn) manualKeywordClearBtn.onclick = () =>
+        manualClearWithUndo($('manualKeyword'), 'Keyword');
+      const manualAsinsCopyBtn = $('manualAsinsCopyBtn');
+      if (manualAsinsCopyBtn) manualAsinsCopyBtn.onclick = () =>
+        pdCopyBox($('manualAsins'), 'ASINs', manualAsinsCopyBtn);
+      const manualAsinsPasteBtn = $('manualAsinsPasteBtn');
+      if (manualAsinsPasteBtn) manualAsinsPasteBtn.onclick = async () => {
+        const box = $('manualAsins');
+        try {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            const clip = await navigator.clipboard.readText();
+            if (clip && clip.trim()) {
+              const asins = manualParseAsins(clip);
+              if (!asins.length) {
+                showToast('No ASIN found in clipboard.');
+                return;
+              }
+              const merged = manualParseAsins(box.value);
+              const seen = new Set(merged);
+              let added = 0;
+              asins.forEach(a => {
+                if (!seen.has(a)) { seen.add(a); merged.push(a); added += 1; }
+              });
+              box.value = merged.join('\n');
+              manualAfterChange();
+              showToast(`Pasted ${added} ASINs (total ${merged.length}).`);
+              return;
+            }
+            if (clip !== undefined && !clip.trim()) {
+              showToast('Clipboard is empty!');
+              return;
+            }
+          }
+        } catch (e) { console.warn('Clipboard read error:', e); }
+        if (box) box.focus();
+        showToast('Please press Ctrl+V to paste — messy text is cleaned automatically.');
+      };
+      const manualAsinsCleanBtn = $('manualAsinsCleanBtn');
+      if (manualAsinsCleanBtn) manualAsinsCleanBtn.onclick = () => {
+        const box = $('manualAsins');
+        const asins = manualParseAsins(box.value);
+        if (!asins.length) { showToast('No ASIN found to clean.'); return; }
+        box.value = asins.join('\n');
+        manualAfterChange();
+        showToast(`Cleaned: ${asins.length} ASINs, one per line.`);
+      };
+      const manualAsinsClearBtn = $('manualAsinsClearBtn');
+      if (manualAsinsClearBtn) manualAsinsClearBtn.onclick = () =>
+        manualClearWithUndo($('manualAsins'), 'ASINs');
+      ['manualKeyword', 'manualAsins'].forEach(id => {
+        const el = $(id);
+        if (el) el.addEventListener('input', manualAfterChange);
+      });
+      const manualAsinsBox = $('manualAsins');
+      if (manualAsinsBox) {
+        manualAsinsBox.addEventListener('paste', e => {
+          const clip = (e.clipboardData || window.clipboardData)
+            && (e.clipboardData || window.clipboardData).getData('text');
+          if (!clip || !pdIsMessy(clip, false)) return;
+          const cleaned = manualParseAsins(clip).join('\n');
+          if (!cleaned) return;
+          e.preventDefault();
+          const start = manualAsinsBox.selectionStart ?? manualAsinsBox.value.length;
+          const end = manualAsinsBox.selectionEnd ?? manualAsinsBox.value.length;
+          const before = manualAsinsBox.value.slice(0, start);
+          const after = manualAsinsBox.value.slice(end);
+          const sepBefore = before && !before.endsWith('\n') ? '\n' : '';
+          const sepAfter = after && !after.startsWith('\n') ? '\n' : '';
+          manualAsinsBox.value = before + sepBefore + cleaned + sepAfter + after;
+          manualAfterChange();
+          showToast('Pasted text cleaned to ASINs.');
+        });
+        ['dragenter', 'dragover'].forEach(evt =>
+          manualAsinsBox.addEventListener(evt, e => {
+            e.preventDefault();
+            manualAsinsBox.classList.add('pd-drop-active');
+          }));
+        ['dragleave', 'drop'].forEach(evt =>
+          manualAsinsBox.addEventListener(evt, () =>
+            manualAsinsBox.classList.remove('pd-drop-active')));
+        manualAsinsBox.addEventListener('drop', async e => {
+          e.preventDefault();
+          let text = '';
+          const files = e.dataTransfer && e.dataTransfer.files;
+          if (files && files.length) {
+            const file = files[0];
+            if (!/\.(txt|csv)$/i.test(file.name)
+                && !/^text\//.test(file.type || '')) {
+              showToast('Drop a .txt or .csv file with ASINs.');
+              return;
+            }
+            text = await file.text();
+          } else if (e.dataTransfer) {
+            text = e.dataTransfer.getData('text') || '';
+          }
+          const asins = manualParseAsins(text);
+          if (!asins.length) {
+            showToast('No ASIN found in the dropped text.');
+            return;
+          }
+          const merged = manualParseAsins(manualAsinsBox.value);
+          const seen = new Set(merged);
+          let added = 0;
+          asins.forEach(a => {
+            if (!seen.has(a)) { seen.add(a); merged.push(a); added += 1; }
+          });
+          manualAsinsBox.value = merged.join('\n');
+          manualAfterChange();
+          showToast(`Dropped ${added} ASINs (total ${merged.length}).`);
+        });
+      }
+      manualUpdateCount();
+
+      function addManualJob() {
+        const kw = ($('manualKeyword').value || '').trim();
+        const asins = manualParseAsins($('manualAsins').value || '');
+        if (!kw || !asins.length) { showToast('Enter a keyword and at least one valid ASIN.'); return; }
+        const r = mergeInputJob(kw, asins, true);
+        showToast(r.merged
+          ? (r.added
+              ? `Merged ${r.added} new ASINs into "${r.job.keyword}" `
+                + '(new ASINs ticked up to 5 selected).'
+              : `"${r.job.keyword}" already selected — no new ASINs.`)
+          : `Added "${kw}" (${asins.length} ASINs ticked).`);
         $('manualKeyword').value = ''; $('manualAsins').value = '';
+        manualAfterChange();
         renderInputJobs();
         saveInputJobsSoon();
-      };
+      }
+      const addManualBtn = $('inputsAddManualBtn');
+      if (addManualBtn) addManualBtn.onclick = addManualJob;
+      ['manualKeyword', 'manualAsins'].forEach(id => {
+        const el = $(id);
+        if (el) el.addEventListener('keydown', e => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            addManualJob();
+          }
+        });
+      });
+      ['verifyGate', 'verifyGateOverride'].forEach(id => {
+        const el = $(id);
+        if (el) el.addEventListener('change', updateDownloadSummary);
+      });
       const dlBtn = $('inputsDownloadBtn');
       if (dlBtn) dlBtn.onclick = async () => {
         const jobs = inputJobs.map(j => ({
@@ -2652,7 +4495,127 @@
         };
       }
 
+      // Download Log copy/clear/filter (2026-12-16)
+      document.querySelectorAll('[data-inputs-log-filter]').forEach(chip => {
+        chip.onclick = () => {
+          inputsLogFilter = chip.getAttribute('data-inputs-log-filter');
+          document.querySelectorAll('[data-inputs-log-filter]').forEach(c =>
+            c.classList.toggle('active', c === chip));
+          if (currentScrapeState) renderInputs(currentScrapeState);
+        };
+      });
+      const inputsLogCopyBtn = $('inputsLogCopyBtn');
+      if (inputsLogCopyBtn) inputsLogCopyBtn.onclick = () => {
+        if (!lastInputsProgressRows.length) {
+          showToast('Log is empty.'); return;
+        }
+        const text = lastInputsProgressRows.map(r => {
+          const st2 = r.steps || {};
+          return `[${r.keyword}] ${r.asin} — ${r.status}`
+            + ` · title ${st2.title ? '✓' : '—'}`
+            + ` · about ${st2.about ? '✓' : '—'}`
+            + ` · info ${st2.info ? '✓' : '—'}`
+            + ` · ${st2.images || 0} images`
+            + ` · video ${st2.video ? '✓' : '—'}`
+            + (r.note ? ` · ${r.note}` : '');
+        }).join('\n');
+        copyTextToClipboard(text, 'Download log copied!');
+        flashCopiedBtn(inputsLogCopyBtn, 'Copied!');
+      };
+      const inputsLogClearBtn = $('inputsLogClearBtn');
+      if (inputsLogClearBtn) inputsLogClearBtn.onclick = async () => {
+        const res = await fetch('/api/inputs/clear-log',
+          { method: 'POST' });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok) inputsDownloadElapsedFinal = null;
+        showToast(res.ok ? 'Download log cleared.'
+                         : (d.error || 'Could not clear the log.'));
+        fetchState();
+      };
+
+      // Zip list search/filter (2026-12-16)
+      const inputsZipsSearch = $('inputsZipsSearch');
+      if (inputsZipsSearch) inputsZipsSearch.addEventListener('input', () => {
+        if (currentScrapeState) renderInputs(currentScrapeState);
+      });
+      document.querySelectorAll('[data-inputs-zip-filter]').forEach(chip => {
+        chip.onclick = () => {
+          inputsZipFilter = chip.getAttribute('data-inputs-zip-filter');
+          document.querySelectorAll('[data-inputs-zip-filter]').forEach(c =>
+            c.classList.toggle('active', c === chip));
+          if (currentScrapeState) renderInputs(currentScrapeState);
+        };
+      });
+
+      // Drive upload queue bulk actions (2026-12-16)
+      const driveRetryFailedBtn = $('driveRetryFailedBtn');
+      if (driveRetryFailedBtn) driveRetryFailedBtn.onclick = async () => {
+        if (driveBulkBusy) return;
+        const failed = Object.entries(
+          (currentScrapeState && currentScrapeState.driveUploads) || {})
+          .filter(([, u]) => u && u.status === 'failed')
+          .map(([relpath]) => relpath);
+        if (!failed.length) { showToast('No failed uploads to retry.'); return; }
+        driveBulkBusy = true;
+        driveRetryFailedBtn.disabled = true;
+        let queued = 0;
+        for (const relpath of failed) {
+          try {
+            const res = await fetch('/api/drive/upload', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ relpath })
+            });
+            if (res.ok) queued += 1;
+          } catch (e) { }
+        }
+        driveBulkBusy = false;
+        showToast(`Re-queued ${queued} failed upload${queued === 1 ? '' : 's'}.`);
+        ensurePolling();
+        fetchState();
+      };
+      const driveCancelAllBtn = $('driveCancelAllBtn');
+      if (driveCancelAllBtn) driveCancelAllBtn.onclick = async () => {
+        if (driveBulkBusy) return;
+        const active = Object.entries(
+          (currentScrapeState && currentScrapeState.driveUploads) || {})
+          .filter(([, u]) => u
+            && (u.status === 'uploading' || u.status === 'queued'))
+          .map(([relpath]) => relpath);
+        if (!active.length) { showToast('No active uploads to cancel.'); return; }
+        driveBulkBusy = true;
+        driveCancelAllBtn.disabled = true;
+        let cancelled = 0;
+        for (const relpath of active) {
+          try {
+            const res = await fetch('/api/drive/cancel', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ relpath })
+            });
+            if (res.ok) cancelled += 1;
+          } catch (e) { }
+        }
+        driveBulkBusy = false;
+        showToast(`Cancelling ${cancelled} upload${cancelled === 1 ? '' : 's'}...`);
+        ensurePolling();
+        fetchState();
+      };
+
+      // Last run report copy (2026-12-16)
+      const autoReportCopyBtn = $('autoReportCopyBtn');
+      if (autoReportCopyBtn) autoReportCopyBtn.onclick = () => {
+        const channels = (currentScrapeState
+          && currentScrapeState.autoCollect
+          && currentScrapeState.autoCollect.channels) || [];
+        const text = lastReportText(channels);
+        if (!text) { showToast('No Auto Collect report yet.'); return; }
+        copyTextToClipboard(text, 'Last run report copied!');
+        flashCopiedBtn(autoReportCopyBtn, 'Copied!');
+      };
+
       renderInputJobs();
+      updateDownloadSummary();
       fetchState();
       window.addEventListener('beforeunload', () => {
         if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }

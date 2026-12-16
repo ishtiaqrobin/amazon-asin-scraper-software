@@ -443,6 +443,33 @@ warnings, and expected-model title checks. **Use verified ASINs**
 copies the OK ASINs into the Collect box. It queues behind other
 Amazon jobs like every other job, and Stop cancels it.
 
+**Post Data shortcuts (2026-12-16).** Both ASIN boxes have
+Copy / Paste / Clean / Clear buttons and a live count badge
+(duplicate/invalid warnings included). Paste and Clean extract
+ASINs from messy lists and Amazon dp URLs, dedupe and put one per
+line; in the Verify box, `Model — ASIN` lines become
+`ASIN | Model`. Messy manual pastes and dropped `.txt`/`.csv`
+files are cleaned the same way. The Collect card shows the exact
+zip filename before collecting (with an "already exists" warning),
+an optional target ASIN count preset by post type (roundup 9 /
+review 1 / comparison 2 / guide off, never blocking), a
+**Verify these ASINs** shortcut, and **Clear All** with Undo. The
+whole form (site, post type, keyword, both ASIN boxes, target,
+toggles) auto-saves and restores across reload/restart.
+**Ctrl+Enter** starts Collect from the collect fields and Verify
+from the verify box. The Collect Log shows `done/total`, elapsed
+time and the current ASIN, with Copy Log / Clear Log. The zip
+list shows total size, per-zip copy-filename and Drive
+uploaded/not-uploaded badges, search + Drive filter, and
+**Clear All Downloads** (two-step confirm; deletes only local
+zips in `outputs-post-data/`, Drive copies stay). Verify results
+get a summary badge, All/OK/Failed filters, Copy results (TSV) /
+Copy OK / Copy failed, dp links on each ASIN, **Re-verify failed
+only** and **Remove failed from box**. **Auto-upload to Drive
+after collect** (off by default) uploads the finished zip
+automatically, but skips with a warning when a zip with the same
+filename is already on Drive.
+
 Price, rating and review data are collected for **internal research
 only** and are labelled `internal_only` in the JSON / info.txt —
 they must never be published on the sites (no Amazon Creator API).
@@ -507,6 +534,68 @@ next run) and let the run cool down for a few hours.
 
 Tests: `venv\Scripts\python.exe test_run.py --post-data-tests`
 (Windows) — parser/zip/CSV/reuse unit tests, no network.
+
+## Tab shortcuts (Scraper / Video Inputs / Auto Collect, 2026-12-16)
+
+Small quality-of-life tools on the other three tabs, matching the
+Post Data shortcuts. None of them adds Amazon requests (two of
+them remove some).
+
+- **Scraper:** **Clean** beside Copy/Paste/Clear strips
+  numbering/bullets, splits comma/semicolon/tab lists into lines
+  and dedupes keywords (the count badge warns about duplicates
+  before you clean; messy pastes auto-clean; Clear has Undo).
+  Results get a search box (title/ASIN/keyword), All / Verify OK /
+  Failed / Unverified / Duplicate filter chips and a sort select
+  (sales / rating / reviews / price) — all client-side, group
+  headers show visible/total while filtering. Each keyword group
+  has **→ Video Inputs** (adds the job, first 5 ticked) and
+  **→ Post Data** (fills the Collect box with all group ASINs;
+  a non-empty Post Data draft needs a second "Replace draft?"
+  click). Under the action buttons, a verify summary badge
+  (OK / failed / unverified) sits beside **Re-verify failed only**
+  (dp-checks just the non-OK ASINs) and **Remove failed**
+  (two-step confirm; OK and unverified ASINs stay).
+- **Video Inputs:** the Manual box gets the Post Data treatment —
+  Copy/Paste/Clean/Clear, live count badge, paste-clean for messy
+  lists and Amazon URLs, drag-drop `.txt`/`.csv`, **Ctrl+Enter**
+  to Add, and a draft that auto-saves across reload/restart.
+  Selected Keywords jobs show an `X/Y selected` badge with
+  First 5 / All / None buttons; adding a keyword that is already
+  selected **merges** its new ASINs into the existing job
+  (existing ticks preserved, new ASINs ticked only up to 5
+  selected in total) instead of duplicating the job, and a
+  warning banner lists ASINs ticked in more than one keyword.
+  A summary line above Download shows
+  `N keywords · M ASINs selected · gate ON/OFF` with an amber
+  warning for jobs under 5 selected (never blocks). The Download
+  Log gets Copy Log / Clear Log, All / Failed / Incomplete
+  filters, an elapsed timer, a highlighted current ASIN and a
+  completion toast. The zip list gets search (filename / keyword
+  / channel), All / On Drive / Not on Drive / Incomplete filters,
+  a total-size badge and per-zip copy-filename.
+- **Auto Collect & Drive:** the schedule line adds a human
+  countdown to the next run (`in 6h 12m`). A **Last Run Report**
+  card shows each channel's recorded summary counts (collected /
+  replacements / manual-needed / blocked / not attempted / total)
+  with **Copy report** and a **Download JSON** link for the
+  newest local `auto-reports/` report. Each channel row has a
+  **Test connection** button: a read-only Drive check (queue +
+  zip folder listing, GET only — no Amazon, no writes, no folder
+  creation), refused while a run is in flight, with the result
+  shown inline (`✓ Tested HH:MM …`). The Drive card shows an
+  upload-queue summary (uploading / queued / failed) with
+  **Retry all failed** and **Cancel all**.
+- **Every tab:** a small green dot on the tab button (desktop and
+  mobile) shows which tab has a job running — scraping/verifying,
+  downloading, Post Data collect/verify, or Auto Collect / Drive
+  uploads. The dot slot is always reserved, so the tab bar never
+  shifts.
+
+Tests: `venv\Scripts\python.exe test_run.py --tabs-tests`
+(Windows) — verify-scope, remove-failed, clear-log, manual draft,
+report-download safety, mocked read-only Drive test and JS logic
+harness, no network.
 
 ## Privacy — what it does NOT do
 
