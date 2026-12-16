@@ -27,7 +27,7 @@ import shutil
 import time
 import zipfile
 
-from scraper import (Scraper, clean_info_sections, is_blocked_or_checkpoint,
+from scraper import (Scraper, clean_info_sections, is_checkpoint_url,
                      is_checkpoint_url, pick_dp_price, pick_image_urls,
                      slugify, verdict_from_dp)
 
@@ -63,6 +63,172 @@ def parse_asins(text):
             seen.add(asin)
             out.append(asin)
     return out
+
+# ---------------------------------------------------------------------------
+# Verify-only panel (2026-12-15): dp-check ASINs WITHOUT collecting.
+# Pure helpers below are unit-tested; the runner is
+# PostDataCollector.verify_only (top of dp page only, no scroll).
+# ---------------------------------------------------------------------------
+
+def parse_verify_input(text, limit=50):
+    """Verify-panel paste -> [{asin, expected}] ordered, deduped.
+
+    Accepted: one ASIN per line, comma/space separated ASINs, or
+    "ASIN | expected model" per line (expected may contain commas).
+    Lines without a valid 10-char ASIN are ignored."""
+    out, seen = [], set()
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if "|" in line:
+            left, expected = line.split("|", 1)
+            expected = expected.strip()[:200]
+            asins = parse_asins(left)
+            # Expected text belongs to the first ASIN on the line.
+            for i, asin in enumerate(asins):
+                if asin not in seen:
+                    seen.add(asin)
+                    out.append({"asin": asin,
+                                "expected": expected if i == 0 else ""})
+        else:
+            for asin in parse_asins(line):
+                if asin not in seen:
+                    seen.add(asin)
+                    out.append({"asin": asin, "expected": ""})
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+_ACCESSORY_TITLE_PATTERNS = (
+    r"\breplacement\b", r"\bfilters?\b", r"\bdust bags?\b",
+    r"\bparts?\b", r"\baccessor(?:y|ies)\b", r"\bcompatible with\b",
+    r"\bfor use with\b", r"\bbrush rolls?\b", r"\bside brushes\b",
+    r"\bmop pads?\b", r"\bbatter(?:y|ies)\b(?!\s*(?:life|runtime))",
+    r"\bcharger\b", r"\bdocking station only\b", r"\bbase only\b",
+    r"\brefills?\b", r"\bcartridges?\b", r"\bliners?\b",
+)
+
+
+def accessory_warning(title):
+    """Accessory/parts listing? Returns warning text or "".
+
+    Deliberately conservative: a real product title that merely
+    mentions an included filter/bag ("...with HEPA filter") is not
+    flagged — the accessory word must lead or dominate the title,
+    or carry a replacement/compatible marker."""
+    t = re.sub(r"\s+", " ", str(title or "")).strip().lower()
+    if not t:
+        return ""
+    strong = (r"\breplacement\b", r"\bcompatible with\b",
+              r"\bfor use with\b", r"\bdocking station only\b",
+              r"\bbase only\b", r"\brefills?\b")
+    for pat in strong:
+        if re.search(pat, t):
+            return "Looks like an accessory/parts listing"
+    head = " ".join(t.split()[:8])
+    for pat in _ACCESSORY_TITLE_PATTERNS:
+        if re.search(pat, head):
+            return "Looks like an accessory/parts listing"
+    return ""
+
+
+def _norm_tokens(text):
+    return re.findall(r"[a-z0-9]+", str(text or "").lower())
+
+
+def expected_match(expected, title):
+    """Expected model text vs live title -> (matched, missing_tokens).
+
+    Every significant expected token must appear in the title
+    (token-wise, so "Q7 M5+" needs q7 + m5; "+" is ignored).
+    Empty expected -> (True, [])."""
+    exp = [t for t in _norm_tokens(expected) if len(t) > 1
+           or t.isdigit()]
+    if not exp:
+        return True, []
+    title_tokens = set(_norm_tokens(title))
+    # Joined forms: "M5+" -> m5, "Q7M5" style titles.
+    joined = "".join(_norm_tokens(title))
+    missing = [t for t in exp
+               if t not in title_tokens and t not in joined]
+    return not missing, missing
+
+
+_VARIANT_WORDS = {
+    "black", "white", "gray", "grey", "silver", "blue", "red",
+    "green", "pink", "gold", "pack", "count", "set", "pcs",
+    "piece", "pieces", "size", "color", "colour", "style",
+    "pattern", "configuration", "renewed", "refurbished",
+}
+
+
+def _core_title_tokens(title):
+    return {t for t in _norm_tokens(title)
+            if t not in _VARIANT_WORDS and not t.isdigit()}
+
+
+def duplicate_verify_warnings(rows):
+    """{asin: warning} for rows whose live titles are near-identical
+    (same model, colour/size variant). Token-set Jaccard >= 0.75
+    on variant-stripped titles, both titles non-trivial."""
+    warnings = {}
+    usable = [r for r in rows or []
+              if len(_core_title_tokens(r.get("title"))) >= 4]
+    for i, a in enumerate(usable):
+        ta = _core_title_tokens(a.get("title"))
+        for b in usable[i + 1:]:
+            if a.get("asin") == b.get("asin"):
+                continue
+            tb = _core_title_tokens(b.get("title"))
+            union = ta | tb
+            if not union:
+                continue
+            if len(ta & tb) / len(union) >= 0.75:
+                warnings[a["asin"]] = (
+                    f"Possible variant duplicate of {b['asin']}")
+                warnings[b["asin"]] = (
+                    f"Possible variant duplicate of {a['asin']}")
+    return warnings
+
+
+def shape_verify_row(entry, verdict, availability=""):
+    """One verify result row for the UI table. Pure."""
+    status = (verdict or {}).get("status") or "not_found"
+    title = (verdict or {}).get("title") or ""
+    reason = (verdict or {}).get("reason") or ""
+    warnings = []
+    acc = accessory_warning(title)
+    if acc and status == "ok":
+        status = "mismatch"
+        reason = acc
+    elif acc:
+        warnings.append(acc)
+    expected = (entry or {}).get("expected") or ""
+    if expected and title and status in ("ok", "unavailable"):
+        matched, missing = expected_match(expected, title)
+        if not matched:
+            warnings.append(
+                "Expected model not in title (missing: "
+                + ", ".join(missing) + ")")
+            if status == "ok":
+                status = "mismatch"
+                reason = warnings[-1]
+    avail = re.sub(r"\s+", " ", str(availability or "")).strip()
+    if status == "unavailable":
+        stock = "Out of stock"
+    elif status == "ok":
+        stock = avail[:60] if avail else "In stock"
+    elif status == "not_found":
+        stock = "—"
+    else:
+        stock = avail[:60] or "—"
+    return {"asin": (entry or {}).get("asin") or "",
+            "expected": expected, "title": title,
+            "stock": stock, "price": (verdict or {}).get("price") or "",
+            "status": status, "reason": reason,
+            "warnings": warnings}
 
 
 def zip_filename(site, keyword, date=None):
@@ -1397,7 +1563,11 @@ def scan_post_data_zips(outputs_dir=None):
 # never waited for the product page to be ready, and downloaded up to
 # 24 images per ASIN. These constants pace the run like a human
 # reader instead of a burst.
-ASIN_GAP_SECONDS = (2.0, 4.0)   # random pause between ASINs
+ASIN_GAP_SECONDS = (2.0, 4.0)   # collect pause between ASINs
+# Verify-only gap (2026-12-16 anti-block): verify hits dp pages
+# back-to-back with no scroll/download dwell, so 2-4s read as a
+# burst and drew direct blocks. Collect keeps its own pacing.
+VERIFY_GAP_SECONDS = (6.0, 12.0)
 # Slow human-like scroll (2026-12-14): the old 3 instant scrollTo
 # jumps (33/66/100% of page height) still read as a bot burst and
 # drew a human-verification checkpoint once per run. Now: many
@@ -1532,6 +1702,50 @@ def asin_gap_seconds():
     return random.uniform(*ASIN_GAP_SECONDS)
 
 
+def verify_gap_seconds():
+    """Longer jittered pause between verify dp checks."""
+    return random.uniform(*VERIFY_GAP_SECONDS)
+
+
+def human_warmup(page, rng=random):
+    """Homepage dwell + mouse movement before the first dp page.
+
+    Landing cold on /dp/ URLs with zero prior browsing is a bot
+    pattern; a short homepage stay with mouse movement is not.
+    Best-effort: any failure is ignored, verify proceeds."""
+    try:
+        if "amazon.com" not in (page.url or ""):
+            page.goto("https://www.amazon.com/", timeout=15000,
+                      wait_until="domcontentloaded")
+    except Exception:
+        return
+    try:
+        for _ in range(rng.randint(3, 5)):
+            page.mouse.move(rng.randint(150, 1100),
+                            rng.randint(120, 650),
+                            steps=rng.randint(8, 20))
+            time.sleep(rng.uniform(0.6, 1.4))
+        page.mouse.wheel(0, rng.randint(250, 550))
+        time.sleep(rng.uniform(1.5, 3.0))
+        page.mouse.wheel(0, -rng.randint(150, 400))
+        time.sleep(rng.uniform(0.8, 1.8))
+    except Exception:
+        pass
+
+
+def human_dp_dwell(page, rng=random):
+    """Small random mouse/scroll on a dp page before extracting,
+    so the visit is not goto -> instant JS read -> next ASIN."""
+    try:
+        page.mouse.move(rng.randint(200, 1000), rng.randint(150, 550),
+                        steps=rng.randint(6, 16))
+        time.sleep(rng.uniform(0.5, 1.2))
+        page.mouse.wheel(0, rng.randint(120, 350))
+        time.sleep(rng.uniform(0.7, 1.5))
+    except Exception:
+        pass
+
+
 def find_reusable_product(asin, existing_products):
     """Previously collected product dict for `asin`, or None.
 
@@ -1627,6 +1841,151 @@ class PostDataCollector:
     def _set(self, **kw):
         with self.lock:
             self.state.update(kw)
+
+
+    def verify_only(self, config):
+        """dp-check ASINs without collecting/downloading anything.
+
+        Top of the dp page only (title/availability/price via
+        DP_JS, no scroll) so it is fast and low-risk. Rows land in
+        state["postDataVerifyResults"] as they complete; a block
+        page stops the run (never bypassed)."""
+        from playwright.sync_api import sync_playwright
+        from scraper import DP_JS
+
+        entries = config.get("entries") or []
+        if not entries:
+            self._set(isVerifyingPostData=False,
+                      postDataVerifyStatus="Enter at least one ASIN "
+                                           "to verify.")
+            return
+        url_template = config.get("dp_url_template",
+                                  "https://www.amazon.com/dp/{asin}")
+        rows = []
+        self.cancelled = False
+        self._scraper.cancelled = False
+        self._set(isVerifyingPostData=True, postDataVerifyResults=rows,
+                  error=None, block_text=None, block_url=None,
+                  postDataVerifyStatus=f"Verifying {len(entries)} "
+                                       f"ASINs (no download)...")
+        stopped = None
+        try:
+            with sync_playwright() as pw:
+                context, page = self._scraper._open_browser(pw, config)
+                if config.get("usLocation", True):
+                    self._set(postDataVerifyStatus=
+                              "Checking US location (New York 10001)...")
+                    self._scraper._ensure_us_location(page)
+                human_warmup(page)
+                try:
+                    for i, entry in enumerate(entries, 1):
+                        if self.cancelled:
+                            stopped = "cancelled"
+                            break
+                        asin = entry["asin"]
+                        self._set(postDataVerifyStatus=
+                                  f"[{i}/{len(entries)}] Verifying "
+                                  f"{asin}...")
+                        url = url_template.format(asin=asin)
+                        load_error = None
+                        try:
+                            page.goto(url, timeout=12000,
+                                      wait_until="domcontentloaded")
+                        except Exception as exc:
+                            load_error = str(exc)[:300]
+                        try:
+                            page.wait_for_selector(
+                                "#corePriceDisplay_desktop_feature_div "
+                                ".a-offscreen, #corePrice_feature_div "
+                                ".a-offscreen, #productTitle",
+                                timeout=5000)
+                        except Exception:
+                            pass
+                        time.sleep(1.5)
+                        human_dp_dwell(page)
+                        body_text = ""
+                        try:
+                            body_text = page.evaluate(
+                                "() => document.body ? "
+                                "document.body.innerText : ''")
+                        except Exception:
+                            pass
+                        page_url = url
+                        try:
+                            page_url = page.url or url
+                        except Exception:
+                            pass
+                        if load_error and not body_text.strip():
+                            rows.append(shape_verify_row(entry, {
+                                "status": "blocked",
+                                "reason": "dp page could not be "
+                                          f"loaded: {load_error}",
+                                "title": "", "price": ""}))
+                            stopped = "load_error"
+                        else:
+                            dp = {}
+                            try:
+                                dp = page.evaluate(DP_JS) or {}
+                            except Exception:
+                                dp = {}
+                            # No keyword relevance gate here: the
+                            # expected-model + accessory checks in
+                            # shape_verify_row judge the title.
+                            # Passing the title as its own keyword
+                            # keeps verdict_from_dp to blocked /
+                            # not_found / unavailable / ok.
+                            verdict = verdict_from_dp(
+                                dp.get("title") or asin,
+                                dp.get("title"), body_text,
+                                config={**config,
+                                        "strictRelevance": False,
+                                        "kitchenRelevance": False,
+                                        "excludeAccessories": False},
+                                dp_price_candidates=dp.get(
+                                    "price_candidates"),
+                                dp_availability=dp.get("availability"),
+                                page_url=page_url)
+                            rows.append(shape_verify_row(
+                                entry, verdict,
+                                availability=dp.get("availability")))
+                            if verdict.get("status") == "blocked":
+                                self._set(block_text=body_text[:2000],
+                                          block_url=page_url)
+                                stopped = "blocked"
+                        dup = duplicate_verify_warnings(rows)
+                        for row in rows:
+                            row["warnings"] = [
+                                w for w in row.get("warnings") or []
+                                if not w.startswith(
+                                    "Possible variant duplicate")]
+                            if row["asin"] in dup:
+                                row["warnings"].append(dup[row["asin"]])
+                        self._set(postDataVerifyResults=list(rows))
+                        if stopped:
+                            break
+                        if i < len(entries) and not self.cancelled:
+                            time.sleep(verify_gap_seconds())
+                finally:
+                    context.close()
+        except Exception as exc:  # noqa: BLE001 - surfaced to UI
+            self._set(isVerifyingPostData=False, error=str(exc),
+                      postDataVerifyStatus=f"Verify error: {exc}")
+            return
+        ok = sum(1 for r in rows if r.get("status") == "ok")
+        summary = f"{ok} ok of {len(rows)} checked"
+        if stopped == "blocked":
+            status = (f"STOPPED: Amazon block page during verify "
+                      f"({summary}).")
+        elif stopped == "load_error":
+            status = (f"STOPPED: a dp page could not be loaded "
+                      f"({summary}).")
+        elif stopped == "cancelled" or self.cancelled:
+            status = f"Verify cancelled ({summary})."
+        else:
+            status = f"Verify complete: {summary}."
+        self._set(isVerifyingPostData=False,
+                  postDataVerifyResults=list(rows),
+                  postDataVerifyStatus=status, status=status)
 
     def collect(self, config):
         from playwright.sync_api import sync_playwright
@@ -1874,7 +2233,7 @@ class PostDataCollector:
                                          f"be loaded ({load_error})")
                             self._set(postDataProgress=list(progress))
                             continue
-                        if is_blocked_or_checkpoint(body_text, page_url):
+                        if is_checkpoint_url(page_url):  # text judged by verdict_from_dp with title
                             entry.update(
                                 status="blocked",
                                 note=("Amazon human-verification page"
@@ -1904,6 +2263,11 @@ class PostDataCollector:
                             dp_price_candidates=dp.get("price_candidates"),
                             dp_availability=dp.get("availability"),
                             page_url=page_url)
+                        if verdict.get("status") == "blocked":
+                            entry.update(status="blocked",
+                                         note="Amazon block page")
+                            stopped = "blocked"
+                            break
                         for cand in dp.get("price_candidates") or []:
                             if isinstance(cand, dict) and \
                                     cand.get("kind") == "list":

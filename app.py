@@ -40,6 +40,10 @@ DEFAULT_SETTINGS = {
     "minPrice": 0, "maxPrice": 0, "strictRelevance": True, "strictGender": True,
     "excludeAccessories": True, "excludeSponsored": True, "kitchenRelevance": True,
     "showBrowser": False, "usLocation": True,
+    # Verify runs headed by default (2026-12-16 anti-block):
+    # headless dp bursts drew direct blocks; collect/scraper
+    # keep the showBrowser toggle above.
+    "verifyShowBrowser": True,
     "negativeKeywords": "",
     "driveFolderName": "Video Inputs", "driveAutoUpload": False,
     "verifyGate": True, "verifyGateOverride": False,
@@ -78,6 +82,8 @@ state = {
     "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
     "isCollectingPostData": False, "postDataProgress": [],
     "postDataZips": [], "postDataStatus": "", "postDataUploads": {},
+    "isVerifyingPostData": False, "postDataVerifyResults": [],
+    "postDataVerifyStatus": "",
     "driveProjects": [], "driveUploads": {}, "driveUploaded": {},
     "drivePrimaryProject": "", "driveStatus": "",
     "autoCollect": {"running": False, "status": "", "channels": [],
@@ -661,6 +667,7 @@ def _scheduler_busy():
         busy = bool(state["isRunning"] or state.get("isVerifying")
                     or state.get("isDownloadingInputs")
                     or state.get("isCollectingPostData")
+                    or state.get("isVerifyingPostData")
                     or state["autoCollect"].get("running"))
     return busy or _upload_busy()
 
@@ -678,7 +685,8 @@ _job_seq = 0
 
 JOB_LABELS = {"scrape": "Scraper", "verify": "Verify ASINs",
               "download": "Video Inputs", "autocollect": "Auto Collect",
-              "postdata": "Post Data"}
+              "postdata": "Post Data",
+              "postverify": "Verify ASINs (Post Data)"}
 
 
 def _amazon_busy():
@@ -686,6 +694,7 @@ def _amazon_busy():
         return bool(state["isRunning"] or state.get("isVerifying")
                     or state.get("isDownloadingInputs")
                     or state.get("isCollectingPostData")
+                    or state.get("isVerifyingPostData")
                     or state["autoCollect"].get("running"))
 
 
@@ -693,6 +702,8 @@ def _current_job_label():
     with lock:
         if state["autoCollect"].get("running"):
             return "Auto Collect"
+        if state.get("isVerifyingPostData"):
+            return "Verify ASINs (Post Data)"
         if state.get("isCollectingPostData"):
             return "Post Data collect"
         if state.get("isDownloadingInputs"):
@@ -747,6 +758,8 @@ def _start_job(job):
         ok, err = _start_download(payload)
     elif kind == "postdata":
         ok, err = _start_post_data(payload)
+    elif kind == "postverify":
+        ok, err = _start_post_verify(payload)
     elif kind == "autocollect":
         ok = _claim_auto_collect_start(
             payload.get("status_text", "Auto Collect starting..."))
@@ -1563,6 +1576,52 @@ def api_post_data_collect():
     if not ok:
         return jsonify({"error": err}), 400
     return jsonify({"success": True, "total": len(asins)})
+
+
+
+def _start_post_verify(payload):
+    global worker
+    entries = payload.get("entries") or []
+    if not entries:
+        return False, "Enter at least one ASIN to verify."
+    settings = load_settings()
+    config = {"entries": entries,
+              "showBrowser": bool(settings.get("verifyShowBrowser",
+                                               True)),
+              "usLocation": bool(settings.get("usLocation", True)),
+              "strictGender": bool(settings.get("strictGender", True)),
+              "negativeKeywords": []}
+    post_collector.cancelled = False
+    with lock:
+        state["isVerifyingPostData"] = True
+        state["postDataVerifyResults"] = []
+        state["postDataVerifyStatus"] = "Starting verify..."
+    worker = threading.Thread(target=post_collector.verify_only,
+                              args=(config,), daemon=True)
+    worker.start()
+    return True, None
+
+
+@app.route("/api/post-data/verify", methods=["POST"])
+def api_post_data_verify():
+    """Verify-only dp check from the Post Data tab: live title /
+    stock / price + expected-model, accessory and duplicate
+    warnings. No collect, no download, no zip."""
+    data = request.get_json(force=True, silent=True) or {}
+    entries = pd.parse_verify_input(str(data.get("asins") or ""))
+    if not entries:
+        return jsonify({"error": "Enter at least one valid ASIN."}), 400
+    payload = {"entries": entries}
+    label = f"Verify {len(entries)} ASINs (Post Data)"
+    if _amazon_busy():
+        job = _enqueue_job("postverify", payload, label=label)
+        return jsonify({"success": True, "queued": True,
+                        "jobId": job["id"], "position": len(job_queue),
+                        "total": len(entries)})
+    ok, err = _start_post_verify(payload)
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"success": True, "total": len(entries)})
 
 
 def _post_data_zip_path(filename):

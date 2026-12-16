@@ -186,6 +186,25 @@ VERIFY_CASES = [
       "body_text": "",
       "page_url": "https://www.amazon.com/checkpoint/continue?token=v1.abc"},
      "blocked"),
+    # 2026-12-16 false positive: normal dp page, title + In Stock
+    # extracted, footer mentions automated access -> ok, not blocked.
+    ("footer automated access with title+stock",
+     {"keyword": "roborock qrevo curv",
+      "dp_title": "roborock Qrevo Curv Robot Vacuum and Mop",
+      "body_text": "In Stock. Add to Cart. Conditions of Use: "
+                   "automated access to Amazon data is prohibited.",
+      "dp_availability": "In Stock"},
+     "ok"),
+    ("block page no title",
+     {"keyword": "yogurt maker", "dp_title": "",
+      "body_text": "Access restricted. Automated access."},
+     "blocked"),
+    ("checkpoint url with title",
+     {"keyword": "yogurt maker",
+      "dp_title": "Euro Cuisine YMX650 Yogurt Maker",
+      "body_text": "In Stock",
+      "page_url": "https://www.amazon.com/checkpoint/continue"},
+     "blocked"),
     ("captcha url only",
      {"keyword": "yogurt maker", "dp_title": "",
       "body_text": "",
@@ -2662,6 +2681,35 @@ def run_post_data_tests():
           len(gaps) > 1
           and all(pd.ASIN_GAP_SECONDS[0] <= g <= pd.ASIN_GAP_SECONDS[1]
                   for g in gaps))
+    # Anti-block (2026-12-16): verify gap longer + jittered,
+    # Windows UA, warmup/dwell move the mouse without raising.
+    vgaps = {pd.verify_gap_seconds() for _ in range(40)}
+    check("antiblock: verify gap 6-12s jittered",
+          len(vgaps) > 1 and all(6.0 <= g <= 12.0 for g in vgaps))
+    from scraper import Scraper as _AS
+    check("antiblock: Windows UA, no Linux/126 mismatch",
+          "Windows NT 10.0" in _AS._UA and "Linux" not in _AS._UA)
+    class _Mouse:
+        def __init__(self): self.moves = 0; self.wheels = 0
+        def move(self, *a, **k): self.moves += 1
+        def wheel(self, *a, **k): self.wheels += 1
+    class _Page:
+        url = "https://www.amazon.com/"
+        def __init__(self): self.mouse = _Mouse()
+        def goto(self, *a, **k): pass
+    _pg = _Page()
+    pd.human_warmup(_pg, rng=__import__('random').Random(3))
+    pd.human_dp_dwell(_pg, rng=__import__('random').Random(3))
+    check("antiblock: warmup+dwell mouse activity",
+          _pg.mouse.moves >= 4 and _pg.mouse.wheels >= 3)
+    class _BadPage:
+        url = ""
+        @property
+        def mouse(self): raise RuntimeError("no mouse")
+        def goto(self, *a, **k): raise RuntimeError("blocked")
+    pd.human_warmup(_BadPage())
+    pd.human_dp_dwell(_BadPage())
+    check("antiblock: warmup/dwell failures never raise", True)
     # Slow scroll plan: small jittered steps, capped time/steps.
     import random as _random
     plan = pd.scroll_step_plan(12000, 900, rng=_random.Random(7))
@@ -2916,6 +2964,79 @@ def run_post_data_tests():
               "Works great. Slides smoothly.") is None
           and pd.parse_review_card_text(card_text)["title"]
           == "Works great in our cabinet")
+
+
+    # Verify-only panel helpers (2026-12-15)
+    vent = pd.parse_verify_input(
+        "B0DWXBCQVP, B0GXFHY7Y2\n"
+        "B0G5Y3LN8M | Dreame D10 Plus Gen 2\n"
+        "junk line\nB0DWXBCQVP\nB0FK2HPNCB | eufy Omni C20, wash dock")
+    check("verify input parse: comma/line/expected/dedupe",
+          [e["asin"] for e in vent] == ["B0DWXBCQVP", "B0GXFHY7Y2",
+                                        "B0G5Y3LN8M", "B0FK2HPNCB"]
+          and vent[2]["expected"] == "Dreame D10 Plus Gen 2"
+          and vent[3]["expected"] == "eufy Omni C20, wash dock"
+          and vent[0]["expected"] == "")
+    check("verify input parse: empty/garbage",
+          pd.parse_verify_input("") == []
+          and pd.parse_verify_input("hello world") == [])
+    check("accessory warning: replacement/filter lead",
+          bool(pd.accessory_warning(
+              "Replacement Dust Bags for Roborock Q7, 6 Pack"))
+          and bool(pd.accessory_warning(
+              "HEPA Filter Compatible with eufy Omni C20"))
+          and bool(pd.accessory_warning(
+              "Side Brushes for Dreame D10 Plus")))
+    check("accessory warning: real product with filter mention ok",
+          pd.accessory_warning(
+              "Roborock Q7 M5+ Robot Vacuum with Self-Empty Dock, "
+              "HEPA Filter, 10000Pa Suction") == ""
+          and pd.accessory_warning(
+              "eufy Omni C20 Robot Vacuum and Mop with Wash Dock") == "")
+    check("expected match: model tokens",
+          pd.expected_match("Roborock Q7 M5+",
+                            "roborock Q7 M5+ Robot Vacuum")[0]
+          and not pd.expected_match(
+              "Roborock Q7 M5+", "Roborock Q7 Max Robot Vacuum")[0]
+          and pd.expected_match("", "anything")[0])
+    dup_rows = [
+        {"asin": "B0AAAAAAAA", "title": "REALINN Pull Out Cabinet "
+         "Organizer 2 Pack White"},
+        {"asin": "B0BBBBBBBB", "title": "REALINN Pull Out Cabinet "
+         "Organizer Black"},
+        {"asin": "B0CCCCCCCC", "title": "Totally Bamboo Banana "
+         "Holder Stand for Kitchen Counter"}]
+    dup_warn = pd.duplicate_verify_warnings(dup_rows)
+    check("duplicate variant warning",
+          "B0AAAAAAAA" in dup_warn and "B0BBBBBBBB" in dup_warn
+          and "B0CCCCCCCC" not in dup_warn)
+    ok_row = pd.shape_verify_row(
+        {"asin": "B0G5Y3LN8M", "expected": "Dreame D10 Plus Gen 2"},
+        {"status": "ok", "reason": "",
+         "title": "Dreame D10 Plus Gen 2 Robot Vacuum",
+         "price": "$199.99"}, availability="In Stock")
+    check("shape verify row ok",
+          ok_row["status"] == "ok" and ok_row["stock"] == "In Stock"
+          and ok_row["price"] == "$199.99" and not ok_row["warnings"])
+    mm_row = pd.shape_verify_row(
+        {"asin": "B0AAAAAAAA", "expected": "Roborock Q7 M5+"},
+        {"status": "ok", "reason": "",
+         "title": "Roborock Q7 Max Robot Vacuum", "price": ""})
+    check("shape verify row expected mismatch",
+          mm_row["status"] == "mismatch" and mm_row["warnings"])
+    acc_row = pd.shape_verify_row(
+        {"asin": "B0BBBBBBBB", "expected": ""},
+        {"status": "ok", "reason": "",
+         "title": "Replacement Filter for Roborock Q7", "price": ""})
+    check("shape verify row accessory mismatch",
+          acc_row["status"] == "mismatch")
+    un_row = pd.shape_verify_row(
+        {"asin": "B0CCCCCCCC", "expected": ""},
+        {"status": "unavailable", "reason": "no offer",
+         "title": "Some Robot Vacuum", "price": ""})
+    check("shape verify row unavailable stock",
+          un_row["status"] == "unavailable"
+          and un_row["stock"] == "Out of stock")
 
     passed = sum(1 for _label, ok in cases if ok)
     for label, ok in cases:

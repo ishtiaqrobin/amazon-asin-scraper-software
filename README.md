@@ -430,6 +430,19 @@ touches the Video Inputs flow or folders.
    **SweepPick Post Data** or **BurrPick Post Data** — never the
    Video Inputs folder.
 
+
+**Verify ASINs (no download).** The panel at the bottom of the
+Post Data tab dp-checks ASINs without collecting anything: paste
+ASINs (one per line or comma-separated), optionally with an
+expected model per line (`B0XXXXXXXX | Roborock Q7 M5+`), and
+click **Verify ASINs**. It reads only the top of each dp page
+(live title, stock, internal price — no scroll, no download) and
+shows a results table with verdicts (ok / mismatch / unavailable /
+not found), accessory-listing warnings, variant-duplicate
+warnings, and expected-model title checks. **Use verified ASINs**
+copies the OK ASINs into the Collect box. It queues behind other
+Amazon jobs like every other job, and Stop cancels it.
+
 Price, rating and review data are collected for **internal research
 only** and are labelled `internal_only` in the JSON / info.txt —
 they must never be published on the sites (no Amazon Creator API).
@@ -722,3 +735,14 @@ change is live.
 
 _Built for affiliate research — collect ASINs, verify them before
 publishing, and let the content pipeline do the rest._
+
+## Anti-block update (2026-12-16)
+Verify runs headed by default (`verifyShowBrowser` setting, default
+true), with a homepage warmup (dwell + mouse movement) before the
+first dp page, a small mouse/scroll dwell on each dp page, and a
+6-12s jittered gap between verify ASINs (collect pacing unchanged).
+Browser UA is now Windows Chrome (was Linux Chrome/126, a platform
+mismatch on Windows). If Amazon still blocks at the first ASIN, the
+saved profile is likely flagged: stop the app, rename
+`browser-profile` to `browser-profile-old`, restart, and let the
+first run re-set the New York 10001 location on the fresh profile.

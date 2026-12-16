@@ -786,6 +786,43 @@ def is_blocked_or_checkpoint(page_text, url=""):
     return is_blocked_page(page_text) or is_checkpoint_url(url)
 
 
+# Strong markers: a real interstitial, not footer/conditions text.
+# Weak markers (e.g. "automated access" in the Conditions-of-Use
+# footer of a normal dp page, 2026-12-16 false positive: title +
+# In Stock extracted yet verdict was blocked) must not override a
+# successfully extracted product page.
+STRONG_BLOCK_MARKERS = [
+    "access restricted",
+    "unauthorized ai agent",
+    "enter the characters you see",
+    "click the button below to continue shopping",
+    "sorry, we just need to make sure you're not a robot",
+    "to continue, please enter the characters",
+    "check the box to continue",
+    "verify you are human",
+    "type the characters you see",
+    "enter the characters below",
+    "robot check",
+]
+
+def dp_page_blocked(page_text, url="", title="", buyable=False):
+    """Block verdict for a dp page (2026-12-16 false-positive fix).
+
+    Checkpoint URL always blocked. Text markers only count when no
+    product title was extracted, or a strong interstitial marker is
+    present with no buyable signals. A normal dp page whose footer
+    mentions automated access, with title/stock extracted, is fine.
+    """
+    if is_checkpoint_url(url):
+        return True
+    low = (page_text or "").lower()
+    if not (title or "").strip():
+        return is_blocked_page(page_text)
+    if buyable:
+        return False
+    return any(m in low for m in STRONG_BLOCK_MARKERS)
+
+
 # ---------------------------------------------------------------------------
 # ASIN verification (dp check) + duplicate-ASIN alert
 #
@@ -910,7 +947,11 @@ def verdict_from_dp(keyword, dp_title, body_text, config=None,
     config = config or {}
     body = body_text or ""
     title = (dp_title or "").strip()
-    if is_blocked_or_checkpoint(body, page_url):
+    _buyable = bool(
+        pick_dp_price(dp_price_candidates)
+        or re.search(r"in stock|add to cart|buy now",
+                     (body + " " + (dp_availability or "")).lower()))
+    if dp_page_blocked(body, page_url, title=title, buyable=_buyable):
         return {"status": "blocked",
                 "reason": ("Amazon showed a human-verification "
                            "(checkpoint) page on the dp check"
@@ -1869,8 +1910,7 @@ class Scraper:
                                     page_url = page.url or url
                                 except Exception:
                                     pass
-                                if is_blocked_or_checkpoint(body_text,
-                                                            page_url):
+                                if is_checkpoint_url(page_url):
                                     entry["status"] = "failed"
                                     entry["note"] = ("Amazon human-verification "
                                                      "page"
@@ -2185,8 +2225,11 @@ class Scraper:
     # and set the Amazon delivery ZIP to 10001 (New York) once, with
     # en-US locale, America/New_York timezone and NYC geolocation.
     # ------------------------------------------------------------------
-    _UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-           "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+    # Windows UA (2026-12-16 anti-block): the old Linux Chrome/126 UA
+    # on a Windows PC was a platform/version mismatch Amazon flags.
+    _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+           "AppleWebKit/537.36 (KHTML, like Gecko) "
+           "Chrome/140.0.0.0 Safari/537.36")
 
     def _open_browser(self, pw, config):
         """Open the (persistent) Chromium context + first page.
