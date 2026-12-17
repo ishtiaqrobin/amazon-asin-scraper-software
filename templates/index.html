@@ -1031,6 +1031,16 @@
               </button>
             </div>
             <div id="autoCollectStatus" class="label-sub"></div>
+            <div id="autoCollectScope" class="label-sub"></div>
+            <div class="pt-2 border-t border-border space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold">Auto Collect Log</span>
+                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="autoLogCopyBtn" title="Copy the Auto Collect log"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy log</span></button>
+              </div>
+              <div id="autoCollectLog" class="max-h-48 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border font-mono text-[11px] leading-relaxed">
+                <p class="text-muted-foreground">No Auto Collect activity yet this session. The same lines print in the terminal window.</p>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1507,16 +1517,31 @@
       return (Math.max(0, bytes || 0) / (1024 * 1024)).toFixed(1);
     }
 
+    // Upload-state keys are forward-slash relpaths; tolerate a
+    // legacy Windows backslash key from an older registry/state.
+    function normRelpath(p) {
+      return String(p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    }
+    function driveLookup(map, z) {
+      const m = map || {};
+      const key = normRelpath(z.relpath || z.filename);
+      if (m[key]) return m[key];
+      if (m[z.filename]) return m[z.filename];
+      const legacy = key.replace(/\//g, '\\');
+      return m[legacy] || null;
+    }
     function driveBadgeState(z, state) {
-      const key = z.relpath || z.filename;
-      const up = ((state && state.driveUploads) || {})[key];
+      const up = driveLookup(state && state.driveUploads, z);
       if (up && up.status === 'uploading') return 'uploading';
       if (up && up.status === 'queued') return 'queued';
-      const reg = ((state && state.driveUploaded) || {})[key]
-        || ((state && state.driveUploaded) || {})[z.filename];
+      // Server-derived flag on the zip entry (registry size+mtime
+      // match): same flag the On Drive filter reads.
+      if (z.onDrive) return 'done';
+      const reg = driveLookup(state && state.driveUploaded, z);
       if (reg) {
         return (z.size == null || reg.size === z.size) ? 'done' : 'stale';
       }
+      if (up && up.status === 'done') return 'done';
       if (up && up.status === 'failed') return 'failed';
       if (up && up.status === 'cancelled') return 'cancelled';
       return 'none';
@@ -2364,7 +2389,7 @@
       const rows = state.postDataProgress || [];
       pdLastProgressRows = rows;
       const logWrap = $('postDataLogWrap');
-      if (logWrap) logWrap.style.display = rows.length ? '' : 'none';
+      if (logWrap) logWrap.style.display = (rows.length || autoRunning) ? '' : 'none';
       const doneCount = rows.filter(r =>
         r.status === 'done' || r.status === 'reused').length;
       const failedCount = rows.filter(r =>
@@ -2698,10 +2723,13 @@
         if (logWrap) logWrap.style.display = rows.length ? '' : 'none';
         const logBadge = $('inputsLogCount');
         if (logBadge) {
-          const kwCount = new Set(rows.map(r => r.keyword)).size;
-          const doneCount = rows.filter(r => r.status === 'done').length;
+          const kwRows = rows.filter(r => r.kind === 'keyword');
+          const asinRows = rows.filter(r => r.kind !== 'keyword');
+          const kwCount = kwRows.length
+            || new Set(rows.map(r => r.keyword)).size;
+          const doneCount = asinRows.filter(r => r.status === 'done').length;
           const failedCount = rows.filter(inputsLogRowFailed).length;
-          logBadge.textContent = `${kwCount} Keywords · ${doneCount}/${rows.length} ASINs done`
+          logBadge.textContent = `${kwCount} Keywords · ${doneCount}/${asinRows.length} ASINs done`
             + (failedCount ? ` · ${failedCount} failed` : '');
         }
         const elapsedBadge = $('inputsLogElapsed');
@@ -2732,27 +2760,50 @@
           (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40);
         const prevScroll = logBox ? logBox.scrollTop : 0;
         if (!rows.length) {
-          prog.innerHTML = '';
+          prog.innerHTML = autoRunning
+            ? '<div class="text-[11px] text-muted-foreground px-1 py-2">Auto Collect is running — keyword progress will appear here.</div>'
+            : '';
         } else if (!shownRows.length) {
           prog.innerHTML = '<div class="text-[11px] text-muted-foreground px-1 py-2">No log rows match this filter.</div>';
         } else {
+          // Group by channel + keyword, in arrival order. The
+          // keyword row (kind=keyword, auto collect) is the
+          // group header with its stage/final result; ASIN rows
+          // sit under it. Manual rows group the same way.
+          const groupOrder = [];
           const groups = {};
-          shownRows.forEach(r => { (groups[r.keyword] = groups[r.keyword] || []).push(r); });
-          const allByKw = {};
-          rows.forEach(r => { (allByKw[r.keyword] = allByKw[r.keyword] || []).push(r); });
+          const gkey = r => `${r.channel || ''}\u0000${r.keyword}`;
+          rows.forEach(r => {
+            const k = gkey(r);
+            if (!groups[k]) { groups[k] = []; groupOrder.push(k); }
+            groups[k].push(r);
+          });
+          const shownSet = new Set(shownRows);
           const mark = ok => ok ? '✓' : '—';
-          prog.innerHTML =
-            Object.entries(groups).map(([kw, rs]) => `
+          prog.innerHTML = groupOrder.map(k => {
+            const all = groups[k];
+            const kwRow = all.find(r => r.kind === 'keyword');
+            const asinAll = all.filter(r => r.kind !== 'keyword');
+            const asinShown = asinAll.filter(r => shownSet.has(r));
+            if (!asinShown.length && !(kwRow && shownSet.has(kwRow))) return '';
+            const kw = all[0].keyword;
+            const chan = all[0].channel
+              ? `<span class="verify-badge">${escapeHtml(all[0].channel)}</span> ` : '';
+            const kwState = kwRow
+              ? `<span style="font-size: 10px; color: hsl(var(--muted-foreground));">${escapeHtml(kwRow.status)}${kwRow.note ? ' · ' + escapeHtml(kwRow.note) : ''}</span>`
+              : `<span style="font-size: 10px; color: hsl(var(--muted-foreground));">${asinAll.filter(r => r.status === 'done').length}/${asinAll.length} done</span>`;
+            return `
             <div style="margin-bottom: 10px;">
               <div class="result-keyword-header">
-                <span class="result-keyword-title">${escapeHtml(kw)}</span>
-                <span style="font-size: 10px; color: hsl(var(--muted-foreground));">${(allByKw[kw] || []).filter(r => r.status === 'done').length}/${(allByKw[kw] || []).length} done</span>
+                <span class="result-keyword-title">${chan}${escapeHtml(kw)}</span>
+                ${kwState}
               </div>
-              ${rs.map(r => {
+              ${asinShown.map(r => {
                 const st2 = r.steps || {};
                 return `<div class="inputs-progress-row${r.status === 'running' ? ' pd-current' : ''}"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
               }).join('')}
-            </div>`).join('');
+            </div>`;
+          }).join('');
         }
         if (logBox) logBox.scrollTop = stickBottom ? logBox.scrollHeight : prevScroll;
       }
@@ -2761,7 +2812,7 @@
       const zips = $('inputsZips');
       const allZips = state.inputsZips || [];
       const zipsWrap = $('inputsZipsWrap');
-      if (zipsWrap) zipsWrap.style.display = allZips.length ? '' : 'none';
+      if (zipsWrap) zipsWrap.style.display = (allZips.length || autoRunning) ? '' : 'none';
       const zipQuery = ((($('inputsZipsSearch') || {}).value) || '')
         .trim().toLowerCase();
       const zipIncomplete = z =>
@@ -2786,16 +2837,16 @@
         `${formatMB(allZips.reduce((n, z) => n + (z.size || 0), 0))} MB`;
       if (zips) {
         zips.innerHTML = shownZips.length ? shownZips.map(z => {
-          const zkey = z.relpath || z.filename;
-          const up = (state.driveUploads || {})[zkey];
-          const doneUp = (state.driveUploaded || {})[zkey]
-            || (state.driveUploaded || {})[z.filename];
+          const zkey = normRelpath(z.relpath || z.filename);
+          const up = driveLookup(state.driveUploads, z);
+          const doneUp = driveLookup(state.driveUploaded, z)
+            || (z.driveProject ? { project: z.driveProject } : null);
           const badge = driveBadgeState(z, state);
           const uploadBtn = (title) => `<button type="button" class="remove-keyword-btn upload-zip-btn" data-relpath="${escapeHtml(zkey)}" title="${title}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"></path><path d="M12 12v9"></path><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path></svg></button>`;
           const cancelBtn = `<button type="button" class="remove-keyword-btn cancel-upload-btn" data-relpath="${escapeHtml(zkey)}" title="Cancel Drive upload">✕</button>`;
           let driveSlot = '';
           if (badge === 'done') {
-            driveSlot = `<span class="verify-badge verify-ok" title="Uploaded via ${escapeHtml(doneUp.project)}">✓ Drive</span>`;
+            driveSlot = `<span class="verify-badge verify-ok" title="Uploaded via ${escapeHtml((doneUp && doneUp.project) || z.driveProject || 'Google Drive')}">✓ Drive</span>`;
           } else if (badge === 'uploading') {
             const pct = up.total ? Math.min(100, Math.round(100 * up.sent / up.total)) : 0;
             const mb = up.total ? ` · ${formatMB(up.sent)}/${formatMB(up.total)} MB` : '';
@@ -2963,6 +3014,37 @@
       if (dStatus) dStatus.textContent = state.driveStatus || '';
     }
 
+    let lastAutoChannels = [];
+    function formatEtaRange(keywordCount) {
+      // 2-4 min per keyword, as a range in the right unit:
+      // 6 keywords -> ~12–24 min (not the old rounded "~1h").
+      const low = keywordCount * 2;
+      const high = keywordCount * 4;
+      const fmt = mins => mins < 60
+        ? `${mins} min`
+        : `${(mins / 60).toFixed(1).replace(/\.0$/, '')}h`;
+      if (high < 60) return `~${low}–${high} min`;
+      return `~${fmt(low)}–${fmt(high)}`;
+    }
+    function updateAutoScope(channels) {
+      const scope = $('autoCollectScope');
+      if (!scope) return;
+      const chans = channels || lastAutoChannels;
+      const maxKw = Math.max(1, Math.min(100,
+        parseInt(($('autoCollectMaxKeywords') || {}).value, 10) || 25));
+      const on = chans.filter(c => c.enabled);
+      const off = chans.filter(c => !c.enabled);
+      const queued = on.reduce((n, c) => n + (c.queuePending || 0), 0);
+      const willRun = Math.min(queued,
+        on.reduce((n, c) => n + Math.min(maxKw, c.queuePending || 0), 0));
+      scope.textContent =
+        `Run scope: ${on.map(c => c.name + ' ON').join(', ') || 'no channel ON'}`
+        + (off.length ? ` · ${off.map(c => c.name + ' OFF (skipped)').join(', ')}` : '')
+        + ` · up to ${willRun} keyword(s) this run`
+        + ` (~2–4 min each, so ${formatEtaRange(willRun)} at cap ${maxKw}/channel).`
+        + ' Nightly schedule runs only ON channels.';
+    }
+
     function renderAutoCollect(state) {
       const box = $('autoCollectChannels');
       if (!box) return;
@@ -3043,7 +3125,35 @@
         refreshBtn.disabled = busy || isRefreshingQueues;
       }
       const status = $('autoCollectStatus');
-      if (status && !isRefreshingQueues) status.textContent = auto.status || '';
+      if (status && !isRefreshingQueues) {
+        // Same source as the header while a run is live, so the
+        // two lines never disagree (auto.status only updates on
+        // keyword results; state.status is the live stage).
+        status.textContent = (auto.running && state.status)
+          ? state.status : (auto.status || '');
+      }
+      lastAutoChannels = channels;
+      // Field follows the server's saved cap (unless the user
+      // is typing in it), so field/scope/run always agree.
+      const capEl = $('autoCollectMaxKeywords');
+      if (capEl && auto.maxKeywords
+          && document.activeElement !== capEl
+          && parseInt(capEl.value, 10) !== auto.maxKeywords) {
+        capEl.value = auto.maxKeywords;
+      }
+      updateAutoScope(channels);
+      const logBox = $('autoCollectLog');
+      if (logBox) {
+        const lines = auto.log || [];
+        const sig = lines.length + ':' + (lines[lines.length - 1] || '');
+        if (logBox.dataset.sig !== sig) {
+          logBox.dataset.sig = sig;
+          logBox.innerHTML = lines.length
+            ? lines.map(l => `<div>${escapeHtml(l)}</div>`).join('')
+            : '<p class="text-muted-foreground">No Auto Collect activity yet this session. The same lines print in the terminal window.</p>';
+          logBox.scrollTop = logBox.scrollHeight;
+        }
+      }
       renderLastReport(channels);
       renderAutoSchedule(auto, busy);
     }
@@ -3119,7 +3229,11 @@
       let text;
       switch (sched.status) {
         case 'running':
-          text = 'Scheduled run in progress...';
+          text = sched.running_source === 'manual'
+            ? 'Manual run in progress...'
+            : sched.running_source === 'catch-up'
+              ? 'Catch-up run in progress...'
+              : 'Scheduled run in progress...';
           break;
         case 'waiting':
           text = `Run due — waiting for current work to finish (retries until ${fmtRun(sched.window_end)}).`;
@@ -3301,6 +3415,14 @@
         'manualKeyword', 'manualAsins',
         'autoCollectMaxKeywords', 'autoCollectScheduleEnabled',
         'autoCollectScheduleTime'];
+      const capField = $('autoCollectMaxKeywords');
+      if (capField) {
+        // Idle polling is off, so update the run-scope line
+        // directly on every keystroke instead of waiting for
+        // the next state poll (stale-scope bug, 2026-12-17).
+        capField.addEventListener('input', () => updateAutoScope());
+        capField.addEventListener('change', () => updateAutoScope());
+      }
       SETTING_FIELD_IDS.forEach(id => {
         const el = $(id);
         if (!el) return;
@@ -3675,7 +3797,23 @@
       const autoCollectPane = $('autoCollectPane');
       const postDataPane = $('postDataPane');
 
+      let lastQueueRefreshAt = 0;
+      function refreshQueuesOnTabOpen() {
+        // Badge counts come from the registry snapshot; refresh
+        // from Drive when the tab opens (throttled) so the
+        // queued badge + scope ETA are current BEFORE Run.
+        const now = Date.now();
+        if (now - lastQueueRefreshAt < 60000) return;
+        const st = currentScrapeState || {};
+        const auto = st.autoCollect || {};
+        if (auto.running || st.isRunning || st.isDownloadingInputs
+            || isRefreshingQueues) return;
+        lastQueueRefreshAt = now;
+        fetch('/api/auto-collect/refresh-queues', { method: 'POST' })
+          .then(() => fetchState()).catch(() => {});
+      }
       function showTab(which) {
+        if (which === 'autocollect') refreshQueuesOnTabOpen();
         const panes = { scraper: scraperPane, inputs: inputsPane, postdata: postDataPane, autocollect: autoCollectPane };
         const desktopBtns = { scraper: tabScraperBtn, inputs: tabInputsBtn, postdata: tabPostDataBtn, autocollect: tabAutoCollectBtn };
         const mobileBtns = { scraper: mobScraperBtn, inputs: mobInputsBtn, postdata: mobPostDataBtn, autocollect: mobAutoCollectBtn };
@@ -4511,6 +4649,10 @@
         }
         const text = lastInputsProgressRows.map(r => {
           const st2 = r.steps || {};
+          if (r.kind === 'keyword') {
+            return `[${r.channel ? r.channel + ' · ' : ''}${r.keyword}] keyword — ${r.status}`
+              + (r.note ? ` · ${r.note}` : '');
+          }
           return `[${r.keyword}] ${r.asin} — ${r.status}`
             + ` · title ${st2.title ? '✓' : '—'}`
             + ` · about ${st2.about ? '✓' : '—'}`
@@ -4612,6 +4754,16 @@
         if (!text) { showToast('No Auto Collect report yet.'); return; }
         copyTextToClipboard(text, 'Last run report copied!');
         flashCopiedBtn(autoReportCopyBtn, 'Copied!');
+      };
+
+      const autoLogCopyBtn = $('autoLogCopyBtn');
+      if (autoLogCopyBtn) autoLogCopyBtn.onclick = () => {
+        const lines = (currentScrapeState
+          && currentScrapeState.autoCollect
+          && currentScrapeState.autoCollect.log) || [];
+        if (!lines.length) { showToast('Auto Collect log is empty.'); return; }
+        copyTextToClipboard(lines.join('\n'), 'Auto Collect log copied!');
+        flashCopiedBtn(autoLogCopyBtn, 'Copied!');
       };
 
       renderInputJobs();
