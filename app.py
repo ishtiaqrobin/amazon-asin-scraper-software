@@ -40,6 +40,10 @@ DEFAULT_SETTINGS = {
     "minPrice": 0, "maxPrice": 0, "strictRelevance": True, "strictGender": True,
     "excludeAccessories": True, "excludeSponsored": True, "kitchenRelevance": True,
     "showBrowser": False, "usLocation": True,
+    # Verify runs headed by default (2026-12-16 anti-block):
+    # headless dp bursts drew direct blocks; collect/scraper
+    # keep the showBrowser toggle above.
+    "verifyShowBrowser": True,
     "negativeKeywords": "",
     "driveFolderName": "Video Inputs", "driveAutoUpload": False,
     "verifyGate": True, "verifyGateOverride": False,
@@ -48,8 +52,22 @@ DEFAULT_SETTINGS = {
     # every dp page. This is what keeps repeat runs out of Amazon's
     # human-verification checkpoint.
     "postDataReuse": True,
+    # Post Data draft (2026-12-16 shortcuts): the tab's form state
+    # persists across reload/restart like every other tab's inputs.
+    "postDataSite": "sweeppick", "postDataType": "roundup",
+    "postDataKeyword": "", "postDataAsins": "",
+    "postVerifyAsins": "",
+    # Optional ASIN target count (0 = off); preset per post type in
+    # the UI (roundup 9 / review 1 / comparison 2 / guide 0).
+    "postDataTarget": 9,
+    # Auto-upload the finished post-data zip to Drive (default OFF;
+    # duplicate-filename guard in the UI, see index.html).
+    "postDataAutoUpload": False,
     "drivePrimaryProject": "",
     "inputJobs": [],
+    # Video Inputs manual draft (2026-12-16 tabs shortcuts):
+    # keyword + ASIN box persist across reload/restart.
+    "manualKeyword": "", "manualAsins": "",
     # Auto Collect (Phase A): per-channel config + per-run keyword
     # cap. A pre-auto-collect settings.json has neither key and
     # migrates to the defaults (Smart Picks enabled, Neat Habitat
@@ -78,6 +96,8 @@ state = {
     "isDownloadingInputs": False, "inputsProgress": [], "inputsZips": [],
     "isCollectingPostData": False, "postDataProgress": [],
     "postDataZips": [], "postDataStatus": "", "postDataUploads": {},
+    "isVerifyingPostData": False, "postDataVerifyResults": [],
+    "postDataVerifyStatus": "",
     "driveProjects": [], "driveUploads": {}, "driveUploaded": {},
     "drivePrimaryProject": "", "driveStatus": "",
     "autoCollect": {"running": False, "status": "", "channels": [],
@@ -118,6 +138,24 @@ def load_settings():
             merged["autoCollectMaxKeywords"] = 25
         merged["autoCollectSchedule"] = ac.sanitize_schedule(
             merged.get("autoCollectSchedule"))
+        # Post Data draft keys: a hand-edited/corrupt settings.json
+        # must not break the tab's selects or target input.
+        if merged.get("postDataSite") not in pd.SITES:
+            merged["postDataSite"] = "sweeppick"
+        if merged.get("postDataType") not in pd.POST_TYPES:
+            merged["postDataType"] = "roundup"
+        for key, cap in (("postDataKeyword", 200),
+                         ("postDataAsins", 5000),
+                         ("postVerifyAsins", 8000),
+                         ("manualKeyword", 200),
+                         ("manualAsins", 5000)):
+            value = merged.get(key)
+            merged[key] = "" if value is None else str(value)[:cap]
+        try:
+            merged["postDataTarget"] = max(
+                0, min(50, int(merged.get("postDataTarget") or 0)))
+        except (TypeError, ValueError):
+            merged["postDataTarget"] = 0
         return merged
     except (OSError, ValueError):
         return dict(DEFAULT_SETTINGS)
@@ -138,7 +176,8 @@ _SETTINGS_NUMERIC = {
 _SETTINGS_BOOL = ("strictRelevance", "strictGender", "excludeAccessories",
                   "excludeSponsored", "kitchenRelevance", "showBrowser",
                   "usLocation", "driveAutoUpload", "verifyGate",
-                  "verifyGateOverride", "postDataReuse")
+                  "verifyGateOverride", "postDataReuse",
+                  "postDataAutoUpload")
 
 
 def _sanitize_input_jobs(value):
@@ -204,6 +243,22 @@ def sanitize_settings(data):
                 continue
         elif key == "autoCollectSchedule":
             out[key] = ac.sanitize_schedule(value)
+        elif key == "postDataSite":
+            out[key] = value if value in pd.SITES else "sweeppick"
+        elif key == "postDataType":
+            out[key] = value if value in pd.POST_TYPES else "roundup"
+        elif key == "postDataTarget":
+            try:
+                out[key] = max(0, min(50, int(value)))
+            except (TypeError, ValueError):
+                continue
+        elif key in ("postDataKeyword", "postDataAsins",
+                     "postVerifyAsins", "manualKeyword",
+                     "manualAsins"):
+            cap = {"postDataKeyword": 200, "postDataAsins": 5000,
+                   "postVerifyAsins": 8000, "manualKeyword": 200,
+                   "manualAsins": 5000}[key]
+            out[key] = ("" if value is None else str(value))[:cap]
         else:  # keyword, negativeKeywords: strings
             out[key] = "" if value is None else str(value)
     if "count" in out:
@@ -661,6 +716,7 @@ def _scheduler_busy():
         busy = bool(state["isRunning"] or state.get("isVerifying")
                     or state.get("isDownloadingInputs")
                     or state.get("isCollectingPostData")
+                    or state.get("isVerifyingPostData")
                     or state["autoCollect"].get("running"))
     return busy or _upload_busy()
 
@@ -678,7 +734,8 @@ _job_seq = 0
 
 JOB_LABELS = {"scrape": "Scraper", "verify": "Verify ASINs",
               "download": "Video Inputs", "autocollect": "Auto Collect",
-              "postdata": "Post Data"}
+              "postdata": "Post Data",
+              "postverify": "Verify ASINs (Post Data)"}
 
 
 def _amazon_busy():
@@ -686,6 +743,7 @@ def _amazon_busy():
         return bool(state["isRunning"] or state.get("isVerifying")
                     or state.get("isDownloadingInputs")
                     or state.get("isCollectingPostData")
+                    or state.get("isVerifyingPostData")
                     or state["autoCollect"].get("running"))
 
 
@@ -693,6 +751,8 @@ def _current_job_label():
     with lock:
         if state["autoCollect"].get("running"):
             return "Auto Collect"
+        if state.get("isVerifyingPostData"):
+            return "Verify ASINs (Post Data)"
         if state.get("isCollectingPostData"):
             return "Post Data collect"
         if state.get("isDownloadingInputs"):
@@ -747,6 +807,8 @@ def _start_job(job):
         ok, err = _start_download(payload)
     elif kind == "postdata":
         ok, err = _start_post_data(payload)
+    elif kind == "postverify":
+        ok, err = _start_post_verify(payload)
     elif kind == "autocollect":
         ok = _claim_auto_collect_start(
             payload.get("status_text", "Auto Collect starting..."))
@@ -791,6 +853,77 @@ def _job_watcher_loop():
         time.sleep(2)
 
 
+def _latest_report_file(channel_id):
+    """Newest local collect-report JSON for one channel, or None.
+
+    Whitelist by construction: only files directly inside
+    auto-reports/ named "<channel-id>-collect-report-YYYY-MM-DD.json"
+    for a channel id from settings can ever be returned — the
+    channel id itself is validated against the settings list by
+    the caller, and the filename shape is regex-checked here."""
+    settings = load_settings()
+    known = {c.get("id") for c in settings.get("channels") or []}
+    if channel_id not in known:
+        return None
+    if not os.path.isdir(AUTO_REPORTS_DIR):
+        return None
+    pattern = re.compile(
+        r"^" + re.escape(channel_id)
+        + r"-collect-report-\d{4}-\d{2}-\d{2}\.json$")
+    candidates = []
+    for name in os.listdir(AUTO_REPORTS_DIR):
+        if not pattern.match(name):
+            continue
+        path = os.path.join(AUTO_REPORTS_DIR, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        candidates.append((name, path))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[-1][1]
+
+
+def _test_channel_connection(channel, settings=None, timeout=25):
+    """Read-only Drive check for one Auto Collect channel.
+
+    Lists the queue folder and the zip folder through the Drive
+    API (GET only — no Amazon, no upload/write/delete, no folder
+    creation). Bounded by a timeout so a hung network call can
+    never wedge the UI; the abandoned read thread is daemon and
+    read-only. Returns a plain dict for the UI badge/toast."""
+    import concurrent.futures
+    settings = settings or load_settings()
+    if not _channel_connected(channel):
+        return {"ok": False,
+                "error": "Drive not connected for this channel."}
+
+    def probe():
+        return uploader.test_channel_folders(
+            channel.get("queue_folder_name") or "Collect Queue",
+            channel.get("zip_folder_name") or "Video Inputs",
+            primary_project=_channel_primary_project(channel,
+                                                     settings),
+            project_names=_channel_project_names(channel))
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        result = pool.submit(probe).result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        return {"ok": False,
+                "error": f"Drive test timed out after {timeout}s."}
+    except DriveError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - surfaced to the UI
+        return {"ok": False, "error": str(exc)}
+    finally:
+        pool.shutdown(wait=False)
+    result = dict(result or {})
+    result["ok"] = True
+    result["checkedAt"] = datetime.datetime.now().strftime("%H:%M")
+    return result
+
+
 def refresh_auto_collect_state():
     """Channel rows for the Auto Collect card: Drive connection,
     pending queue keywords (registry snapshot), last run result,
@@ -811,6 +944,12 @@ def refresh_auto_collect_state():
                 channel["id"]),
             "lastRun": last.get("summary_line") or "",
             "lastRunDate": last.get("date") or "",
+            # Last-run report card (2026-12-16): summary counts
+            # exactly as recorded by the run (build_report), plus
+            # whether the local report JSON is downloadable.
+            "lastReportSummary": last.get("summary") or {},
+            "lastReportFile": _latest_report_file(channel["id"])
+            is not None,
         })
     with lock:
         running = state["autoCollect"].get("running", False)
@@ -1410,12 +1549,53 @@ def api_verify():
     return jsonify({"success": True})
 
 
+def _verify_scope(data, results):
+    """ASIN scope for a verify run, or None for verify-all.
+
+    The UI's "Re-verify failed only" sends onlyFailed (server
+    derives the failed set from the current verdicts, so a stale
+    page can never widen the run) and/or an explicit onlyAsins
+    list (validated to the 10-char form, deduped, capped).
+    Anything else means the classic verify-everything run."""
+    data = data or {}
+    scope = []
+    if data.get("onlyFailed"):
+        for group in results or []:
+            for item in group.get("items") or []:
+                verdict = item.get("verify") or {}
+                if verdict.get("status") and \
+                        verdict.get("status") != "ok":
+                    asin = str(item.get("asin") or "").strip().upper()
+                    if asin and asin not in scope:
+                        scope.append(asin)
+        return scope
+    raw = data.get("onlyAsins")
+    if isinstance(raw, list):
+        for value in raw[:200]:
+            asin = str(value or "").strip().upper()
+            if re.fullmatch(r"[A-Z0-9]{10}", asin) \
+                    and asin not in scope:
+                scope.append(asin)
+        return scope
+    return None
+
+
 def _start_verify(data):
     global worker
     with lock:
-        if not state.get("results"):
+        results = state.get("results") or []
+        if not results:
             return False, "No collected ASINs to verify."
+    scope = _verify_scope(data, results)
+    if scope is not None:
+        present = {str(it.get("asin") or "").strip().upper()
+                   for g in results for it in g.get("items") or []}
+        scope = [a for a in scope if a in present]
+        if not scope:
+            return False, "No failed ASINs to re-verify."
     config = parse_config({**load_settings(), **data})
+    if scope is not None:
+        config["verifyOnlyAsins"] = scope
     scraper.cancelled = False
     with lock:
         state["isVerifying"] = True
@@ -1565,6 +1745,52 @@ def api_post_data_collect():
     return jsonify({"success": True, "total": len(asins)})
 
 
+
+def _start_post_verify(payload):
+    global worker
+    entries = payload.get("entries") or []
+    if not entries:
+        return False, "Enter at least one ASIN to verify."
+    settings = load_settings()
+    config = {"entries": entries,
+              "showBrowser": bool(settings.get("verifyShowBrowser",
+                                               True)),
+              "usLocation": bool(settings.get("usLocation", True)),
+              "strictGender": bool(settings.get("strictGender", True)),
+              "negativeKeywords": []}
+    post_collector.cancelled = False
+    with lock:
+        state["isVerifyingPostData"] = True
+        state["postDataVerifyResults"] = []
+        state["postDataVerifyStatus"] = "Starting verify..."
+    worker = threading.Thread(target=post_collector.verify_only,
+                              args=(config,), daemon=True)
+    worker.start()
+    return True, None
+
+
+@app.route("/api/post-data/verify", methods=["POST"])
+def api_post_data_verify():
+    """Verify-only dp check from the Post Data tab: live title /
+    stock / price + expected-model, accessory and duplicate
+    warnings. No collect, no download, no zip."""
+    data = request.get_json(force=True, silent=True) or {}
+    entries = pd.parse_verify_input(str(data.get("asins") or ""))
+    if not entries:
+        return jsonify({"error": "Enter at least one valid ASIN."}), 400
+    payload = {"entries": entries}
+    label = f"Verify {len(entries)} ASINs (Post Data)"
+    if _amazon_busy():
+        job = _enqueue_job("postverify", payload, label=label)
+        return jsonify({"success": True, "queued": True,
+                        "jobId": job["id"], "position": len(job_queue),
+                        "total": len(entries)})
+    ok, err = _start_post_verify(payload)
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"success": True, "total": len(entries)})
+
+
 def _post_data_zip_path(filename):
     name = os.path.basename(str(filename or ""))
     if not name.startswith("post-data-") or not name.endswith(".zip"):
@@ -1595,6 +1821,72 @@ def api_post_data_delete():
     with lock:
         state["postDataZips"] = pd.scan_post_data_zips()
     return jsonify({"success": True})
+
+
+@app.route("/api/post-data/clear-log", methods=["POST"])
+def api_post_data_clear_log():
+    """Clear the Post Data Collect Log (progress rows only — zips,
+    Drive state and the form draft are untouched). Refused while a
+    collect is running: the worker owns the live progress list and
+    the rows would reappear on the next poll anyway."""
+    with lock:
+        if state.get("isCollectingPostData"):
+            return jsonify({"error": "A Post Data collect is running "
+                                     "— stop it first."}), 409
+        state["postDataProgress"] = []
+    return jsonify({"success": True})
+
+
+def _clear_post_data_downloads(outputs_dir=None):
+    """Delete every *.zip file directly inside outputs-post-data/.
+
+    Path-safe by construction: only regular files (never symlinks,
+    never directories, no recursion) whose name ends in .zip and
+    that sit directly in the post-data outputs folder. Drive copies
+    and the upload registry are never touched. Returns the number
+    of files removed."""
+    outputs_dir = outputs_dir or pd.OUTPUTS_DIR
+    removed = 0
+    if not os.path.isdir(outputs_dir):
+        return 0
+    for name in os.listdir(outputs_dir):
+        if not name.lower().endswith(".zip"):
+            continue
+        path = os.path.join(outputs_dir, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            os.remove(path)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+@app.route("/api/post-data/clear-downloads", methods=["POST"])
+def api_post_data_clear_downloads():
+    """Clear All Downloads: delete every zip in outputs-post-data/
+    (local files only — Drive copies stay). Refused while a collect
+    or a post-data Drive upload is running."""
+    with lock:
+        if state.get("isCollectingPostData"):
+            return jsonify({"error": "A Post Data collect is running "
+                                     "— stop it first."}), 409
+        uploading = [name for name, up
+                     in (state.get("postDataUploads") or {}).items()
+                     if (up or {}).get("status")
+                     in ("queued", "uploading")]
+        if uploading:
+            return jsonify({"error": "A Drive upload is running — "
+                                     "wait for it to finish."}), 409
+    removed = _clear_post_data_downloads()
+    with lock:
+        state["postDataZips"] = pd.scan_post_data_zips()
+        state["postDataUploads"] = {}
+        state["postDataStatus"] = (
+            f"Cleared {removed} post-data zip"
+            f"{'s' if removed != 1 else ''} (Drive copies kept).")
+    return jsonify({"success": True, "removed": removed})
 
 
 @app.route("/api/post-data/upload", methods=["POST"])
@@ -1867,6 +2159,40 @@ def api_auto_collect_refresh():
                         "autoCollect": state["autoCollect"]})
 
 
+@app.route("/api/auto-collect/report/<channel_id>")
+def api_auto_collect_report(channel_id):
+    """Download the newest local collect-report JSON for one
+    channel. Path-safe: _latest_report_file whitelists the
+    channel id against settings and the exact filename shape
+    inside auto-reports/ — nothing else can be served."""
+    path = _latest_report_file(channel_id)
+    if not path:
+        return jsonify({"error": "No report for this channel yet."}), 404
+    return send_from_directory(AUTO_REPORTS_DIR,
+                               os.path.basename(path),
+                               as_attachment=True)
+
+
+@app.route("/api/auto-collect/test-connection", methods=["POST"])
+def api_auto_collect_test_connection():
+    """Read-only Drive test for one channel (queue folder +
+    zip folder listing). No Amazon requests, no writes.
+    Refused while Auto Collect runs."""
+    data = request.get_json(force=True, silent=True) or {}
+    channel_id = str(data.get("channel") or "").strip()
+    settings = load_settings()
+    channel = _channel_settings(channel_id, settings)
+    if not channel or channel.get("id") != channel_id:
+        return jsonify({"error": "Unknown channel."}), 400
+    with lock:
+        if state["autoCollect"].get("running"):
+            return jsonify({"error": "Auto Collect is running — "
+                                     "test after it finishes."}), 409
+    result = _test_channel_connection(channel, settings)
+    result["channel"] = channel_id
+    return jsonify(result)
+
+
 @app.route("/api/csv")
 def api_csv():
     with lock:
@@ -1921,6 +2247,59 @@ def api_delete_keyword():
                            if total else "All ASINs removed.")
     save_results(state["results"])
     return jsonify({"success": True, "total": total})
+
+
+@app.route("/api/delete-failed-asins", methods=["POST"])
+def api_delete_failed_asins():
+    """Remove every ASIN whose dp-verify verdict is not ok
+    (Scraper tab "Remove failed"). Server-derived set only — the
+    request body cannot name ASINs — and refused while Amazon
+    work runs so it can never race a live verify/scrape."""
+    if _amazon_busy():
+        return jsonify({"error": "Amazon work is running — wait "
+                                 "for it to finish."}), 409
+    with lock:
+        results = state.get("results") or []
+        removed = 0
+        kept_groups = []
+        for grp in results:
+            kept = []
+            for it in grp.get("items") or []:
+                verdict = it.get("verify") or {}
+                if verdict.get("status") and \
+                        verdict.get("status") != "ok":
+                    removed += 1
+                else:
+                    kept.append(it)
+            if kept:
+                grp["items"] = kept
+                kept_groups.append(grp)
+        state["results"] = kept_groups
+        total = sum(len(g["items"]) for g in kept_groups)
+        state["totalCollected"] = total
+        state["duplicateAsins"] = find_duplicate_asins(kept_groups)
+        state["lastCsvContent"] = build_csv(kept_groups)
+        state["status"] = (
+            f"Removed {removed} failed ASIN"
+            f"{'s' if removed != 1 else ''} ({total} remaining)."
+            if removed else "No failed ASINs to remove.")
+    save_results(state["results"])
+    return jsonify({"success": True, "removed": removed,
+                    "total": total})
+
+
+@app.route("/api/inputs/clear-log", methods=["POST"])
+def api_inputs_clear_log():
+    """Clear the Video Inputs Download Log (progress rows only —
+    zips and Drive state untouched). Refused while a download or
+    Auto Collect run owns the live progress list."""
+    with lock:
+        if state.get("isDownloadingInputs") \
+                or state["autoCollect"].get("running"):
+            return jsonify({"error": "A download is running — "
+                                     "stop it first."}), 409
+        state["inputsProgress"] = []
+    return jsonify({"success": True})
 
 
 @app.route("/api/clear", methods=["POST"])

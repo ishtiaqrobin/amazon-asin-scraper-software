@@ -186,6 +186,25 @@ VERIFY_CASES = [
       "body_text": "",
       "page_url": "https://www.amazon.com/checkpoint/continue?token=v1.abc"},
      "blocked"),
+    # 2026-12-16 false positive: normal dp page, title + In Stock
+    # extracted, footer mentions automated access -> ok, not blocked.
+    ("footer automated access with title+stock",
+     {"keyword": "roborock qrevo curv",
+      "dp_title": "roborock Qrevo Curv Robot Vacuum and Mop",
+      "body_text": "In Stock. Add to Cart. Conditions of Use: "
+                   "automated access to Amazon data is prohibited.",
+      "dp_availability": "In Stock"},
+     "ok"),
+    ("block page no title",
+     {"keyword": "yogurt maker", "dp_title": "",
+      "body_text": "Access restricted. Automated access."},
+     "blocked"),
+    ("checkpoint url with title",
+     {"keyword": "yogurt maker",
+      "dp_title": "Euro Cuisine YMX650 Yogurt Maker",
+      "body_text": "In Stock",
+      "page_url": "https://www.amazon.com/checkpoint/continue"},
+     "blocked"),
     ("captcha url only",
      {"keyword": "yogurt maker", "dp_title": "",
       "body_text": "",
@@ -1718,7 +1737,8 @@ def run_auto_collect_tests():
     html = open(os.path.join(os.path.dirname(__file__),
                              "templates", "index.html"),
                 encoding="utf-8").read()
-    toggle_at = html.find("auto-channel-toggle")
+    toggle_at = html.find(
+        "box.querySelectorAll('.auto-channel-toggle')")
     handler = html[toggle_at:toggle_at + 900] if toggle_at >= 0 else ""
     check("channel toggle saves immediately (no debounce race)",
           "await saveSettingsNow()" in handler
@@ -2477,7 +2497,20 @@ def run_post_data_tests():
         "rating_text": "4.2 out of 5 stars",
         "review_count_text": "453 ratings",
         "rating_distribution": {"5 star": "60%"},
-        "review_themes": ["Mapping", "Dock size"],
+        "review_themes": ["Positive aspect, mapping, 210 mentions",
+                          "Mixed aspect, dock size, 64 mentions",
+                          "Customer Reviews, including Product Star "
+                          "Ratings help customers to learn more about "
+                          "the product"],
+        "review_ai_summary": "Customers say the mapping is accurate "
+                             "and the dock empties reliably.",
+        "top_reviews": [
+            {"rating": "5.0 out of 5 stars", "title": "Great mapper",
+             "body": "x" * 900, "helpful": "12 people found this helpful"},
+            {"rating": "2.0 out of 5 stars", "title": "Dock is loud",
+             "body": "Empties at night.", "helpful": ""},
+            {"rating": "", "title": "", "body": "", "helpful": ""},
+        ],
         "top_highlights": highlights,
         "about": ["LiDAR mapping", "Self-empty dock"],
         "description": "Desc", "aplus_text": "A+ text",
@@ -2545,7 +2578,7 @@ def run_post_data_tests():
     check("data_completeness lists missing fields",
           "title" in comp["present"] and "brand" in comp["present"]
           and "A+ content" in comp["missing"]
-          and comp["score"].endswith("/13"))
+          and comp["score"].endswith("/14"))
     # Images are downloaded after shape_product(), so completeness must
     # be recomputed or "images" would always read missing.
     check("data_completeness counts downloaded images",
@@ -2649,13 +2682,941 @@ def run_post_data_tests():
           len(gaps) > 1
           and all(pd.ASIN_GAP_SECONDS[0] <= g <= pd.ASIN_GAP_SECONDS[1]
                   for g in gaps))
-    check("pacing: scroll is stepped, not one jump",
-          pd.SCROLL_STEPS >= 2 and pd.SCROLL_PAUSE_SECONDS > 0)
+    # Anti-block (2026-12-16): verify gap longer + jittered,
+    # Windows UA, warmup/dwell move the mouse without raising.
+    vgaps = {pd.verify_gap_seconds() for _ in range(40)}
+    check("antiblock: verify gap 6-12s jittered",
+          len(vgaps) > 1 and all(6.0 <= g <= 12.0 for g in vgaps))
+    from scraper import Scraper as _AS
+    check("antiblock: Windows UA, no Linux/126 mismatch",
+          "Windows NT 10.0" in _AS._UA and "Linux" not in _AS._UA)
+    class _Mouse:
+        def __init__(self): self.moves = 0; self.wheels = 0
+        def move(self, *a, **k): self.moves += 1
+        def wheel(self, *a, **k): self.wheels += 1
+    class _Page:
+        url = "https://www.amazon.com/"
+        def __init__(self): self.mouse = _Mouse()
+        def goto(self, *a, **k): pass
+    _pg = _Page()
+    pd.human_warmup(_pg, rng=__import__('random').Random(3))
+    pd.human_dp_dwell(_pg, rng=__import__('random').Random(3))
+    check("antiblock: warmup+dwell mouse activity",
+          _pg.mouse.moves >= 4 and _pg.mouse.wheels >= 3)
+    class _BadPage:
+        url = ""
+        @property
+        def mouse(self): raise RuntimeError("no mouse")
+        def goto(self, *a, **k): raise RuntimeError("blocked")
+    pd.human_warmup(_BadPage())
+    pd.human_dp_dwell(_BadPage())
+    check("antiblock: warmup/dwell failures never raise", True)
+    # Slow scroll plan: small jittered steps, capped time/steps.
+    import random as _random
+    plan = pd.scroll_step_plan(12000, 900, rng=_random.Random(7))
+    check("scroll plan: many small steps, none a viewport jump",
+          len(plan) >= 5
+          and all(0 < d < 900 for d, _pause in plan))
+    check("scroll plan: pauses jittered within bounds",
+          len({pause for _d, pause in plan}) > 1
+          and all(pd.SCROLL_PAUSE_SECONDS[0] <= pause
+                  <= pd.SCROLL_PAUSE_SECONDS[1]
+                  for _d, pause in plan))
+    check("scroll plan: capped steps + total pause",
+          len(plan) <= pd.SCROLL_MAX_STEPS
+          and sum(pause for _d, pause in plan)
+          <= pd.SCROLL_MAX_SECONDS + 0.001)
+    check("scroll plan: short/unknown page -> no scroll",
+          pd.scroll_step_plan(800, 900) == []
+          and pd.scroll_step_plan(0, 0) == []
+          and pd.scroll_step_plan(None, None) == [])
+    tall = pd.scroll_step_plan(200000, 900, rng=_random.Random(3))
+    check("scroll plan: very tall page still capped",
+          len(tall) <= pd.SCROLL_MAX_STEPS
+          and sum(pause for _d, pause in tall)
+          <= pd.SCROLL_MAX_SECONDS + 0.001)
+
+    # Review boilerplate filter (owner zip 2026-12-14 evidence).
+    boiler = [
+        "Customer Reviews, including Product Star Ratings help "
+        "customers to learn more about the product and decide "
+        "whether it is the right product for them.",
+        "To calculate the overall star rating and percentage "
+        "breakdown by star, we don't use a simple average. "
+        "Instead, our system considers things like how recent a "
+        "review is and if the reviewer bought the item on Amazon.",
+    ]
+    check("review boilerplate detected",
+          all(pd.is_review_boilerplate(t) for t in boiler)
+          and not pd.is_review_boilerplate("Durability (123 mentions)"))
+    check("review themes cleaned (boilerplate/dupes dropped)",
+          pd.clean_review_themes(boiler + ["Durability (123 mentions)",
+                                           "Durability (123 mentions)"])
+          == ["Durability (123 mentions)"])
+    check("review summary boilerplate -> empty, real kept",
+          pd.clean_review_summary(boiler[0]) == ""
+          and pd.clean_review_summary("Customers say it works.")
+          == "Customers say it works.")
+    check("shape: review summary/themes/top reviews wired internal",
+          prod["internal_only"]["review_ai_summary"].startswith(
+              "Customers say")
+          and prod["internal_only"]["review_themes"]
+          == ["Positive aspect, mapping, 210 mentions",
+              "Mixed aspect, dock size, 64 mentions"]
+          and len(prod["internal_only"]["top_reviews"]) == 2
+          and prod["internal_only"]["top_reviews"][0]["rating"] == 5.0
+          and len(prod["internal_only"]["top_reviews"][0]["body"])
+          == 600)
+    check("info.txt: customers say + top reviews internal label",
+          "Customers say" in info
+          and "Top reviews (internal only" in info
+          and "never publish" in info
+          and "Great mapper" in info)
+    check("completeness: review summary present",
+          "review summary" in pd.data_completeness(prod)["present"])
+
+    # Comparison CSS junk cleaning (exact owner-zip string).
+    junk = ("4.6 out of 5 stars .aplus-v2 "
+            ".aplus-review-right-padding { padding-right: 0.1rem; } "
+            "4.6 out of 5 stars 3,150")
+    check("comparison CSS junk stripped + stars deduped",
+          pd.clean_comparison_value(junk)
+          == "4.6 out of 5 stars 3,150")
+    check("comparison plain value untouched",
+          pd.clean_comparison_value("$54.38") == "$54.38"
+          and pd.clean_comparison_value("Aluminum") == "Aluminum")
+    dirty = pd.normalize_comparison({"columns": [
+        {"asin": "B0AAAAAAAA", "title": "Widget"}],
+        "rows": [{"label": "Customer Reviews", "values": [junk]}]})
+    check("normalize_comparison cleans cells",
+          dirty["rows"][0]["values"] == ["4.6 out of 5 stars 3,150"])
+    styled = pd.parse_comparison_table_html(
+        "<table><tr><th></th><th><a href='/dp/B0AAAAAAAA'>W</a></th>"
+        "</tr><tr><th>Customer Reviews</th><td><style>.aplus-v2 "
+        "{ padding: 0; }</style>4.6 out of 5 stars 3,150</td></tr>"
+        "</table>")
+    check("comparison HTML parser drops <style> content",
+          styled and styled["rows"][0]["values"]
+          == ["4.6 out of 5 stars 3,150"])
+
+    # Aspect serialized-state parser + reviews scroll plan
+    # (owner zip 2026-12-14: summary present, themes/top empty).
+    snippets = [
+        '{"aspectName":"Durability","positiveCount":38,'
+        '"negativeCount":7,"mentionCount":45}',
+        '{"name":"Ease of assembly","sentiment":"positive",'
+        '"count":21}',
+        '{"name":"Unrelated Product","price":1999}',
+        'not json at all {{{',
+    ]
+    themes = pd.parse_aspect_state(snippets)
+    check("aspect state: name+counts parsed, unrelated dropped",
+          themes == ["Durability (45 mentions; 38 positive, "
+                     "7 negative)",
+                     "Ease of assembly (21 mentions)"])
+    check("aspect state: empty/garbage -> []",
+          pd.parse_aspect_state([]) == []
+          and pd.parse_aspect_state([None, ""]) == [])
+    import random as _r2
+    rplan = pd.scroll_to_reviews_plan(6000, 900, rng=_r2.Random(5))
+    check("reviews scroll: gradual capped steps toward anchor",
+          0 < len(rplan) <= pd.REVIEWS_SCROLL_MAX_STEPS
+          and all(0 < d < 900 for d, _p in rplan)
+          and sum(p for _d, p in rplan)
+          <= pd.REVIEWS_SCROLL_MAX_SECONDS + 0.001)
+    check("reviews scroll: past anchor scrolls up gently",
+          all(d < 0 for d, _p in pd.scroll_to_reviews_plan(
+              -4000, 900, rng=_r2.Random(5))))
+    check("reviews scroll: in view / unknown -> no scroll",
+          pd.scroll_to_reviews_plan(100, 900) == []
+          and pd.scroll_to_reviews_plan(None, None) == [])
+    note = pd.review_section_note({"internal_only": {
+        "review_ai_summary": "Customers say it works.",
+        "review_themes": [], "top_reviews": [],
+        "review_debug": {"reviews_section_present": True,
+                         "review_cards": 0, "aspect_elements": 0}}})
+    check("review note: themes-only diagnostic, top reviews "
+          "opportunistic (never flagged)",
+          "aspect themes" in note and "top reviews" not in note
+          and pd.review_section_note({"internal_only": {
+              "review_ai_summary": "Customers say it works.",
+              "review_themes": ["Positive aspect, quality, "
+                                "10 mentions"],
+              "top_reviews": []}}) == "")
+    check("review note: complete data -> no note",
+          pd.review_section_note(prod) == "")
+
+    check("reviews reach: keeps going while anchor far below",
+          pd.reviews_scroll_should_continue(5000, 900, 3, 4.0)
+          and pd.reviews_scroll_should_continue(
+              5000, 900, pd.REVIEWS_SCROLL_MAX_STEPS - 1, 4.0))
+    check("reviews reach: stops in view / bottom / caps",
+          not pd.reviews_scroll_should_continue(100, 900, 3, 4.0)
+          and not pd.reviews_scroll_should_continue(
+              5000, 900, 3, 4.0, near_bottom=True)
+          and not pd.reviews_scroll_should_continue(
+              5000, 900, pd.REVIEWS_SCROLL_MAX_STEPS, 4.0)
+          and not pd.reviews_scroll_should_continue(
+              5000, 900, 3, pd.REVIEWS_SCROLL_MAX_SECONDS))
+    check("reviews reach: anchor missing -> scroll until bottom",
+          pd.reviews_scroll_should_continue(
+              900, 900, 3, 4.0, anchor_found=False)
+          and not pd.reviews_scroll_should_continue(
+              900, 900, 3, 4.0, near_bottom=True,
+              anchor_found=False))
+    check("reviews reach: caps sufficient for tall pages",
+          pd.REVIEWS_SCROLL_MAX_STEPS >= 24
+          and pd.REVIEWS_SCROLL_MAX_SECONDS >= 30)
+
+    # Theme junk filter (exact owner-zip variant lines).
+    # Top reviews opportunistic: parser kept, no extra scroll.
+    junk_themes = [
+        "Color: WhiteSize: 2 PackVerified Purchase",
+        "Color: BlackSize: 2 PackVerified Purchase",
+        'Size: 21"D X 12-20"W (4 Pack)Color: WhiteVerified Purchase',
+        "Condition: Used - Very GoodSize: 21\"D X 12-20\"W "
+        "(4 Pack)Color: WhiteVerified Purchase",
+        "Style: Modern", "Pattern Name: Striped",
+    ]
+    real_themes = [
+        "Positive aspect, quality, 1524 mentions",
+        "Mixed aspect, sturdiness, 836 mentions",
+        "Durability (45 mentions; 38 positive, 7 negative)",
+    ]
+    check("theme junk: variant/verified lines dropped, real kept",
+          pd.clean_review_themes(junk_themes + real_themes)
+          == real_themes
+          and all(pd.is_theme_junk(t) for t in junk_themes)
+          and not any(pd.is_theme_junk(t) for t in real_themes))
+    card_text = ("5.0 out of 5 stars\nWorks great in our cabinet\n"
+                 "Reviewed in the United States on December 1, 2026\n"
+                 "Color: WhiteSize: 2 PackVerified Purchase\n"
+                 "Slides smoothly and holds heavy pans without "
+                 "wobbling at all.\n"
+                 "12 people found this helpful")
+    parsed = pd.parse_review_card_text(card_text)
+    check("review card text fallback parses rating/title/body",
+          parsed and parsed["title"] == "Works great in our cabinet"
+          and "Slides smoothly" in parsed["body"]
+          and "Verified Purchase" not in parsed["body"]
+          and parsed["helpful"].startswith("12 people"))
+    check("review card text fallback rejects placeholder",
+          pd.parse_review_card_text(
+              "Sign in to see all reviews and write a review") is None
+          and pd.parse_review_card_text("") is None
+          and pd.parse_review_card_text("Top reviews from the "
+                                      "United States") is None)
+    shaped = pd.shape_top_reviews([
+        {"rating": "", "title": "", "body": "", "text": card_text},
+        {"rating": "", "title": "", "body": "", "text": card_text},
+        {"rating": "4.0 out of 5 stars", "title": "Good",
+         "body": "Solid.", "helpful": ""}])
+    check("shape top reviews: text fallback + dedupe",
+          len(shaped) == 2 and shaped[0]["rating"] == 5.0
+          and shaped[1]["title"] == "Good")
+    mashed1 = (
+        "Fantastic to install very easyReviewed in the United "
+        "States on November 23, 2026Brief content visible, double "
+        "tap to read full content.Full content visible, double tap "
+        "to read brief content.Fantastic to install very easy and "
+        "as long as you measure properly these are perfect to "
+        "organize !Read moreRead lessHelpfulSending feedback..."
+        "Thank you for your feedback.Sorry, we failed to record "
+        "your vote. Please try againReportSending feedback..."
+        "Thanks, we'll investigate in the next few days.Sorry, We "
+        "failed to report this review. Please try again")
+    mashed2 = (
+        "A+++ So far!Reviewed in the United States on December 8, "
+        "2026Brief content visible, double tap to read full "
+        "content.Full content visible, double tap to read brief "
+        "content.I'm going to give this a five to start off "
+        "because I have not stuck anything on them yet but they "
+        "were pretty easy to install and you will have no issues."
+        "Read moreRead lessHelpfulSending feedback...Thank you "
+        "for your feedback.")
+    p1 = pd.parse_mashed_review_text(mashed1)
+    p2 = pd.parse_mashed_review_text(mashed2)
+    check("mashed review parse: title/body/date split, junk cut",
+          p1 and p1["title"] == "Fantastic to install very easy"
+          and p1["body"].startswith("Fantastic to install very "
+                                    "easy and as long as")
+          and p1["body"].endswith("perfect to organize !")
+          and "feedback" not in p1["body"]
+          and p1["review_date"] == "November 23, 2026"
+          and p2 and p2["title"] == "A+++ So far!"
+          and p2["body"].endswith("you will have no issues.")
+          and p2["review_date"] == "December 8, 2026")
+    shaped_mashed = pd.shape_top_reviews([
+        {"rating": 5.0, "title": mashed1, "body": "", "helpful": ""},
+        {"rating": 5.0, "title": mashed1, "body": "", "helpful": ""},
+        {"rating": "", "title": "Read moreRead lessHelpfulSending "
+         "feedback...Thank you for your feedback.", "body": ""}])
+    check("shape top reviews: mashed title re-parsed + dedupe",
+          len(shaped_mashed) == 1
+          and shaped_mashed[0]["title"]
+          == "Fantastic to install very easy"
+          and "perfect to organize" in shaped_mashed[0]["body"]
+          and shaped_mashed[0]["review_date"]
+          == "November 23, 2026")
+    check("mashed parse rejects junk-only / clean text",
+          pd.parse_mashed_review_text(
+              "Read moreRead lessHelpfulSending feedback...") is None
+          and pd.parse_mashed_review_text(
+              "Works great. Slides smoothly.") is None
+          and pd.parse_review_card_text(card_text)["title"]
+          == "Works great in our cabinet")
+
+
+    # Verify-only panel helpers (2026-12-15)
+    vent = pd.parse_verify_input(
+        "B0DWXBCQVP, B0GXFHY7Y2\n"
+        "B0G5Y3LN8M | Dreame D10 Plus Gen 2\n"
+        "junk line\nB0DWXBCQVP\nB0FK2HPNCB | eufy Omni C20, wash dock")
+    check("verify input parse: comma/line/expected/dedupe",
+          [e["asin"] for e in vent] == ["B0DWXBCQVP", "B0GXFHY7Y2",
+                                        "B0G5Y3LN8M", "B0FK2HPNCB"]
+          and vent[2]["expected"] == "Dreame D10 Plus Gen 2"
+          and vent[3]["expected"] == "eufy Omni C20, wash dock"
+          and vent[0]["expected"] == "")
+    check("verify input parse: empty/garbage",
+          pd.parse_verify_input("") == []
+          and pd.parse_verify_input("hello world") == [])
+    check("accessory warning: replacement/filter lead",
+          bool(pd.accessory_warning(
+              "Replacement Dust Bags for Roborock Q7, 6 Pack"))
+          and bool(pd.accessory_warning(
+              "HEPA Filter Compatible with eufy Omni C20"))
+          and bool(pd.accessory_warning(
+              "Side Brushes for Dreame D10 Plus")))
+    check("accessory warning: real product with filter mention ok",
+          pd.accessory_warning(
+              "Roborock Q7 M5+ Robot Vacuum with Self-Empty Dock, "
+              "HEPA Filter, 10000Pa Suction") == ""
+          and pd.accessory_warning(
+              "eufy Omni C20 Robot Vacuum and Mop with Wash Dock") == "")
+    check("expected match: model tokens",
+          pd.expected_match("Roborock Q7 M5+",
+                            "roborock Q7 M5+ Robot Vacuum")[0]
+          and not pd.expected_match(
+              "Roborock Q7 M5+", "Roborock Q7 Max Robot Vacuum")[0]
+          and pd.expected_match("", "anything")[0])
+    dup_rows = [
+        {"asin": "B0AAAAAAAA", "title": "REALINN Pull Out Cabinet "
+         "Organizer 2 Pack White"},
+        {"asin": "B0BBBBBBBB", "title": "REALINN Pull Out Cabinet "
+         "Organizer Black"},
+        {"asin": "B0CCCCCCCC", "title": "Totally Bamboo Banana "
+         "Holder Stand for Kitchen Counter"}]
+    dup_warn = pd.duplicate_verify_warnings(dup_rows)
+    check("duplicate variant warning",
+          "B0AAAAAAAA" in dup_warn and "B0BBBBBBBB" in dup_warn
+          and "B0CCCCCCCC" not in dup_warn)
+    ok_row = pd.shape_verify_row(
+        {"asin": "B0G5Y3LN8M", "expected": "Dreame D10 Plus Gen 2"},
+        {"status": "ok", "reason": "",
+         "title": "Dreame D10 Plus Gen 2 Robot Vacuum",
+         "price": "$199.99"}, availability="In Stock")
+    check("shape verify row ok",
+          ok_row["status"] == "ok" and ok_row["stock"] == "In Stock"
+          and ok_row["price"] == "$199.99" and not ok_row["warnings"])
+    mm_row = pd.shape_verify_row(
+        {"asin": "B0AAAAAAAA", "expected": "Roborock Q7 M5+"},
+        {"status": "ok", "reason": "",
+         "title": "Roborock Q7 Max Robot Vacuum", "price": ""})
+    check("shape verify row expected mismatch",
+          mm_row["status"] == "mismatch" and mm_row["warnings"])
+    acc_row = pd.shape_verify_row(
+        {"asin": "B0BBBBBBBB", "expected": ""},
+        {"status": "ok", "reason": "",
+         "title": "Replacement Filter for Roborock Q7", "price": ""})
+    check("shape verify row accessory mismatch",
+          acc_row["status"] == "mismatch")
+    un_row = pd.shape_verify_row(
+        {"asin": "B0CCCCCCCC", "expected": ""},
+        {"status": "unavailable", "reason": "no offer",
+         "title": "Some Robot Vacuum", "price": ""})
+    check("shape verify row unavailable stock",
+          un_row["status"] == "unavailable"
+          and un_row["stock"] == "Out of stock")
+
+    # Paste-clean helpers (2026-12-16 shortcuts; JS mirrors these)
+    messy = ("1. Roborock Q7 M5+ — B0DWX69JVG\n"
+             "2. Dreame D10 Plus (B0G5Y3LN8M)\n"
+             "https://www.amazon.com/dp/B0GD1XTMFN/ref=sr_1_1\n"
+             "duplicate B0DWX69JVG, ordinary ROBOROCKQ7 SOMETHING1")
+    check("paste-clean extract: list/URL/dedupe/no false positive",
+          pd.extract_asins_clean(messy)
+          == ["B0DWX69JVG", "B0G5Y3LN8M", "B0GD1XTMFN"])
+    check("paste-clean extract: comma/space/lowercase/isbn",
+          pd.extract_asins_clean("b0dwx69jvg, B0G5Y3LN8M 0306406152")
+          == ["B0DWX69JVG", "B0G5Y3LN8M", "0306406152"])
+    check("paste-clean extract: empty/words only",
+          pd.extract_asins_clean("") == []
+          and pd.extract_asins_clean("best robot vacuum deals") == [])
+    check("verify clean: model-first forms -> ASIN | Model",
+          pd.clean_verify_lines(
+              "Roborock Q7 M5+ — B0DWX69JVG\n"
+              "Dreame D10 Plus Gen 2: B0G5Y3LN8M\n"
+              "1. eufy Omni C20 (B0FK2HPNCB)\n"
+              "**Yeedi C14 Pro Plus** — "
+              "https://www.amazon.com/gp/product/B0GY6LJXRP")
+          == ["B0DWX69JVG | Roborock Q7 M5+",
+              "B0G5Y3LN8M | Dreame D10 Plus Gen 2",
+              "B0FK2HPNCB | eufy Omni C20",
+              "B0GY6LJXRP | Yeedi C14 Pro Plus"])
+    check("verify clean: plain + ASIN|model preserved, junk dropped",
+          pd.clean_verify_lines(
+              "B0GD1XTMFN | eufy C10\nB0DWFZ8Q7M\njunk line here\n"
+              "B0GD1XTMFN | duplicate")
+          == ["B0GD1XTMFN | eufy C10", "B0DWFZ8Q7M"])
+    check("zip filename preview mirrors naming + slug cap",
+          pd.zip_filename("sweeppick", "Best Budget Robot Vacuum!",
+                          date="2026-12-16")
+          == "post-data-sweeppick-best-budget-robot-vacuum-2026-12-16.zip"
+          and pd.zip_filename("burrpick", "  ", date="2026-12-16")
+          == "post-data-burrpick-keyword-2026-12-16.zip"
+          and len(slugify("word " * 30)) <= 60)
+
+    # Shortcuts backend: draft settings, clear-log, clear-downloads
+    import app as app_module
+    client = app_module.app.test_client()
+    before = app_module.load_settings()
+    draft_keys = ("postDataSite", "postDataType", "postDataKeyword",
+                  "postDataAsins", "postVerifyAsins", "postDataTarget",
+                  "postDataAutoUpload")
+    r = client.post("/api/settings", json={
+        "postDataSite": "burrpick", "postDataType": "comparison",
+        "postDataKeyword": "best espresso machine",
+        "postDataAsins": "B0DWX69JVG\nB0G5Y3LN8M",
+        "postVerifyAsins": "B0DWX69JVG | Roborock Q7 M5+",
+        "postDataTarget": 2, "postDataAutoUpload": True})
+    saved = app_module.load_settings()
+    check("post data draft settings persist",
+          r.status_code == 200
+          and saved.get("postDataSite") == "burrpick"
+          and saved.get("postDataType") == "comparison"
+          and saved.get("postDataKeyword") == "best espresso machine"
+          and saved.get("postDataAsins") == "B0DWX69JVG\nB0G5Y3LN8M"
+          and saved.get("postVerifyAsins")
+          == "B0DWX69JVG | Roborock Q7 M5+"
+          and saved.get("postDataTarget") == 2
+          and saved.get("postDataAutoUpload") is True)
+    bad = app_module.sanitize_settings({
+        "postDataSite": "evil", "postDataType": "nope",
+        "postDataTarget": 999, "postDataKeyword": "x" * 500,
+        "postDataAutoUpload": "yes"})
+    check("post data draft settings sanitized",
+          bad.get("postDataSite") == "sweeppick"
+          and bad.get("postDataType") == "roundup"
+          and bad.get("postDataTarget") == 50
+          and len(bad.get("postDataKeyword") or "") == 200
+          and bad.get("postDataAutoUpload") is True)
+    check("post data target unparseable dropped",
+          "postDataTarget" not in app_module.sanitize_settings(
+              {"postDataTarget": "abc"}))
+    page = client.get("/").get_data(as_text=True)
+    new_ids = ["postKeywordCopyBtn", "postKeywordClearBtn",
+               "postZipPreview", "postDataAsinCount", "postAsinsCopyBtn",
+               "postAsinsPasteBtn", "postAsinsCleanBtn",
+               "postAsinsClearBtn", "postDataTarget",
+               "postVerifyTheseBtn", "postClearFormBtn",
+               "postDataAutoUpload", "postDataLogElapsed",
+               "postLogCopyBtn", "postLogClearBtn",
+               "postDataZipsSize", "postZipsClearBtn", "postZipsSearch",
+               "postVerifyCount", "postVerifyCopyBtn",
+               "postVerifyPasteBtn", "postVerifyCleanBtn",
+               "postVerifyClearBtn", "postVerifySummary",
+               "postVerifyCopyResultsBtn", "postVerifyCopyOkBtn",
+               "postVerifyCopyFailedBtn", "postVerifyReverifyBtn",
+               "postVerifyRemoveFailedBtn", "toast-action"]
+    check("shortcuts UI ids render exactly once",
+          all(page.count(f'id="{i}"') == 1 for i in new_ids))
+    check("draft restored in rendered page",
+          "best espresso machine" in page
+          and "B0DWX69JVG | Roborock Q7 M5+" in page)
+    client.post("/api/settings",
+                json={k: before.get(k) for k in draft_keys})
+
+    with app_module.lock:
+        app_module.state["postDataProgress"] = [
+            {"asin": "B0DWX69JVG", "status": "done", "note": ""}]
+        app_module.state["isCollectingPostData"] = False
+    r = client.post("/api/post-data/clear-log")
+    check("clear log empties progress",
+          r.status_code == 200
+          and app_module.state["postDataProgress"] == [])
+    with app_module.lock:
+        app_module.state["postDataProgress"] = [
+            {"asin": "B0DWX69JVG", "status": "running", "note": ""}]
+        app_module.state["isCollectingPostData"] = True
+    r = client.post("/api/post-data/clear-log")
+    check("clear log refused while collecting",
+          r.status_code == 409
+          and len(app_module.state["postDataProgress"]) == 1)
+    with app_module.lock:
+        app_module.state["isCollectingPostData"] = False
+        app_module.state["postDataProgress"] = []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        real_outputs = pd.OUTPUTS_DIR
+        pd.OUTPUTS_DIR = tmp
+        try:
+            for name in ("post-data-sweeppick-a-2026-12-16.zip",
+                         "other.zip", "keep.txt"):
+                with open(os.path.join(tmp, name), "wb") as f:
+                    f.write(b"zip")
+            os.makedirs(os.path.join(tmp, "sub"))
+            with open(os.path.join(tmp, "sub", "inner.zip"), "wb") as f:
+                f.write(b"zip")
+            fd, outside = tempfile.mkstemp(suffix=".zip")
+            with os.fdopen(fd, "wb") as f:
+                f.write(b"zip")
+            try:
+                os.symlink(outside, os.path.join(tmp, "link.zip"))
+                have_symlink = True
+            except (OSError, NotImplementedError):
+                have_symlink = False
+            with app_module.lock:
+                app_module.state["isCollectingPostData"] = True
+            r = client.post("/api/post-data/clear-downloads")
+            check("clear downloads refused while collecting",
+                  r.status_code == 409
+                  and os.path.isfile(os.path.join(
+                      tmp, "post-data-sweeppick-a-2026-12-16.zip")))
+            with app_module.lock:
+                app_module.state["isCollectingPostData"] = False
+                app_module.state["postDataUploads"] = {
+                    "other.zip": {"status": "uploading"}}
+            r = client.post("/api/post-data/clear-downloads")
+            check("clear downloads refused while uploading",
+                  r.status_code == 409
+                  and os.path.isfile(os.path.join(tmp, "other.zip")))
+            with app_module.lock:
+                app_module.state["postDataUploads"] = {}
+            r = client.post("/api/post-data/clear-downloads")
+            body = r.get_json() or {}
+            check("clear downloads removes only top-level zips",
+                  r.status_code == 200 and body.get("removed") == 2
+                  and not os.path.exists(os.path.join(
+                      tmp, "post-data-sweeppick-a-2026-12-16.zip"))
+                  and not os.path.exists(os.path.join(tmp, "other.zip"))
+                  and os.path.isfile(os.path.join(tmp, "keep.txt"))
+                  and os.path.isfile(os.path.join(
+                      tmp, "sub", "inner.zip")))
+            check("clear downloads keeps symlink target",
+                  not have_symlink or os.path.isfile(outside))
+            if os.path.isfile(outside):
+                os.remove(outside)
+        finally:
+            pd.OUTPUTS_DIR = real_outputs
+            with app_module.lock:
+                app_module.state["postDataZips"] = pd.scan_post_data_zips()
+                app_module.state["postDataUploads"] = {}
+                app_module.state["isCollectingPostData"] = False
+
 
     passed = sum(1 for _label, ok in cases if ok)
     for label, ok in cases:
         print(f"{'PASS' if ok else 'FAIL'}  {label}")
     print(f"POST-DATA TESTS: {passed}/{len(cases)} passed")
+    return 0 if passed == len(cases) else 1
+
+
+def run_tabs_tests():
+    """Tabs shortcuts (2026-12-16): Scraper/Video Inputs/Auto
+    Collect small features. No network, no Amazon."""
+    import subprocess
+    import tempfile
+    import time as _time
+    cases = []
+
+    def check(label, ok):
+        cases.append((label, bool(ok)))
+
+    import app as app_module
+    client = app_module.app.test_client()
+
+    # -- Verify scope (re-verify failed only) --
+    def _item(asin, status=None):
+        item = {"asin": asin, "title": f"Product {asin}",
+                "link": f"https://www.amazon.com/dp/{asin}",
+                "price": "$9.99", "rating": 4.5, "reviewCount": 10,
+                "sales": 100, "salesString": "100+ bought"}
+        if status:
+            item["verify"] = {"status": status}
+        return item
+    results = [
+        {"keyword": "knife set", "items": [
+            _item("B0AAAAAAAA", "ok"),
+            _item("B0BBBBBBBB", "mismatch"),
+            _item("B0CCCCCCCC")]},
+        {"keyword": "air fryer", "items": [
+            _item("B0DDDDDDDD", "unavailable"),
+            _item("B0BBBBBBBB", "mismatch")]}]
+    check("verify scope onlyFailed derives failed set deduped",
+          app_module._verify_scope({"onlyFailed": True}, results)
+          == ["B0BBBBBBBB", "B0DDDDDDDD"])
+    check("verify scope onlyAsins validated/deduped/capped form",
+          app_module._verify_scope(
+              {"onlyAsins": ["b0aaaaaaaa", "junk", "B0AAAAAAAA",
+                             "B0EEEEEEEE"]}, results)
+          == ["B0AAAAAAAA", "B0EEEEEEEE"])
+    check("verify scope absent = verify all (None)",
+          app_module._verify_scope({}, results) is None
+          and app_module._verify_scope({"onlyAsins": "nope"},
+                                       results) is None)
+    check("verify scope onlyFailed with none failed = empty",
+          app_module._verify_scope(
+              {"onlyFailed": True},
+              [{"keyword": "k", "items": [
+                  {"asin": "B0AAAAAAAA",
+                   "verify": {"status": "ok"}}]}]) == [])
+
+    # -- Remove failed endpoint --
+    with app_module.lock:
+        saved_results = app_module.state.get("results")
+        saved_status = app_module.state.get("status")
+        app_module.state["results"] = json.loads(json.dumps(results))
+        app_module.state["isVerifying"] = True
+    r = client.post("/api/delete-failed-asins")
+    check("remove failed refused while Amazon busy",
+          r.status_code == 409
+          and sum(len(g["items"])
+                  for g in app_module.state["results"]) == 5)
+    with app_module.lock:
+        app_module.state["isVerifying"] = False
+    r = client.post("/api/delete-failed-asins")
+    body = r.get_json() or {}
+    kept = [it["asin"] for g in app_module.state["results"]
+            for it in g["items"]]
+    check("remove failed keeps ok + unverified only",
+          r.status_code == 200 and body.get("removed") == 3
+          and body.get("total") == 2
+          and kept == ["B0AAAAAAAA", "B0CCCCCCCC"])
+    r = client.post("/api/delete-failed-asins")
+    check("remove failed again is a no-op",
+          r.status_code == 200
+          and (r.get_json() or {}).get("removed") == 0)
+    with app_module.lock:
+        app_module.state["results"] = saved_results
+        app_module.state["status"] = saved_status
+        app_module.state["totalCollected"] = sum(
+            len(g.get("items") or []) for g in saved_results or [])
+        app_module.state["duplicateAsins"] = find_duplicate_asins(
+            saved_results or [])
+    app_module.save_results(saved_results or [])
+
+    # -- Clear Video Inputs log --
+    with app_module.lock:
+        app_module.state["inputsProgress"] = [
+            {"keyword": "k", "asin": "B0AAAAAAAA",
+             "status": "done", "note": "", "steps": {}}]
+        app_module.state["isDownloadingInputs"] = True
+    r = client.post("/api/inputs/clear-log")
+    check("inputs clear log refused while downloading",
+          r.status_code == 409
+          and len(app_module.state["inputsProgress"]) == 1)
+    with app_module.lock:
+        app_module.state["isDownloadingInputs"] = False
+    r = client.post("/api/inputs/clear-log")
+    check("inputs clear log empties progress",
+          r.status_code == 200
+          and app_module.state["inputsProgress"] == [])
+
+    # -- Manual draft settings --
+    before = app_module.load_settings()
+    r = client.post("/api/settings", json={
+        "manualKeyword": "Air Fryer Paper Liners",
+        "manualAsins": "B0AAAAAAAA\nB0BBBBBBBB"})
+    saved = app_module.load_settings()
+    check("manual draft settings persist",
+          r.status_code == 200
+          and saved.get("manualKeyword") == "Air Fryer Paper Liners"
+          and saved.get("manualAsins") == "B0AAAAAAAA\nB0BBBBBBBB")
+    bad = app_module.sanitize_settings({
+        "manualKeyword": "x" * 500, "manualAsins": "y" * 9000,
+        "unknownKey": 1})
+    check("manual draft settings sanitized/capped",
+          len(bad.get("manualKeyword") or "") == 200
+          and len(bad.get("manualAsins") or "") == 5000
+          and "unknownKey" not in bad)
+    page = client.get("/").get_data(as_text=True)
+    check("manual draft restored in rendered page",
+          "Air Fryer Paper Liners" in page)
+    client.post("/api/settings", json={
+        "manualKeyword": before.get("manualKeyword") or "",
+        "manualAsins": before.get("manualAsins") or ""})
+
+    # -- New UI ids exactly once --
+    new_ids = ["tabDotScraper", "tabDotInputs", "tabDotPostData",
+               "tabDotAutoCollect", "mobDotScraper", "mobDotInputs",
+               "mobDotPostData", "mobDotAutoCollect", "cleanKwBtn",
+               "verifyTools", "verifySummaryBadge",
+               "reverifyFailedBtn", "removeFailedBtn",
+               "resultsToolbar", "resultsSearch", "resultsSort",
+               "inputsJobsDupWarn", "manualKeywordCopyBtn",
+               "manualKeywordClearBtn", "manualAsinCount",
+               "manualAsinsCopyBtn", "manualAsinsPasteBtn",
+               "manualAsinsCleanBtn", "manualAsinsClearBtn",
+               "inputsDownloadSummary", "inputsLogElapsed",
+               "inputsLogCopyBtn", "inputsLogClearBtn",
+               "inputsZipsSize", "inputsZipsSearch",
+               "autoLastReport", "autoReportCopyBtn",
+               "driveUploadSummary", "driveRetryFailedBtn",
+               "driveCancelAllBtn"]
+    check("tabs shortcuts UI ids render exactly once",
+          all(page.count(f'id="{i}"') == 1 for i in new_ids))
+    check("results sort uses shadcn custom select",
+          'id="resultsSort" class="shadcn-select" data-shadcn="true"' in page)
+
+    # -- Last report download endpoint safety --
+    with tempfile.TemporaryDirectory() as tmp:
+        real_dir = app_module.AUTO_REPORTS_DIR
+        app_module.AUTO_REPORTS_DIR = tmp
+        try:
+            for name, payload in (
+                    ("smart-picks-collect-report-2026-12-15.json",
+                     {"date": "2026-12-15"}),
+                    ("smart-picks-collect-report-2026-12-16.json",
+                     {"date": "2026-12-16"}),
+                    ("smart-picks-secret.json", {"secret": True}),
+                    ("other-collect-report-2026-12-16.json",
+                     {"date": "x"})):
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as f:
+                    json.dump(payload, f)
+            latest = app_module._latest_report_file("smart-picks")
+            check("latest report picks newest whitelisted file",
+                  latest is not None
+                  and os.path.basename(latest)
+                  == "smart-picks-collect-report-2026-12-16.json")
+            check("latest report rejects unknown/traversal channel",
+                  app_module._latest_report_file("other") is None
+                  and app_module._latest_report_file(
+                      "../smart-picks") is None
+                  and app_module._latest_report_file("") is None)
+            r = client.get("/api/auto-collect/report/smart-picks")
+            check("report download serves latest JSON",
+                  r.status_code == 200
+                  and (r.get_json() or {}).get("date")
+                  == "2026-12-16")
+            r = client.get("/api/auto-collect/report/nope")
+            check("report download unknown channel 404",
+                  r.status_code == 404)
+        finally:
+            app_module.AUTO_REPORTS_DIR = real_dir
+
+    # -- Test connection endpoint (mocked Drive layer) --
+    uploader = app_module.uploader
+    orig_connected = uploader.channel_connected
+    orig_test = uploader.test_channel_folders
+    try:
+        uploader.channel_connected = lambda names=None: True
+        uploader.test_channel_folders = (
+            lambda q, z, primary_project=None, project_names=None: {
+                "project": "amazon-tube-pro",
+                "queueFolder": q, "queueFolderExists": True,
+                "queueFiles": 3, "zipFolder": z,
+                "zipFolderExists": True, "zipFiles": 7})
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "smart-picks"})
+        body = r.get_json() or {}
+        check("test connection ok via mocked Drive",
+              r.status_code == 200 and body.get("ok") is True
+              and body.get("queueFiles") == 3
+              and body.get("zipFiles") == 7
+              and bool(body.get("checkedAt")))
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "nope"})
+        check("test connection unknown channel 400",
+              r.status_code == 400)
+        with app_module.lock:
+            app_module.state["autoCollect"]["running"] = True
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "smart-picks"})
+        check("test connection refused while auto collect runs",
+              r.status_code == 409)
+        with app_module.lock:
+            app_module.state["autoCollect"]["running"] = False
+        uploader.channel_connected = lambda names=None: False
+        r = client.post("/api/auto-collect/test-connection",
+                        json={"channel": "smart-picks"})
+        check("test connection not-connected reported",
+              r.status_code == 200
+              and (r.get_json() or {}).get("ok") is False)
+        # Timeout bound: slow read-only probe must not wedge.
+        uploader.channel_connected = lambda names=None: True
+
+        def slow_probe(*a, **k):
+            _time.sleep(0.3)
+            return {"project": "x"}
+        uploader.test_channel_folders = slow_probe
+        settings = app_module.load_settings()
+        channel = app_module._channel_settings("smart-picks",
+                                               settings)
+        result = app_module._test_channel_connection(
+            channel, settings, timeout=0.01)
+        check("test connection timeout bounded",
+              result.get("ok") is False
+              and "timed out" in (result.get("error") or ""))
+    finally:
+        uploader.channel_connected = orig_connected
+        uploader.test_channel_folders = orig_test
+        with app_module.lock:
+            app_module.state["autoCollect"]["running"] = False
+
+    # -- Drive test_channel_folders is GET-only --
+    with tempfile.TemporaryDirectory() as tmp:
+        du = DriveUploader(tmp)
+        calls = []
+
+        class _Proj:
+            name = "amazon-tube-pro"
+        du._channel_primary = (
+            lambda primary_project=None, project_names=None: _Proj())
+
+        def fake_api(proj, method, path, params=None,
+                     json_body=None):
+            calls.append((method, path))
+            q = (params or {}).get("q") or ""
+            if "mimeType = 'application/vnd.google-apps.folder'" in q:
+                if "Collect Queue" in q:
+                    return {"files": [{"id": "q1", "name": "Collect Queue"}]}
+                return {"files": [{"id": "z1", "name": "Video Inputs"}]}
+            if "'q1' in parents" in q:
+                return {"files": [
+                    {"id": "1", "name": "queue-2026-12-16.json"},
+                    {"id": "2", "name": "collect-report-2026-12-15.json"},
+                    {"id": "3", "name": "notes.txt"}]}
+            if "'z1' in parents" in q:
+                return {"files": [
+                    {"id": "4", "name": "a.zip"},
+                    {"id": "5", "name": "b.zip"},
+                    {"id": "6", "name": "c.txt"}]}
+            return {"files": []}
+        du._api = fake_api
+        result = du.test_channel_folders("Collect Queue",
+                                         "Video Inputs")
+        check("drive folder test counts queue/zips",
+              result.get("queueFolderExists") is True
+              and result.get("queueFiles") == 1
+              and result.get("zipFolderExists") is True
+              and result.get("zipFiles") == 2
+              and result.get("project") == "amazon-tube-pro")
+        check("drive folder test is GET-only (read-only)",
+              bool(calls)
+              and all(m == "GET" for m, _p in calls))
+
+    # -- JS logic harness (keyword clean, results sort/filter,
+    #    merge job) extracted from the real page script --
+    try:
+        import re as _re
+        with open(os.path.join(BASE, "templates", "index.html"),
+                  encoding="utf-8") as f:
+            html = f.read()
+        script = _re.findall(r"<script>(.*?)</script>", html,
+                             _re.S)[-1]
+
+        def extract(name):
+            start = script.index(f"function {name}(")
+            depth = 0
+            for i in range(script.index("{", start), len(script)):
+                if script[i] == "{":
+                    depth += 1
+                elif script[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return script[start:i + 1]
+            raise ValueError(name)
+
+        js = "\n".join([
+            "let resultsFilter = 'all';",
+            "let inputJobs = [];",
+            extract("cleanKeywordEntries"),
+            extract("cleanKeywordsText"),
+            extract("keywordPasteIsMessy"),
+            extract("parseResultPrice"),
+            extract("sortResultItems"),
+            extract("resultItemVisible"),
+            extract("mergeInputJob"),
+            """
+const assert = (label, cond) => {
+  if (!cond) { console.log('FAIL ' + label); process.exitCode = 1; }
+  else console.log('PASS ' + label);
+};
+assert('kw clean numbering/bullets/comma/tab/dedupe',
+  JSON.stringify(cleanKeywordsText(
+    '1. Chef Knife Set\\n2) air fryer, Chef Knife Set\\n- blender\\ttoaster'))
+  === JSON.stringify(['Chef Knife Set', 'air fryer', 'blender', 'toaster']));
+assert('kw messy detection',
+  keywordPasteIsMessy('1. a\\nb') && keywordPasteIsMessy('a, b')
+  && !keywordPasteIsMessy('chef knife set\\nair fryer'));
+const items = [
+  {asin:'B0AAAAAAAA', sales:10, rating:4.0, reviewCount:5, price:'$30.00'},
+  {asin:'B0BBBBBBBB', sales:99, rating:4.9, reviewCount:50, price:'$9.99'},
+  {asin:'B0CCCCCCCC', sales:50, rating:4.5, reviewCount:20, price:'N/A'}];
+assert('sort sales desc',
+  sortResultItems(items, 'sales')[0].asin === 'B0BBBBBBBB');
+assert('sort price asc, missing last',
+  sortResultItems(items, 'price-asc').map(i => i.asin).join(',')
+  === 'B0BBBBBBBB,B0AAAAAAAA,B0CCCCCCCC');
+assert('sort does not mutate input order',
+  items[0].asin === 'B0AAAAAAAA');
+const state = {duplicateAsins: {B0BBBBBBBB: ['k1', 'k2']}};
+const grp = {keyword: 'knife set'};
+resultsFilter = 'duplicate';
+assert('filter duplicate only',
+  resultItemVisible(grp, items[1], state, '')
+  && !resultItemVisible(grp, items[0], state, ''));
+resultsFilter = 'failed';
+assert('filter failed excludes ok/unverified',
+  resultItemVisible(grp, {asin:'B0DDDDDDDD', title:'x',
+    verify:{status:'mismatch'}}, state, '')
+  && !resultItemVisible(grp, {asin:'B0EEEEEEEE', title:'x',
+    verify:{status:'ok'}}, state, '')
+  && !resultItemVisible(grp, items[0], state, ''));
+resultsFilter = 'all';
+assert('search matches title/asin/keyword',
+  resultItemVisible(grp, {asin:'B0FFFFFFFF', title:'Big Blender'}, state, 'blender')
+  && resultItemVisible(grp, items[0], state, 'knife')
+  && !resultItemVisible(grp, items[0], state, 'zzz'));
+let r = mergeInputJob('Knife Set',
+  ['B0AAAAAAAA','B0BBBBBBBB','B0CCCCCCCC','B0DDDDDDDD',
+   'B0EEEEEEEE','B0FFFFFFFF']);
+assert('merge new job first5 ticked',
+  !r.merged && r.job.asins.filter(a => a.checked).length === 5);
+r = mergeInputJob('knife set', ['B0AAAAAAAA', 'B0GGGGGGGG']);
+assert('merge existing dedupes, new unticked past 5',
+  r.merged && r.added === 1 && r.job.asins.length === 7
+  && r.job.asins[6].checked === false
+  && inputJobs.length === 1);
+inputJobs[0].asins.forEach((a, i) => { a.checked = i < 3; });
+r = mergeInputJob('KNIFE SET', ['B0HHHHHHHH', 'B0IIIIIIII',
+  'B0JJJJJJJJ']);
+assert('merge new ticked up to 5 total',
+  r.added === 3
+  && r.job.asins.filter(a => a.checked).length === 5);
+"""])
+        proc = subprocess.run(
+            ["node", "-e", js], capture_output=True, text=True,
+            timeout=30)
+        for line in proc.stdout.splitlines():
+            if line.startswith("PASS "):
+                check("js: " + line[5:], True)
+            elif line.startswith("FAIL "):
+                check("js: " + line[5:], False)
+        check("js harness ran clean",
+              proc.returncode == 0 and "PASS" in proc.stdout)
+        if proc.returncode != 0:
+            print(proc.stdout)
+            print(proc.stderr)
+    except Exception as exc:  # noqa: BLE001 - reported as failure
+        check(f"js harness ran clean ({exc})", False)
+
+    passed = sum(1 for _label, ok in cases if ok)
+    for label, ok in cases:
+        print(f"{'PASS' if ok else 'FAIL'}  {label}")
+    print(f"TABS TESTS: {passed}/{len(cases)} passed")
     return 0 if passed == len(cases) else 1
 
 
@@ -2679,6 +3640,8 @@ def main():
         return run_channelcap_tests()
     if args and args[0] == "--post-data-tests":
         return run_post_data_tests()
+    if args and args[0] == "--tabs-tests":
+        return run_tabs_tests()
     keywords = args or ["Sourdough Starter Kit", "Salsa Bowl Set", "Turkey Baster"]
     config = {"keywords": keywords, "count": 5, "minRating": 0, "minReviews": 0,
               "minSales": 0, "minPrice": 0, "maxPrice": 0, "strictRelevance": True,
