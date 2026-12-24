@@ -25,6 +25,13 @@ import threading
 import time
 from urllib.parse import quote
 
+
+def applog(message):
+    """Timestamped terminal log line (user request 2026-12-17:
+    the terminal must show what happens, when). Flushed so lines
+    appear immediately in the run.bat window. Never log secrets."""
+    print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+
 # ---------------------------------------------------------------------------
 # Block-page detection (exact markers seen on Amazon's refusal pages)
 #
@@ -962,13 +969,21 @@ def verdict_from_dp(keyword, dp_title, body_text, config=None,
         return {"status": "not_found",
                 "reason": "No product title on the dp page — ASIN may be dead",
                 "title": "", "price": dp_price or ""}
-    valid, reason = check_relevance(
-        keyword, title,
-        strict_relevance=config.get("strictRelevance", True),
-        strict_gender=config.get("strictGender", True),
-        exclude_accessories=config.get("excludeAccessories", True),
-        negative_keywords=config.get("negativeKeywords", []),
-        kitchen_relevance=config.get("kitchenRelevance", True))
+    if config.get("relevanceProfile") == "home-organization":
+        # Same scorer that ranked the candidate: the generic
+        # all-token check rejected synonyms/qualifiers the home
+        # profile accepts, failing every Neat Habitat dp check.
+        import auto_collect as _ac
+        score, reason = _ac.home_org_relevance_score(keyword, title)
+        valid = score >= 2
+    else:
+        valid, reason = check_relevance(
+            keyword, title,
+            strict_relevance=config.get("strictRelevance", True),
+            strict_gender=config.get("strictGender", True),
+            exclude_accessories=config.get("excludeAccessories", True),
+            negative_keywords=config.get("negativeKeywords", []),
+            kitchen_relevance=config.get("kitchenRelevance", True))
     if not valid:
         return {"status": "mismatch", "reason": reason,
                 "title": title, "price": dp_price or ""}
@@ -1162,14 +1177,15 @@ def clean_info_sections(sections):
     return cleaned
 
 
-def build_info_txt(keyword, products):
+def build_info_txt(keyword, products, channel_name="Smart Picks",
+                   amazon_tag="smartpicks36-20"):
     """info.txt in the video-input-template format. Price/rating stay
     empty by the user's rule (never stated in videos)."""
     lines = [
         f"Keyword: {keyword}",
         f"Video type: {'Single product' if len(products) == 1 else 'Top 5'}",
-        "Channel: Smart Picks",
-        "Amazon tag: smartpicks36-20",
+        f"Channel: {channel_name}",
+        f"Amazon tag: {amazon_tag}",
         "Special instructions (optional — e.g. which product should be #1, "
         "tone, anything to avoid):",
         "",
@@ -1639,9 +1655,12 @@ class Scraper:
 
     @staticmethod
     def _upsert_zip_entry(zips, entry):
-        key = entry.get("relpath") or entry["filename"]
+        def _key(z):
+            return str(z.get("relpath")
+                       or z["filename"]).replace("\\", "/")
+        key = _key(entry)
         for i, z in enumerate(zips):
-            if (z.get("relpath") or z.get("filename")) == key:
+            if _key(z) == key:
                 zips[i] = entry
                 return
         zips.append(entry)
@@ -1658,7 +1677,11 @@ class Scraper:
                  "complete": outcome == "complete",
                  "outcome": outcome, "size": size}
         if relpath:
-            entry["relpath"] = relpath
+            # Forward slashes always: on Windows os.path.relpath
+            # yields "smart-picks\foo.zip" while the disk scan
+            # yields "smart-picks/foo.zip", and the Drive badge
+            # lookup missed on that mismatch (2026-12-17).
+            entry["relpath"] = str(relpath).replace("\\", "/")
         if channel:
             entry["channel"] = channel
         return entry
@@ -1756,7 +1779,7 @@ class Scraper:
         if not total:
             self._set(isDownloadingInputs=False,
                       status="No keyword/ASINs selected for Video Inputs.")
-            return
+            return {"error": "no keyword/ASINs selected", "jobs": []}
         base_dir = os.path.dirname(os.path.abspath(__file__))
         outputs_root = os.path.join(base_dir, "outputs")
         # Auto Collect writes each channel's bundles under
@@ -1769,16 +1792,23 @@ class Scraper:
         os.makedirs(outputs_dir, exist_ok=True)
         channel_id = str(config.get("zip_ready_channel") or "")
         channel_name = str(config.get("channel_name") or "Smart Picks")
-        amazon_tag = str(config.get("amazon_tag")
-                         or "smartpicks36-20")
+        # Auto Collect channel with no tag configured must not
+        # silently inherit the Smart Picks tag in zip metadata.
+        amazon_tag = str(config.get("amazon_tag") or (
+            "" if channel_id else "smartpicks36-20"))
         url_template = config.get("dp_url_template",
                                   "https://www.amazon.com/dp/{asin}")
         run_id = (time.strftime("%Y%m%d%H%M%S")
                   + f"-{int(time.time() * 1000) % 100000:05d}")
-        progress = []
         with self.lock:
             zips = list(self.state.get("inputsZips") or [])
-        self.cancelled = False
+            # Auto Collect appends per keyword so the Video
+            # Inputs log shows the whole run, not just the last
+            # keyword (manual flow still starts fresh).
+            progress = list(self.state.get("inputsProgress") or []) \
+                if config.get("progressAppend") else []
+        if not config.get("preserveCancelled"):
+            self.cancelled = False
         self._set(isDownloadingInputs=True, inputsProgress=progress,
                   inputsZips=zips, error=None, block_text=None,
                   block_url=None,
@@ -1787,12 +1817,30 @@ class Scraper:
         stopped = None
         us_ok = True
         run_zips = []
+        job_results = []
+        reuse_page = config.get("_reuse_page")
+        reuse_context = config.get("_reuse_context")
+        # Auto Collect already holds a sync Playwright instance in
+        # this thread; starting a second one raises immediately
+        # (live 2026-12-17: every keyword gate-filled, then
+        # download died before any zip). Reuse = no new instance.
+        if reuse_page is not None and reuse_context is not None:
+            import contextlib
+            pw_ctx = contextlib.nullcontext(None)
+        else:
+            pw_ctx = sync_playwright()
         try:
-            with sync_playwright() as pw:
-                context, page = self._open_browser(pw, config)
-                if config.get("usLocation", True):
-                    self._set(status="Checking US location (New York 10001)...")
-                    us_ok = self._ensure_us_location(page)
+            with pw_ctx as pw:
+                if reuse_page is not None and reuse_context is not None:
+                    # Auto Collect already verified US location on
+                    # this context; reopening per keyword was slow
+                    # and profile-lock prone.
+                    context, page = reuse_context, reuse_page
+                else:
+                    context, page = self._open_browser(pw, config)
+                    if config.get("usLocation", True):
+                        self._set(status="Checking US location (New York 10001)...")
+                        us_ok = self._ensure_us_location(page)
                 try:
                     used_slugs = {}
                     for job in jobs:
@@ -1817,6 +1865,8 @@ class Scraper:
                                 prod = existing["by_asin"][asin]
                                 progress.append({
                                     "keyword": keyword, "asin": asin,
+                                    "kind": "asin",
+                                    "channel": channel_name if channel_id else "",
                                     "status": "done",
                                     "note": "Already complete — reused",
                                     "steps": {
@@ -1837,6 +1887,13 @@ class Scraper:
                                 inputsZips=list(zips),
                                 status=(f'"{keyword}" already complete — '
                                         f"reused existing zip."))
+                            job_results.append({
+                                "keyword": keyword,
+                                "outcome": "complete",
+                                "products": len(job_asins),
+                                "expected": len(job_asins),
+                                "skipped": [],
+                                "zip_name": f"{slug}.zip"})
                             continue
                         tmp_dir = os.path.join(
                             outputs_dir, f".tmp-{slug}-{run_id}")
@@ -1858,6 +1915,8 @@ class Scraper:
                                     break
                                 done += 1
                                 entry = {"keyword": keyword, "asin": asin,
+                                         "kind": "asin",
+                                         "channel": channel_name if channel_id else "",
                                          "status": "running", "note": "",
                                          "steps": {"title": False,
                                                    "about": False,
@@ -1994,6 +2053,11 @@ class Scraper:
                                             "asin": asin,
                                             "reason": (f"Verify gate: "
                                                        f"{verdict['status']}")})
+                                        # A gate-skipped ASIN means
+                                        # the zip is short of the
+                                        # expected set — never
+                                        # label/upload it complete.
+                                        job_failed = True
                                         self._set(
                                             inputsProgress=list(progress),
                                             status=(f"[{done}/{total}] {asin} "
@@ -2099,13 +2163,17 @@ class Scraper:
                             outcome = (stopped if stopped in
                                        ("cancelled", "blocked")
                                        else ("partial" if job_failed
+                                             or len(products)
+                                             < len(job_asins)
                                              else "complete"))
                             if outcome == "cancelled":
                                 outcome = "stopped"
                             if products:
                                 with open(os.path.join(tmp_dir, "info.txt"),
                                           "w", encoding="utf-8") as f:
-                                    f.write(build_info_txt(keyword, products))
+                                    f.write(build_info_txt(keyword, products,
+                                               channel_name,
+                                               amazon_tag))
                                 with open(os.path.join(tmp_dir, "products.json"),
                                           "w", encoding="utf-8") as f:
                                     json.dump(build_products_json(
@@ -2194,6 +2262,15 @@ class Scraper:
                                 self._set(
                                     status=(f'No usable products for '
                                             f'"{keyword}"{kept}'))
+                            job_results.append({
+                                "keyword": keyword,
+                                "outcome": outcome,
+                                "products": len(products),
+                                "expected": len(job_asins),
+                                "skipped": list(skipped),
+                                "notes": list(notes),
+                                "zip_name": (f"{slug}.zip"
+                                             if products else "")})
                         finally:
                             shutil.rmtree(tmp_dir, ignore_errors=True)
                             try:
@@ -2201,11 +2278,14 @@ class Scraper:
                             except OSError:
                                 pass
                 finally:
-                    context.close()
+                    if reuse_page is None:
+                        context.close()
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI
+            applog(f"Video Inputs error: {type(exc).__name__}: {exc}")
             self._set(isDownloadingInputs=False, error=str(exc),
                       status=f"Video Inputs error: {exc}")
-            return
+            return {"error": f"{type(exc).__name__}: {exc}",
+                    "jobs": job_results}
 
         zip_note = (f" {len(run_zips)} zip(s) ready in outputs/."
                     if run_zips else "")
@@ -2225,6 +2305,8 @@ class Scraper:
             self._set(isDownloadingInputs=False,
                       status=(f"Video Inputs complete: {done}/{total} "
                               f"ASINs.{zip_note}"))
+        return {"error": "", "jobs": job_results,
+                "stopped": stopped or ""}
 
 
     # ------------------------------------------------------------------
@@ -2262,7 +2344,14 @@ class Scraper:
         try:
             context = pw.chromium.launch_persistent_context(
                 profile_dir, **ctx_kwargs)
-        except Exception:
+        except Exception as exc:
+            # Silent fallback lost US-location cookies and could
+            # collect against the wrong storefront; say so loudly.
+            applog(f"Browser profile could not open "
+                   f"({type(exc).__name__}: {exc}) — using a "
+                   f"temporary profile; US location will be "
+                   f"re-checked. Close other Chromium windows "
+                   f"using this profile if this repeats.")
             browser = pw.chromium.launch(headless=headless)
             context = browser.new_context(
                 user_agent=self._UA, locale="en-US",
@@ -2347,15 +2436,23 @@ class Scraper:
     # Decision logic lives in auto_collect.py; this class only
     # drives the browser and the existing download path.
     # ------------------------------------------------------------------
-    def _search_candidates(self, page, keyword, config, limit=25):
+    def _search_candidates(self, page, keyword, config, limit=25,
+                           relaxed=False):
         """Search one query and return (items, blocked).
 
         Mirrors run()'s page loop: block page or a page that never
         loads stops (blocked=True); relevance/metric filtering uses
-        the same config as the Scraper tab."""
+        the same config as the Scraper tab. relaxed=True (the
+        zero-candidate gate-fill retry only) skips the search-stage
+        relevance filter — sponsored cards stay excluded and the
+        dp gate still judges every candidate strictly."""
         from urllib.parse import quote as _quote
         items, seen = [], set()
-        max_pages = 6
+        # Gate-fill examines at most MAX_EXAMINE candidates, so
+        # paging to 25 items over 6 pages was pure delay (the
+        # "very slow" complaint): 3 pages / 15 candidates is
+        # plenty, and paging stops once a page adds nothing new.
+        max_pages = int(config.get("searchMaxPages") or 3)
         page_no = 1
         while page_no <= max_pages and not self.cancelled:
             url = (f"https://www.amazon.com/s?k={_quote(keyword)}"
@@ -2366,7 +2463,7 @@ class Scraper:
                           wait_until="domcontentloaded")
             except Exception as exc:
                 load_error = str(exc)[:300]
-            time.sleep(3.5)
+            time.sleep(1.5)
             if self.cancelled:
                 break
             body_text = ""
@@ -2378,20 +2475,28 @@ class Scraper:
             if load_error and not body_text.strip():
                 self._set(block_url=url)
                 return items, True
-            if is_blocked_or_checkpoint(body_text, url):
+            page_data = self._extract_page(page)
+            if is_blocked_or_checkpoint(body_text, url) \
+                    and not page_data:
+                # Weak footer markers ("automated access") on a
+                # normal results page must not stop the run —
+                # same false-positive class fixed for dp pages.
+                # Real checkpoint pages have no result cards.
+                applog(f"Amazon block/checkpoint page on search "
+                       f"for \"{keyword}\" — stopping run.")
                 self._set(block_text=body_text[:2000], block_url=url)
                 return items, True
-            page_data = self._extract_page(page)
             if not page_data:
                 try:
                     page.goto(url, timeout=12000,
                               wait_until="domcontentloaded")
                 except Exception:
                     pass
-                time.sleep(3.5)
+                time.sleep(1.5)
                 page_data = self._extract_page(page)
             if not page_data:
                 break
+            before = len(items)
             for item in page_data:
                 asin = (item.get("asin") or "").strip().upper()
                 if not asin or asin in seen:
@@ -2399,14 +2504,28 @@ class Scraper:
                 if config.get("excludeSponsored", True) \
                         and item.get("isSponsored"):
                     continue
-                valid, _reason = check_relevance(
-                    keyword, item.get("title") or "",
-                    strict_relevance=config.get("strictRelevance", True),
-                    strict_gender=config.get("strictGender", True),
-                    exclude_accessories=config.get(
-                        "excludeAccessories", True),
-                    negative_keywords=config.get("negativeKeywords", []),
-                    kitchen_relevance=config.get("kitchenRelevance", True))
+                if relaxed:
+                    valid = True
+                elif config.get("relevanceProfile") == \
+                        "home-organization":
+                    # Profile scorer, not the generic all-token
+                    # check (see verdict_from_dp): one judge for
+                    # search, ranking and dp verdict.
+                    import auto_collect as _ac
+                    valid = _ac.home_org_relevance_score(
+                        keyword, item.get("title") or "")[0] >= 2
+                else:
+                    valid, _reason = check_relevance(
+                        keyword, item.get("title") or "",
+                        strict_relevance=config.get(
+                            "strictRelevance", True),
+                        strict_gender=config.get("strictGender", True),
+                        exclude_accessories=config.get(
+                            "excludeAccessories", True),
+                        negative_keywords=config.get(
+                            "negativeKeywords", []),
+                        kitchen_relevance=config.get(
+                            "kitchenRelevance", True))
                 if not valid:
                     continue
                 pval = _price_value(item.get("price"))
@@ -2427,6 +2546,8 @@ class Scraper:
                 items.append({**item, "asin": asin})
             if len(items) >= limit:
                 break
+            if len(items) == before and items:
+                break  # page added nothing relevant; stop paging
             page_no += 1
         return items, False
 
@@ -2463,10 +2584,13 @@ class Scraper:
             self._set(block_text=body_text[:2000], block_url=page_url)
         return verdict
 
-    def _zip_outcome_on_disk(self, channel_id, keyword):
+    def _zip_outcome_on_disk(self, channel_id, keyword,
+                             expected_asins=None):
         """(outcome, relpath, zip_name) for a keyword's bundle in
         outputs/<channel-id>/, read from products.json. outcome is
-        '' when no bundle exists."""
+        '' when no bundle exists. When expected_asins is given, a
+        bundle whose product ASIN set differs is a stale zip from
+        an earlier run and does not count."""
         base_dir = os.path.dirname(os.path.abspath(__file__))
         outputs_root = os.path.join(base_dir, "outputs")
         chan_dir = os.path.join(outputs_root, channel_id) \
@@ -2484,12 +2608,32 @@ class Scraper:
                     data = json.load(f)
             except (OSError, ValueError):
                 continue
+            if expected_asins is not None:
+                have = {str(p.get("asin") or "").strip().upper()
+                        for p in data.get("products") or []}
+                if have != {str(a).strip().upper()
+                            for a in expected_asins}:
+                    continue
             if (data.get("keyword") or "").strip().lower() \
                     == keyword.strip().lower():
                 relpath = os.path.relpath(
-                    os.path.join(chan_dir, name), outputs_root)
+                    os.path.join(chan_dir, name),
+                    outputs_root).replace("\\", "/")
                 return data.get("outcome") or "", relpath, name
         return "", "", ""
+
+    def _auto_progress_note(self, keyword, status, note):
+        """Update the keyword's live log row (the placeholder row
+        added before gate-fill) with its final outcome."""
+        with self.lock:
+            rows = list(self.state.get("inputsProgress") or [])
+        for row in reversed(rows):
+            if row.get("keyword") == keyword \
+                    and row.get("kind") == "keyword":
+                row["status"] = status
+                row["note"] = note
+                break
+        self._set(inputsProgress=rows)
 
     def auto_collect(self, work, config, callbacks):
         """Run Auto Collect for prepared work.
@@ -2505,19 +2649,25 @@ class Scraper:
 
         import auto_collect as ac
 
-        self.cancelled = False
+        # Do NOT reset cancelled here: a Stop pressed during the
+        # queue-fetch phase must survive into the run.
+        total_kw = sum(len(i["keywords"]) for i in work)
+        applog(f"Auto Collect: {total_kw} keyword(s) across "
+               f"{len(work)} channel(s); checking US location...")
         self._set(error=None, block_text=None, block_url=None,
+                  inputsProgress=[],
                   status="Auto Collect: checking US location...")
         us_ok = True
+        pw_ctx = sync_playwright()
+        pw = pw_ctx.__enter__()
+        context = page = None
         try:
-            with sync_playwright() as pw:
-                context, page = self._open_browser(pw, config)
-                try:
-                    if config.get("usLocation", True):
-                        us_ok = self._ensure_us_location(page)
-                finally:
-                    context.close()
+            context, page = self._open_browser(pw, config)
+            if config.get("usLocation", True):
+                us_ok = self._ensure_us_location(page)
         except Exception as exc:  # noqa: BLE001 - surfaced to UI
+            applog(f"Auto Collect browser/US-location error: "
+                   f"{type(exc).__name__}: {exc}")
             self._set(error=str(exc),
                       status=f"Auto Collect error: {exc}")
             us_ok = False
@@ -2538,6 +2688,14 @@ class Scraper:
                      "attempted"])
             self._set(status="Auto Collect aborted: US location "
                              "could not be confirmed.")
+            applog("Auto Collect aborted: US location could not "
+                   "be confirmed.")
+            try:
+                if context is not None:
+                    context.close()
+            except Exception:
+                pass
+            pw_ctx.__exit__(None, None, None)
             return
 
         stopped = None  # "blocked" | "cancelled"
@@ -2545,8 +2703,12 @@ class Scraper:
             channel = item["channel"]
             profile = channel.get("niche_profile") or "kitchen"
             chan_config = dict(config)
+            chan_config["relevanceProfile"] = profile
             if profile != "kitchen":
                 chan_config["kitchenRelevance"] = False
+            applog(f"Auto Collect [{channel['name']}]: "
+                   f"{len(item['keywords'])} keyword(s), "
+                   f"profile={profile}")
             results = []
             run_notes = []
             for entry in item["keywords"]:
@@ -2564,36 +2726,57 @@ class Scraper:
                     continue
                 self._set(status=f"Auto Collect [{channel['name']}]: "
                                  f"searching \"{keyword}\"...")
+                applog(f"Auto Collect [{channel['name']}] "
+                       f"\"{keyword}\": searching + gate verify...")
+                # Live Video Inputs log row for every keyword,
+                # including manual-needed ones (previously the
+                # log card stayed hidden for a whole run).
+                with self.lock:
+                    rows = list(self.state.get("inputsProgress")
+                                or [])
+                rows.append({
+                    "keyword": keyword, "asin": "—",
+                    "kind": "keyword",
+                    "channel": channel["name"],
+                    "status": "running",
+                    "note": "searching + gate verify",
+                    "steps": {"title": False, "about": False,
+                              "info": False, "images": 0,
+                              "video": False}})
+                self._set(inputsProgress=rows)
                 fill = None
                 try:
-                    with sync_playwright() as pw:
-                        context, page = self._open_browser(
-                            pw, chan_config)
-                        try:
-                            if chan_config.get("usLocation", True):
-                                self._ensure_us_location(page)
-                            fill = ac.gate_fill(
-                                keyword, profile,
-                                search_fn=lambda q: (
-                                    self._search_candidates(
-                                        page, q, chan_config)),
-                                verify_fn=lambda a, t: (
-                                    self._verify_one(
-                                        page, keyword, a,
-                                        chan_config)),
-                                target=int(config.get(
-                                    "autoTarget", ac.TARGET_ASINS)),
-                                max_examine=int(config.get(
-                                    "autoMaxExamine",
-                                    ac.MAX_EXAMINE)),
-                                cancelled_fn=lambda: self.cancelled)
-                        finally:
-                            context.close()
+                    fill = ac.gate_fill(
+                        keyword, profile,
+                        search_fn=lambda q: (
+                            self._search_candidates(
+                                page, q, chan_config, limit=15)),
+                        verify_fn=lambda a, t: (
+                            self._verify_one(
+                                page, keyword, a, chan_config)),
+                        target=int(config.get(
+                            "autoTarget", ac.TARGET_ASINS)),
+                        max_examine=int(config.get(
+                            "autoMaxExamine", ac.MAX_EXAMINE)),
+                        cancelled_fn=lambda: self.cancelled,
+                        relaxed_search_fn=lambda q: (
+                            self._search_candidates(
+                                page, q, chan_config, limit=15,
+                                relaxed=True)),
+                        log_fn=lambda msg, _ch=channel,
+                        _kw=keyword: (
+                            callbacks.get("on_log") or applog)(
+                                f"Auto Collect [{_ch['name']}]: "
+                                f"\"{_kw}\" — {msg}"))
                 except Exception as exc:  # noqa: BLE001
+                    applog(f"Auto Collect [{channel['name']}] "
+                           f"\"{keyword}\": search/verify error "
+                           f"{type(exc).__name__}: {exc}")
                     fill = {"status": "manual-needed", "asins": [],
                             "replacements": [], "failures": [],
-                            "examined": 0,
-                            "notes": [f"search/verify error: {exc}"]}
+                            "examined": 0, "infra_error": True,
+                            "notes": [f"search/verify error: "
+                                      f"{type(exc).__name__}: {exc}"]}
                 if self.cancelled:
                     stopped = "cancelled"
                     result = {
@@ -2628,7 +2811,14 @@ class Scraper:
                         "asins": fill["asins"],
                         "replacements": fill["replacements"],
                         "failures": fill["failures"],
+                        "infra_error": bool(fill.get("infra_error")),
                         "notes": fill["notes"], "zip_name": ""}
+                    reason = fill["notes"][-1] if fill["notes"] else ""
+                    applog(f"Auto Collect [{channel['name']}] "
+                           f"\"{keyword}\": manual-needed — {reason}")
+                    self._auto_progress_note(
+                        keyword, "failed",
+                        f"manual-needed — {reason}")
                     results.append(result)
                     callbacks["on_keyword"](channel, result)
                     continue
@@ -2637,7 +2827,7 @@ class Scraper:
                 # the channel's outputs folder.
                 self._set(status=f"Auto Collect [{channel['name']}]: "
                                  f"downloading \"{keyword}\"...")
-                self.download_inputs({
+                dl = self.download_inputs({
                     "jobs": [{"keyword": keyword,
                               "asins": fill["asins"]}],
                     "showBrowser": bool(config.get("showBrowser")),
@@ -2653,6 +2843,11 @@ class Scraper:
                         "kitchenRelevance", True),
                     "negativeKeywords": chan_config.get(
                         "negativeKeywords", []),
+                    "relevanceProfile": profile,
+                    "progressAppend": True,
+                    "preserveCancelled": True,
+                    "_reuse_page": page,
+                    "_reuse_context": context,
                     "outputs_subdir": channel["id"],
                     "zip_ready_channel": channel["id"],
                     "channel_name": channel.get("name") or "",
@@ -2661,10 +2856,16 @@ class Scraper:
                 if self.cancelled:
                     stopped = "cancelled"
                 outcome, relpath, zip_name = \
-                    self._zip_outcome_on_disk(channel["id"], keyword)
+                    self._zip_outcome_on_disk(
+                        channel["id"], keyword,
+                        expected_asins=fill["asins"])
                 if outcome == "complete":
                     status = "collected-with-replacements" \
                         if fill["replacements"] else "collected"
+                    applog(f"Auto Collect [{channel['name']}] "
+                           f"\"{keyword}\": {status} -> {zip_name}")
+                    self._auto_progress_note(
+                        keyword, "done", f"{status} -> {zip_name}")
                     callbacks["on_zip_complete"](channel, relpath)
                     result = {
                         "keyword": keyword, "status": status,
@@ -2674,6 +2875,10 @@ class Scraper:
                         "notes": fill["notes"], "zip_name": zip_name}
                 elif outcome == "blocked":
                     stopped = "blocked"
+                    self._auto_progress_note(
+                        keyword, "failed",
+                        "blocked — Amazon block page during "
+                        "download, run stopped")
                     result = {
                         "keyword": keyword, "status": "blocked",
                         "asins": fill["asins"],
@@ -2684,16 +2889,39 @@ class Scraper:
                            "run stopped"],
                         "zip_name": ""}
                 else:
+                    # Surface the REAL download reason (error /
+                    # gate-skip detail), not just "no zip".
+                    detail = ""
+                    if isinstance(dl, dict) and dl.get("error"):
+                        detail = f"download error: {dl['error']}"
+                    elif isinstance(dl, dict) and dl.get("jobs"):
+                        jr = dl["jobs"][-1]
+                        sk = "; ".join(
+                            f"{x.get('asin')} ({x.get('reason')})"
+                            for x in jr.get("skipped") or [])
+                        detail = (
+                            f"download incomplete: "
+                            f"{jr.get('products', 0)}/"
+                            f"{jr.get('expected', len(fill['asins']))} "
+                            f"products"
+                            + (f"; skipped: {sk}" if sk else ""))
+                    note = (f"download outcome: "
+                            f"{outcome or 'no zip produced'}"
+                            + (f" — {detail}" if detail else "")
+                            + " — incomplete zip not uploaded")
+                    applog(f"Auto Collect [{channel['name']}] "
+                           f"\"{keyword}\": manual-needed — {note}")
+                    self._auto_progress_note(
+                        keyword, "failed",
+                        f"manual-needed — {note}")
                     result = {
                         "keyword": keyword,
                         "status": "manual-needed",
+                        "infra_error": True,
                         "asins": fill["asins"],
                         "replacements": fill["replacements"],
                         "failures": fill["failures"],
-                        "notes": fill["notes"] + [
-                            f"download outcome: "
-                            f"{outcome or 'no zip produced'} — "
-                            f"incomplete zip not uploaded"],
+                        "notes": fill["notes"] + [note],
                         "zip_name": ""}
                 results.append(result)
                 callbacks["on_keyword"](channel, result)
@@ -2702,8 +2930,16 @@ class Scraper:
                     "Amazon block page stopped the run — remaining "
                     "keywords were not attempted")
             callbacks["on_channel_done"](channel, results, run_notes)
-            if stopped:
-                break
+            # No break: remaining channels still get their
+            # not-attempted results + report instead of silence.
+        try:
+            if context is not None:
+                context.close()
+        except Exception:
+            pass
+        pw_ctx.__exit__(None, None, None)
+        applog("Auto Collect finished." if not stopped else
+               f"Auto Collect stopped ({stopped}).")
         self._set(status="Auto Collect finished."
                   if not stopped else
                   f"Auto Collect stopped ({stopped}).")

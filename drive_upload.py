@@ -53,6 +53,15 @@ QUOTA_REASONS = {"storageQuotaExceeded", "userRateLimitExceeded",
 CHUNK = 2 * 1024 * 1024
 
 
+def normalize_registry_key(key):
+    """Upload-registry keys are outputs-relative paths with
+    forward slashes, always. On Windows os.path.relpath produced
+    "smart-picks\\foo.zip" keys while the zip scan produced
+    "smart-picks/foo.zip", so uploaded zips showed no Drive
+    badge and the On Drive filter found nothing (2026-12-17)."""
+    return str(key or "").replace("\\", "/").strip("/")
+
+
 class DriveError(Exception):
     def __init__(self, message, status=None, reason=""):
         super().__init__(message)
@@ -170,6 +179,10 @@ class DriveUploader:
                 data.setdefault("uploads", {})
                 data.setdefault("folders", {})
                 data.setdefault("next_index", 0)
+                # Migrate legacy Windows backslash registry keys.
+                data["uploads"] = {
+                    normalize_registry_key(k): v
+                    for k, v in (data["uploads"] or {}).items()}
                 return data
         except (OSError, ValueError):
             pass
@@ -222,21 +235,30 @@ class DriveUploader:
         return out
 
     def uploads(self):
-        return dict(self._state["uploads"])
+        return {normalize_registry_key(k): v
+                for k, v in self._state["uploads"].items()}
 
     def record_upload_meta(self, filename, mtime):
         """Patch a registry entry's mtime to the original file's
         (uploads run from a snapshot copy whose mtime differs)."""
         with self._lock:
-            entry = self._state["uploads"].get(filename)
+            entry = self._state["uploads"].get(
+                normalize_registry_key(filename))
             if entry is not None:
                 entry["mtime"] = mtime
                 self._save_state()
 
     def forget_upload(self, filename):
         with self._lock:
-            if filename in self._state["uploads"]:
-                del self._state["uploads"][filename]
+            key = normalize_registry_key(filename)
+            # Also drop a legacy backslash twin if one survives.
+            legacy = key.replace("/", "\\")
+            removed = False
+            for k in (key, legacy):
+                if k in self._state["uploads"]:
+                    del self._state["uploads"][k]
+                    removed = True
+            if removed:
                 self._save_state()
 
     # -- OAuth ------------------------------------------------------
@@ -493,6 +515,12 @@ class DriveUploader:
         if project_names:
             wanted = set(project_names)
             projects = [p for p in projects if p.name in wanted]
+        else:
+            # Unpinned channel (Smart Picks): never borrow another
+            # channel's named account project (neat-habitat), or
+            # its queue/zips can land in the wrong Drive.
+            projects = [p for p in projects
+                        if p.name != "neat-habitat"] or projects
         return projects
 
     def channel_connected(self, project_names=None):
@@ -538,16 +566,25 @@ class DriveUploader:
             params={"q": q, "fields": "files(id,name)"}).get("files") or []
         merged, seen_ids = [], set()
         for folder in folders:
-            found = self._api(
-                proj, "GET", "/files",
-                params={"q": f"'{folder['id']}' in parents and trashed = false",
-                        "fields": "files(id,name,size,modifiedTime,"
-                                  "mimeType)",
-                        "pageSize": "200"})
-            for f in found.get("files") or []:
-                if f.get("id") not in seen_ids:
-                    seen_ids.add(f.get("id"))
-                    merged.append(f)
+            page_token = ""
+            while True:
+                params = {
+                    "q": f"'{folder['id']}' in parents "
+                         f"and trashed = false",
+                    "fields": "nextPageToken,files(id,name,size,"
+                              "modifiedTime,mimeType)",
+                    "pageSize": "200"}
+                if page_token:
+                    params["pageToken"] = page_token
+                found = self._api(proj, "GET", "/files",
+                                  params=params)
+                for f in found.get("files") or []:
+                    if f.get("id") not in seen_ids:
+                        seen_ids.add(f.get("id"))
+                        merged.append(f)
+                page_token = found.get("nextPageToken") or ""
+                if not page_token:
+                    break
         return merged
 
     def test_channel_folders(self, queue_folder, zip_folder,
@@ -726,7 +763,9 @@ class DriveUploader:
                 continue
             fallback = proj.name != primary_name
             with self._lock:
-                self._state["uploads"][registry_key or filename] = {
+                self._state["uploads"][
+                    normalize_registry_key(
+                        registry_key or filename)] = {
                     "project": proj.name, "file_id": file_id,
                     "folder": folder_name, "primary": primary_name,
                     "fallback": fallback,

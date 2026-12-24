@@ -684,6 +684,38 @@ upload, retried once next run); an Amazon block page stops the
 run. **Run Auto Collect Now** runs the same flow by hand at any
 time; the nightly scheduler below runs it for you.
 
+**Terminal + UI log (2026-12-17):** every stage prints a
+timestamped `[HH:MM:SS]` line in the run.bat terminal (app
+start, channel ON/OFF scope, queue fetch counts, duplicate-guard
+skips, per-keyword search/result with the manual-needed reason,
+zip ready, Drive upload queued/done/failed, run end). The same
+Auto Collect lines appear in the **Auto Collect Log** box in the
+Auto Collect & Drive tab, and per-keyword progress rows show in
+the Video Inputs Download Log during a run. "Max keywords per
+run" is **per channel** (~2–4 min per keyword — cap 100 on two
+channels can take most of a day); the card shows the run scope
+and rough ETA before you press Run — the scope line updates
+immediately when you edit the cap, and the queued badges
+refresh from Drive when you open the tab. Only ON channels
+run, manually or nightly. If a keyword ends manual-needed
+after download, the log/report note carries the real download
+error or the skipped ASINs with reasons (not just "no zip").
+The scope ETA is a range in the right unit (6 keywords ≈
+~12–24 min), and the schedule line names who started a live
+run ("Manual run in progress..." vs scheduled).
+
+**Zero-candidate retry (2026-12-18):** when a keyword's search
+examines 0 candidates (the search-stage relevance filter
+rejected every card — long-tail organizer keywords), gate-fill
+retries once with a shortened query (the trailing "for ..."
+context dropped) and no search-stage relevance filter.
+Score-1 cards may then reach the dp gate, which stays the
+strict judge; accessory/consumable cards stay out. The log and
+report notes show the retry and candidate counts. Uploaded
+zips carry an on-Drive flag from the upload registry (size +
+mtime match), so the ✓ Drive badge and On Drive filter agree
+after upload, rescan, or restart.
+
 ## Auto Collect scheduler (Phase B)
 
 The Auto Collect card's schedule controls start one run every

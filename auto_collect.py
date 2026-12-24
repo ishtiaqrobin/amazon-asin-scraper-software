@@ -100,6 +100,14 @@ def sanitize_channels(value):
                 if item.get(key) is not None:
                     base[key] = str(item[key]).strip()[:120] \
                         or base[key]
+            # Unknown profile silently fell back to the kitchen
+            # scorer and rejected every home keyword; pin it to a
+            # known value (the channel default) instead.
+            if base["niche_profile"] not in (
+                    "kitchen", "home-organization"):
+                base["niche_profile"] = (
+                    default["niche_profile"] if default
+                    else "kitchen")
             if item.get("enabled") is not None:
                 base["enabled"] = bool(item["enabled"])
             projects = item.get("drive_projects")
@@ -191,12 +199,30 @@ def _singular(word):
     return word
 
 
+# Context/qualifier tokens in long-tail home keywords ("...for
+# Small Apartment", "...for Bedroom") describe where/how, not what
+# the product is. Requiring them in the title rejected almost
+# every real listing (2026-12-17: Neat Habitat 26/26 keywords
+# manual-needed), so they never count as missing.
+_ORG_QUALIFIER_TOKENS = {
+    "small", "large", "mini", "apartment", "home", "house", "room",
+    "space", "saving", "compact", "portable", "modern", "cute",
+    "aesthetic", "bedroom", "bathroom", "kitchen", "closet",
+    "garage", "office", "dorm", "rv", "travel", "wall", "door",
+    "corner", "under", "over", "behind", "beside",
+}
+
+
 def home_org_relevance_score(keyword, title):
     """Generic organization scorer: 3 = keyword phrase in title,
-    2 = every distinctive keyword token (or a synonym) + a head
-    signal present, 1 = weak (consumable/accessory cap or a
-    missing token). Cap tokens that are part of the keyword
-    itself never cap ("Label Holder", "Soap Dispenser")."""
+    2 = distinctive keyword tokens (or synonyms) + a head signal
+    present, 1 = weak (consumable/accessory cap or a missing
+    distinctive token). Qualifier/context tokens (small,
+    apartment, bedroom...) are not required, and one missing
+    non-head token is tolerated when coverage is high — long-tail
+    keywords otherwise match almost no real title. Cap tokens
+    that are part of the keyword itself never cap ("Label
+    Holder", "Soap Dispenser")."""
     kw = [_singular(w) for w in _tokens(keyword)]
     if not kw:
         return 0, "Empty keyword"
@@ -204,7 +230,11 @@ def home_org_relevance_score(keyword, title):
     sing_raw = [_singular(t) for t in raw_tokens]
     title_tokens = {_singular(w) for w in _tokens(title)}
     title_text = " ".join(_singular(w) for w in _tokens(title))
-    head = kw[-1]
+    # Head = last core token; trailing qualifiers ("...for Small
+    # Apartment") are context, not the product type.
+    _core_kw = [t for t in kw
+                if t not in _ORG_QUALIFIER_TOKENS] or kw
+    head = _core_kw[-1]
     head_pos = next((i for i, t in enumerate(sing_raw)
                      if t in _org_synonyms(head)), None)
     phrase = " ".join(kw) in title_text
@@ -242,11 +272,20 @@ def home_org_relevance_score(keyword, title):
     accessory = _capped(_ORG_ACCESSORY_CAP, after_head_window=True)
     if phrase and not accessory:
         return 3, ""
-    missing = [t for t in kw
+    core = [t for t in kw if t not in _ORG_QUALIFIER_TOKENS] or kw
+    missing = [t for t in core
                if not (_org_synonyms(t) & title_tokens)]
     signals = _ORG_HEAD_SIGNALS | {head}
     has_signal = bool(title_tokens & signals)
-    if not missing and has_signal:
+    head_present = bool(_org_synonyms(head) & title_tokens)
+    coverage = (len(core) - len(missing)) / len(core) if core else 0
+    # Strong: all core tokens, or all-but-one non-head token with
+    # high coverage (long-tail keywords name features titles omit).
+    strong = has_signal and head_present and (
+        not missing
+        or (len(missing) == 1 and missing[0] != head
+            and coverage >= 0.7))
+    if strong:
         if accessory:
             return 1, "Accessory for the keyword, not the product itself"
         return 2, ""
@@ -261,12 +300,13 @@ def relevance_score_for_profile(profile, keyword, title):
     return kitchen_relevance_score(keyword, title)
 
 
-def rank_candidates(profile, keyword, items):
+def rank_candidates(profile, keyword, items, min_score=2):
     """Strong-relevance candidates in collect order.
 
-    Drops weak matches (score < 2), duplicate ASINs and duplicate
-    listings (same title signature), then sorts by relevance,
-    sales, reviews, rating — the same order the Scraper tab uses."""
+    Drops weak matches (score < min_score), duplicate ASINs and
+    duplicate listings (same title signature), then sorts by
+    relevance, sales, reviews, rating — the same order the
+    Scraper tab uses."""
     ranked, seen_asins, seen_sigs = [], set(), set()
     for item in items or []:
         asin = str(item.get("asin") or "").strip().upper()
@@ -275,7 +315,7 @@ def rank_candidates(profile, keyword, items):
             continue
         score, _reason = relevance_score_for_profile(
             profile, keyword, title)
-        if score < 2:
+        if score < min_score:
             continue
         sig = title_signature(title)
         if sig and sig in seen_sigs:
@@ -289,6 +329,73 @@ def rank_candidates(profile, keyword, items):
                                -b.get("reviewCount", 0),
                                -b.get("rating", 0)))
     return ranked
+
+
+def fallback_candidates(profile, keyword, items):
+    """Candidates for the zero-candidate relaxed retry.
+
+    Search-card titles can be truncated or name the location
+    differently, so a score-1 card may still pass on its full dp
+    title. Those cards go to the (unchanged, strict) dp gate.
+    Consumable/accessory caps stay out — the dp gate would only
+    reject them — as do score-0 cards."""
+    ranked, seen_asins, seen_sigs = [], set(), set()
+    for item in items or []:
+        asin = str(item.get("asin") or "").strip().upper()
+        title = item.get("title") or ""
+        if not asin or asin in seen_asins:
+            continue
+        score, reason = relevance_score_for_profile(
+            profile, keyword, title)
+        if score < 1:
+            continue
+        if score < 2 and reason.startswith(
+                ("Consumable", "Accessory")):
+            continue
+        if profile == "home-organization" and score < 2:
+            # The scorer's cap can be masked by a missing-token
+            # reason ("Organizer Cover ..." -> missing "shelf");
+            # a cap token named before any "with ..." feature
+            # still marks an accessory/consumable, not the
+            # product. Keyword's own cap tokens are exempt.
+            kw_tokens = {_singular(w) for w in _tokens(keyword)}
+            raw = [_singular(t) for t in
+                   re.findall(r"[a-z0-9]+", title.lower())]
+            cap_at = [i for i, t in enumerate(raw)
+                      if t in (_ORG_ACCESSORY_CAP
+                               | _ORG_CONSUMABLE_CAP)
+                      and t not in kw_tokens]
+            if cap_at and not ("with" in raw
+                               and raw.index("with") < cap_at[0]):
+                continue
+        sig = title_signature(title)
+        if sig and sig in seen_sigs:
+            continue
+        seen_asins.add(asin)
+        if sig:
+            seen_sigs.add(sig)
+        ranked.append({**item, "asin": asin, "relevanceScore": score})
+    ranked.sort(key=lambda b: (-b.get("relevanceScore", 2),
+                               -b.get("sales", 0),
+                               -b.get("reviewCount", 0),
+                               -b.get("rating", 0)))
+    return ranked
+
+
+def shortened_query(keyword):
+    """Broader search query: drop the trailing "for ..." context
+    ("Electric Kettle Storage Organizer for Kitchen Counter
+    Corner" -> "Electric Kettle Storage Organizer"). The exact
+    long-tail query often surfaces the appliance itself instead
+    of organizer products. "" when nothing can be dropped."""
+    kw = " ".join(str(keyword or "").split())
+    m = re.search(r"\s+for\s+", kw, flags=re.IGNORECASE)
+    if not m:
+        return ""
+    head = kw[:m.start()].strip()
+    if len(head.split()) < 2 or head.lower() == kw.lower():
+        return ""
+    return head
 
 
 # ---------------------------------------------------------------------------
@@ -341,21 +448,33 @@ def parse_queue_payload(data, channel_id):
 
 
 def variant_queries(keyword):
-    """Deterministic second-search queries for gate-fill: drop a
-    trailing qualifier, or add "set" when the keyword has none.
-    At most two variants, never the keyword itself."""
+    """Deterministic second-search queries for gate-fill: the
+    shortened (context-free) query first for long-tail keywords,
+    then drop a trailing qualifier, or add "set" when the
+    keyword has none. At most two variants, never the keyword
+    itself. (Before 2026-12-18 the only variant for "... for
+    Kitchen Cabinet Shelf" was the even longer "... set", which
+    rescued nothing.)"""
     kw = " ".join(str(keyword or "").split())
     if not kw:
         return []
     lower = kw.lower()
     variants = []
+    short = shortened_query(kw)
+    if short:
+        variants.append(short)
     for suffix in (" set", " kit", " pack", " bundle"):
         if lower.endswith(suffix) and len(kw) > len(suffix) + 3:
             variants.append(kw[: -len(suffix)].strip())
             break
     if not any(lower.endswith(s) for s in (" set", " kit", " pack")):
         variants.append(f"{kw} set")
-    return [v for v in variants if v and v.lower() != lower][:2]
+    out, seen = [], set()
+    for v in variants:
+        if v and v.lower() != lower and v.lower() not in seen:
+            seen.add(v.lower())
+            out.append(v)
+    return out[:2]
 
 
 # ---------------------------------------------------------------------------
@@ -363,7 +482,8 @@ def variant_queries(keyword):
 # ---------------------------------------------------------------------------
 def gate_fill(keyword, profile, search_fn, verify_fn,
               target=TARGET_ASINS, max_examine=MAX_EXAMINE,
-              cancelled_fn=None):
+              cancelled_fn=None, relaxed_search_fn=None,
+              log_fn=None):
     """Collect `target` gate-ok ASINs for one keyword.
 
     search_fn(query) -> (items, blocked): raw search items plus a
@@ -373,8 +493,15 @@ def gate_fill(keyword, profile, search_fn, verify_fn,
     examined in order; a failed ASIN among the first `target`
     examined is paired with the next accepted ASIN as its
     replacement. When the first search runs dry, variant queries
-    feed a second search. A blocked verdict (or blocked search)
-    stops everything — never bypassed."""
+    feed a second search. When it examines ZERO candidates (the
+    search-stage relevance filter rejected every card, seen
+    2026-12-17 on long-tail organizer keywords), one relaxed
+    retry runs instead: shortened query, no search-stage
+    relevance filter, score-1 cards allowed through to the dp
+    gate — which stays the strict judge, unchanged. At most one
+    extra search page-set, only on zero examined. A blocked
+    verdict (or blocked search) stops everything — never
+    bypassed."""
     accepted, replacements, failures = [], [], []
     pending_failures = []
     seen_asins = set()
@@ -427,9 +554,38 @@ def gate_fill(keyword, profile, search_fn, verify_fn,
     if search_blocked:
         blocked = True
     else:
-        examine(rank_candidates(profile, keyword, items), "candidate")
+        ranked = rank_candidates(profile, keyword, items)
+        notes.append(
+            f"search: {len(items or [])} candidates, "
+            f"{len(ranked)} passed relevance")
+        examine(ranked, "candidate")
 
-    if not blocked and len(accepted) < target \
+    fallback_used = False
+    if not blocked and len(accepted) < target and examined == 0 \
+            and relaxed_search_fn is not None \
+            and not (cancelled_fn and cancelled_fn()):
+        fallback_used = True
+        query = shortened_query(keyword) or keyword
+        msg = (f"search: 0 candidates examined, retrying "
+               f"relaxed/broader: \"{query}\"")
+        notes.append(msg)
+        if log_fn:
+            log_fn(msg)
+        items, search_blocked = relaxed_search_fn(query)
+        if search_blocked:
+            blocked = True
+        else:
+            fresh = [i for i in (items or [])
+                     if str(i.get("asin") or "").strip().upper()
+                     not in seen_asins]
+            ranked = fallback_candidates(profile, keyword, fresh)
+            notes.append(
+                f"relaxed search: {len(items or [])} candidates, "
+                f"{len(ranked)} sent to gate verify")
+            examine(ranked, "relaxed-search")
+
+    if not blocked and not fallback_used \
+            and len(accepted) < target \
             and not (cancelled_fn and cancelled_fn()):
         for variant in variant_queries(keyword):
             if len(accepted) >= target or examined >= max_examine:
@@ -441,11 +597,12 @@ def gate_fill(keyword, profile, search_fn, verify_fn,
             fresh = [i for i in (items or [])
                      if str(i.get("asin") or "").strip().upper()
                      not in seen_asins]
-            if fresh:
-                notes.append(
-                    f"second search used: \"{variant}\"")
-                examine(rank_candidates(profile, keyword, fresh),
-                        "second-search")
+            ranked = rank_candidates(profile, keyword, fresh)
+            notes.append(
+                f"second search \"{variant}\": "
+                f"{len(items or [])} candidates, "
+                f"{len(ranked)} passed relevance")
+            examine(ranked, "second-search")
 
     if blocked:
         status = "blocked"
@@ -604,11 +761,13 @@ class AutoCollectRegistry:
         return pending
 
     def record_result(self, channel_id, keyword, status, asins=None,
-                      zip_name="", date=""):
+                      zip_name="", date="", count_attempt=True):
         """Record one keyword outcome. collected* statuses mark the
         keyword collected (duplicate guard); manual-needed counts
-        an attempt; blocked / not-attempted record nothing, so the
-        keyword retries cleanly next run."""
+        an attempt unless count_attempt is False (infrastructure
+        errors — browser/search/Drive hiccups — must not burn the
+        keyword's 2-attempt budget); blocked / not-attempted
+        record nothing, so the keyword retries cleanly next run."""
         key = (keyword or "").strip().lower()
         if not key:
             return
@@ -616,7 +775,7 @@ class AutoCollectRegistry:
             self.data["collected"].setdefault(channel_id, {})[key] = {
                 "keyword": keyword, "asins": list(asins or []),
                 "zip_name": zip_name, "date": date, "status": status}
-        elif status == "manual-needed":
+        elif status == "manual-needed" and count_attempt:
             per = self.data["attempts"].setdefault(channel_id, {})
             per[key] = int(per.get(key, 0)) + 1
 
@@ -862,7 +1021,8 @@ def keep_awake_wanted(now, schedule, sched_state, busy=False):
 
 
 def next_run_info(now, schedule, sched_state, busy=False,
-                  running=False, app_started_at=None):
+                  running=False, app_started_at=None,
+                  running_source=""):
     """Schedule block for the Auto Collect card: honest status
     (disabled | running | scheduled | waiting | catch-up |
     missed-today | done) plus next/last run facts."""
@@ -900,4 +1060,8 @@ def next_run_info(now, schedule, sched_state, busy=False,
         "last_run_at": state.get("last_run_at") or "",
         "last_run_source": state.get("last_run_source") or "",
         "missed_date": state.get("missed_date") or "",
+        # Who started the in-flight run (manual | scheduled |
+        # catch-up), so a manual run never reads "Scheduled run
+        # in progress" while the schedule is off (2026-12-17).
+        "running_source": running_source if running else "",
     }

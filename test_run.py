@@ -943,6 +943,69 @@ def run_inputs_tests():
         if raw.count(b"\n") != raw.count(b"\r\n"):
             crlf_ok = False
     check("batch files use CRLF line endings", crlf_ok)
+
+    # Round-2 (2026-12-17 live): Auto Collect holds a sync
+    # Playwright instance; download_inputs must NOT start a
+    # second one when a reuse page/context is supplied, and
+    # must return the real error/skip detail to the caller.
+    import sys as _sys
+    import types as _types
+    _calls = []
+    _fake_pw = _types.ModuleType("playwright.sync_api")
+    def _boom_pw():
+        _calls.append(1)
+        raise RuntimeError("nested sync playwright")
+    _fake_pw.sync_playwright = _boom_pw
+    _saved_pw = _sys.modules.get("playwright.sync_api")
+    _sys.modules["playwright.sync_api"] = _fake_pw
+    try:
+        _st = {"status": "", "error": None, "block_text": None,
+               "block_url": None, "inputsProgress": []}
+        _sc = Scraper(_st, threading.Lock())
+        _sc._load_dp_page = lambda page, url: ("", "net down")
+        _dl = _sc.download_inputs({
+            "jobs": [{"keyword": "Reuse Kw Zzz",
+                      "asins": ["B0TEST0001"]}],
+            "showBrowser": False, "usLocation": False,
+            "verifyGate": True, "progressAppend": True,
+            "_reuse_page": object(), "_reuse_context": object(),
+            "outputs_subdir": "test-chan",
+            "zip_ready_channel": "test-chan",
+            "channel_name": "Test Chan", "amazon_tag": "t-20"})
+        check("reuse download starts no nested playwright",
+              not _calls, repr(_calls))
+        check("reuse download returns skip detail",
+              isinstance(_dl, dict) and not _dl.get("error")
+              and _dl["jobs"][0]["products"] == 0
+              and _dl["jobs"][0]["skipped"][0]["reason"]
+              == "dp page could not be loaded", repr(_dl))
+        check("progress rows carry kind+channel",
+              _st["inputsProgress"]
+              and _st["inputsProgress"][0].get("kind") == "asin"
+              and _st["inputsProgress"][0].get("channel")
+              == "Test Chan", repr(_st["inputsProgress"]))
+        def _raise_load(page, url):
+            raise RuntimeError("kaboom-42")
+        _sc._load_dp_page = _raise_load
+        _dl2 = _sc.download_inputs({
+            "jobs": [{"keyword": "Reuse Kw Zzz2",
+                      "asins": ["B0TEST0001"]}],
+            "showBrowser": False, "usLocation": False,
+            "_reuse_page": object(), "_reuse_context": object(),
+            "outputs_subdir": "test-chan",
+            "zip_ready_channel": "test-chan",
+            "channel_name": "Test Chan", "amazon_tag": "t-20"})
+        check("download error returned to caller",
+              isinstance(_dl2, dict)
+              and "kaboom-42" in (_dl2.get("error") or ""),
+              repr(_dl2))
+    finally:
+        if _saved_pw is not None:
+            _sys.modules["playwright.sync_api"] = _saved_pw
+        else:
+            _sys.modules.pop("playwright.sync_api", None)
+        shutil.rmtree(os.path.join(BASE, "outputs", "test-chan"),
+                      ignore_errors=True)
     print(f"INPUTS TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
 
@@ -1813,6 +1876,189 @@ def run_auto_collect_tests():
             os.remove(_reg.path)
         except OSError:
             pass
+
+    # --- 2026-12-17 auto-collect fix regressions ---
+    kw = "Yoga Mat Storage Rack Organizer for Small Apartment"
+    check("home relevance: qualifier tokens not required",
+          ac.home_org_relevance_score(
+              kw, "Yoga Mat Holder Wall Mount Storage Rack "
+                  "Organizer for Home Gym")[0] >= 2
+          and ac.home_org_relevance_score(
+              kw, "Yoga Mat Storage Rack with Wheels, Organizer "
+                  "for Foam Roller and Mats")[0] >= 2)
+    check("home relevance: wrong product still rejected",
+          ac.home_org_relevance_score(
+              kw, "Yoga Mat Non Slip Exercise Mat 6mm Thick")[0] < 2)
+    chans = ac.sanitize_channels([
+        {"id": "neat-habitat", "niche_profile": "bogus-profile"}])
+    check("unknown niche_profile pinned to channel default",
+          ac.channel_by_id(chans, "neat-habitat")["niche_profile"]
+          == "home-organization", repr(chans))
+    _reg2 = ac.AutoCollectRegistry(
+        os.path.join(tempfile.mkdtemp(), "reg.json"))
+    _reg2.record_result("neat-habitat", "Kw", "manual-needed",
+                        count_attempt=False)
+    check("infra manual-needed does not burn attempt",
+          _reg2.attempts("neat-habitat", "Kw") == 0)
+    _reg2.record_result("neat-habitat", "Kw", "manual-needed")
+    check("real manual-needed burns attempt",
+          _reg2.attempts("neat-habitat", "Kw") == 1)
+    import app as _app
+    with _app.lock:
+        _before = dict(_app.state["driveUploads"])
+    _app._drive_progress("collect-report-2026-12-17.json", 10, 10,
+                         "neat-habitat")
+    with _app.lock:
+        _after = dict(_app.state["driveUploads"])
+    check("report upload progress creates no ghost upload row",
+          _before == _after, repr(_after))
+    with _app.lock:
+        _app.state["isCollectingPostData"] = True
+    _claimed = _app._claim_auto_collect_start("test")
+    with _app.lock:
+        _app.state["isCollectingPostData"] = False
+        _app.state["autoCollect"]["running"] = False
+    check("auto collect claim blocked by post-data busy",
+          _claimed is False)
+    _orig_inner = _app._run_auto_collect_inner
+    _app._run_auto_collect_inner = lambda: (_ for _ in ()).throw(
+        RuntimeError("boom"))
+    try:
+        with _app.lock:
+            _app.state["autoCollect"]["running"] = True
+        _app.run_auto_collect()
+        with _app.lock:
+            _running = _app.state["autoCollect"]["running"]
+    finally:
+        _app._run_auto_collect_inner = _orig_inner
+    check("run wrapper clears running flag on failure",
+          _running is False)
+    _app.refresh_auto_collect_state()
+    with _app.lock:
+        _mk = _app.state["autoCollect"].get("maxKeywords")
+    check("auto state carries server maxKeywords",
+          isinstance(_mk, int) and 1 <= _mk <= 100, repr(_mk))
+    _tpl = open(os.path.join(BASE, "templates", "index.html"),
+                encoding="utf-8").read()
+    check("cap field updates scope immediately",
+          "capField.addEventListener('input', () => updateAutoScope())"
+          in _tpl and "function updateAutoScope" in _tpl)
+    check("queue badge refreshes on auto tab open",
+          "refreshQueuesOnTabOpen" in _tpl
+          and "which === 'autocollect'" in _tpl)
+    check("inputs log groups by channel+keyword kind",
+          "r.kind === 'keyword'" in _tpl
+          and "gkey" in _tpl)
+    _app_src = open(os.path.join(BASE, "app.py"),
+                    encoding="utf-8").read()
+    check("auto run claim clears stale manual log",
+          'state["inputsProgress"] = []' in _app_src)
+
+    # --- 2026-12-18 fix round 3 regressions ---
+    _kw3 = ("Slow Cooker Storage Organizer "
+            "for Kitchen Cabinet Shelf")
+    check("shortened query drops for-context, variant uses it",
+          ac.shortened_query(_kw3)
+          == "Slow Cooker Storage Organizer"
+          and ac.variant_queries(_kw3)[0]
+          == "Slow Cooker Storage Organizer"
+          and ac.shortened_query(
+              "Electric Kettle Storage Organizer "
+              "for Kitchen Counter Corner")
+          == "Electric Kettle Storage Organizer")
+    _search_calls, _relaxed_calls, _log_lines = [], [], []
+
+    def _empty_search(query):
+        _search_calls.append(query)
+        return [], False
+
+    def _relaxed_search(query):
+        _relaxed_calls.append(query)
+        items = [item("B0COVER001",
+                      "Slow Cooker Storage Organizer Cover "
+                      "for Kitchen Cabinet", sales=999)]
+        items += [item(
+            f"B0RELAX00{i}",
+            f"{_brands[i - 1]} Slow Cooker Storage Organizer "
+            f"Holder for Kitchen Cabinet", sales=100 - i)
+            for i in range(1, 7)]
+        return items, False
+
+    fill = ac.gate_fill(
+        _kw3, "home-organization", _empty_search,
+        verify_from({}), relaxed_search_fn=_relaxed_search,
+        log_fn=_log_lines.append)
+    check("zero-candidate relaxed fallback fills via dp gate",
+          fill["status"] == "filled"
+          and _search_calls == [_kw3]
+          and _relaxed_calls == ["Slow Cooker Storage Organizer"]
+          and "B0COVER001" not in fill["asins"]
+          and any("0 candidates examined, retrying "
+                  "relaxed/broader" in n for n in fill["notes"])
+          and any("relaxed search: 7 candidates, 6 sent to "
+                  "gate verify" in n for n in fill["notes"])
+          and _log_lines and "retrying relaxed/broader"
+          in _log_lines[0],
+          repr((fill, _search_calls, _relaxed_calls)))
+    fill = ac.gate_fill(
+        _kw3, "home-organization", _empty_search,
+        verify_from({f"B0RELAX00{i}": "mismatch"
+                     for i in range(1, 7)}),
+        relaxed_search_fn=_relaxed_search)
+    check("relaxed fallback keeps dp gate strict",
+          fill["status"] == "manual-needed"
+          and fill["examined"] == 6 and fill["asins"] == []
+          and all(f["status"] == "mismatch"
+                  for f in fill["failures"]), repr(fill))
+    # Drive badge: legacy Windows backslash registry key must
+    # match the forward-slash scan relpath (onDrive flag).
+    _badge_dir = os.path.join(BASE, "outputs", "smart-picks")
+    os.makedirs(_badge_dir, exist_ok=True)
+    _badge_zip = os.path.join(_badge_dir, "fix3-badge-test.zip")
+    with open(_badge_zip, "wb") as f:
+        f.write(b"z" * 321)
+    _bst = os.stat(_badge_zip)
+    _app.uploader._state["uploads"][
+        "smart-picks\\fix3-badge-test.zip"] = {
+            "project": "proj-a", "file_id": "x", "size": 321,
+            "mtime": _bst.st_mtime}
+    try:
+        _scanned = {z["filename"]: z
+                    for z in _app.scan_inputs_zips()}
+        _entry = _scanned.get("fix3-badge-test.zip") or {}
+        check("scan onDrive matches legacy backslash registry",
+              _entry.get("relpath")
+              == "smart-picks/fix3-badge-test.zip"
+              and _entry.get("onDrive") is True
+              and _entry.get("driveProject") == "proj-a"
+              and _app._upload_is_current(
+                  "smart-picks\\fix3-badge-test.zip") is True
+              and _app._norm_relpath(
+                  "smart-picks\\fix3-badge-test.zip")
+              == "smart-picks/fix3-badge-test.zip",
+              repr(_entry))
+    finally:
+        _app.uploader.forget_upload(
+            "smart-picks/fix3-badge-test.zip")
+        try:
+            os.remove(_badge_zip)
+        except OSError:
+            pass
+    check("eta range + manual wording + badge flag in template",
+          "function formatEtaRange" in _tpl
+          and "formatEtaRange(willRun)" in _tpl
+          and "Manual run in progress..." in _tpl
+          and "sched.running_source === 'manual'" in _tpl
+          and "if (z.onDrive) return 'done';" in _tpl
+          and "auto.running && state.status" in _tpl)
+    _info = ac.next_run_info(
+        __import__("datetime").datetime(2026, 12, 17, 23, 50),
+        {"enabled": False, "time": "23:30"}, {},
+        running=True, running_source="manual")
+    check("schedule info carries manual running source",
+          _info["status"] == "running"
+          and _info["running_source"] == "manual"
+          and _info["enabled"] is False, repr(_info))
 
     print(f"AUTO-COLLECT TESTS: {passed}/{total} passed")
     return 0 if passed == total else 1
