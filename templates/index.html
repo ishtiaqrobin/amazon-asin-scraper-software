@@ -65,17 +65,21 @@
   <div class="w-full flex-1 flex flex-col">
 
     <!-- Sticky Glassmorphic Navigation Bar (Matching Amazon Tube Pro & Ez Writer) -->
-    <header class="sticky top-0 z-50 w-full border-b border-border/60 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+    <header
+      class="sticky top-0 z-50 w-full border-b border-border/60 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <!-- Brand -->
         <div class="flex items-center gap-3 min-w-0">
-          <div class="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shadow-sm shrink-0">
+          <div
+            class="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shadow-sm shrink-0">
             <i data-lucide="database" class="w-5 h-5"></i>
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-2">
               <span class="font-semibold text-base tracking-tight truncate">Amazon ASIN Scraper</span>
-              <span class="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-secondary text-secondary-foreground border border-border">v1.4 Pro</span>
+              <span
+                class="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-secondary text-secondary-foreground border border-border">v1.4
+                Pro</span>
             </div>
             <p class="text-xs text-muted-foreground hidden sm:block truncate">Smart Keyword &amp; ASIN Harvester</p>
           </div>
@@ -92,7 +96,8 @@
             <i data-lucide="package" class="w-3.5 h-3.5"></i>
             <span>Video Inputs</span>
             <span class="tab-run-dot" id="tabDotInputs" title=""></span>
-            <span id="navInputsCount" class="px-1.5 py-0.5 rounded bg-muted text-[10px] font-mono border border-border hidden">0</span>
+            <span id="navInputsCount"
+              class="px-1.5 py-0.5 rounded bg-muted text-[10px] font-mono border border-border hidden">0</span>
           </button>
           <button type="button" id="tabPostDataBtn" class="nav-tab">
             <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
@@ -108,32 +113,39 @@
 
         <!-- Right Controls -->
         <div class="flex items-center gap-2">
-          <button type="button" id="openTabBtn" class="shadcn-btn shadcn-btn-outline btn-hover-copy h-9 w-9 p-0" title="Open in new tab">
+          <button type="button" id="openTabBtn" class="shadcn-btn shadcn-btn-outline btn-hover-copy h-9 w-9 p-0"
+            title="Open in new tab">
             <i data-lucide="external-link" class="w-4 h-4"></i>
           </button>
-          <button type="button" onclick="window.location.reload()" class="shadcn-btn shadcn-btn-outline btn-hover-refresh h-9 w-9 p-0" title="Reload Page">
+          <button type="button" onclick="window.location.reload()"
+            class="shadcn-btn shadcn-btn-outline btn-hover-refresh h-9 w-9 p-0" title="Reload Page">
             <i data-lucide="rotate-cw" class="w-4 h-4"></i>
           </button>
 
           <!-- Theme Dropdown (Light / Dark / System) -->
           <div class="relative inline-block text-left">
-            <button type="button" id="theme-toggle-btn" class="shadcn-btn shadcn-btn-outline h-9 w-9 p-0" title="Theme Mode (Light / Dark / System)">
+            <button type="button" id="theme-toggle-btn" class="shadcn-btn shadcn-btn-outline h-9 w-9 p-0"
+              title="Theme Mode (Light / Dark / System)">
               <i data-lucide="sun" id="theme-sun-icon" class="w-4 h-4 hidden"></i>
               <i data-lucide="moon" id="theme-moon-icon" class="w-4 h-4 hidden"></i>
               <i data-lucide="laptop" id="theme-system-icon" class="w-4 h-4 hidden"></i>
             </button>
-            <div id="theme-menu" class="hidden absolute right-0 mt-1.5 w-36 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-xl z-[100]">
-              <button type="button" onclick="setAppTheme('light')" data-theme-opt="light" class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
+            <div id="theme-menu"
+              class="hidden absolute right-0 mt-1.5 w-36 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-xl z-[100]">
+              <button type="button" onclick="setAppTheme('light')" data-theme-opt="light"
+                class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
                 <i data-lucide="sun" class="w-3.5 h-3.5 text-amber-500 shrink-0"></i>
                 <span>Light</span>
                 <i data-lucide="check" class="theme-check-icon ml-auto w-3.5 h-3.5 hidden shrink-0"></i>
               </button>
-              <button type="button" onclick="setAppTheme('dark')" data-theme-opt="dark" class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
+              <button type="button" onclick="setAppTheme('dark')" data-theme-opt="dark"
+                class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
                 <i data-lucide="moon" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i>
                 <span>Dark</span>
                 <i data-lucide="check" class="theme-check-icon ml-auto w-3.5 h-3.5 hidden shrink-0"></i>
               </button>
-              <button type="button" onclick="setAppTheme('system')" data-theme-opt="system" class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
+              <button type="button" onclick="setAppTheme('system')" data-theme-opt="system"
+                class="theme-opt-btn flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium hover:bg-accent hover:text-accent-foreground transition-colors cursor-pointer">
                 <i data-lucide="laptop" class="w-3.5 h-3.5 text-muted-foreground shrink-0"></i>
                 <span>System</span>
                 <i data-lucide="check" class="theme-check-icon ml-auto w-3.5 h-3.5 hidden shrink-0"></i>
@@ -145,10 +157,14 @@
 
       <!-- Mobile Tabs -->
       <div class="flex md:hidden border-t border-border px-4 py-2 gap-1.5 bg-card/50">
-        <button type="button" id="mobScraperBtn" class="flex-1 nav-tab active"><span>Scraper</span><span class="tab-run-dot" id="mobDotScraper" title=""></span></button>
-        <button type="button" id="mobInputsBtn" class="flex-1 nav-tab"><span>Video Inputs</span><span class="tab-run-dot" id="mobDotInputs" title=""></span></button>
-        <button type="button" id="mobPostDataBtn" class="flex-1 nav-tab"><span>Post Data</span><span class="tab-run-dot" id="mobDotPostData" title=""></span></button>
-        <button type="button" id="mobAutoCollectBtn" class="flex-1 nav-tab"><span>Auto &amp; Drive</span><span class="tab-run-dot" id="mobDotAutoCollect" title=""></span></button>
+        <button type="button" id="mobScraperBtn" class="flex-1 nav-tab active"><span>Scraper</span><span
+            class="tab-run-dot" id="mobDotScraper" title=""></span></button>
+        <button type="button" id="mobInputsBtn" class="flex-1 nav-tab"><span>Video Inputs</span><span
+            class="tab-run-dot" id="mobDotInputs" title=""></span></button>
+        <button type="button" id="mobPostDataBtn" class="flex-1 nav-tab"><span>Post Data</span><span class="tab-run-dot"
+            id="mobDotPostData" title=""></span></button>
+        <button type="button" id="mobAutoCollectBtn" class="flex-1 nav-tab"><span>Auto &amp; Drive</span><span
+            class="tab-run-dot" id="mobDotAutoCollect" title=""></span></button>
       </div>
     </header>
 
@@ -162,7 +178,8 @@
             <span class="pulse-dot"></span><span id="jobQueueRunning">Running</span>
           </span>
           <span id="jobQueueChips" class="flex flex-wrap items-center gap-1.5"></span>
-          <button type="button" id="jobQueueResumeBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm" style="display: none;">Resume queue</button>
+          <button type="button" id="jobQueueResumeBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm"
+            style="display: none;">Resume queue</button>
         </div>
       </div>
 
@@ -173,13 +190,16 @@
             <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Scraper Engine</p>
             <div class="flex items-center gap-2 mt-1">
               <span class="relative flex h-2 w-2 shrink-0">
-                <span id="kpiStatusPing" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span id="kpiStatusPing"
+                  class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                 <span id="kpiStatusDot" class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
               </span>
-              <span id="kpiStatusText" class="text-xs sm:text-sm font-semibold text-foreground truncate">Ready to scan...</span>
+              <span id="kpiStatusText" class="text-xs sm:text-sm font-semibold text-foreground truncate">Ready to
+                scan...</span>
             </div>
           </div>
-          <div class="h-9 w-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 shrink-0">
+          <div
+            class="h-9 w-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 shrink-0">
             <i data-lucide="activity" class="w-4 h-4"></i>
           </div>
         </div>
@@ -187,9 +207,11 @@
         <div class="shadcn-card p-4 flex items-center justify-between gap-2">
           <div class="min-w-0">
             <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Harvested ASINs</p>
-            <p id="kpiResultsCount" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">0 ASINs &bull; 0 keywords</p>
+            <p id="kpiResultsCount" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">0 ASINs
+              &bull; 0 keywords</p>
           </div>
-          <div class="h-9 w-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-500 shrink-0">
+          <div
+            class="h-9 w-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-500 shrink-0">
             <i data-lucide="barcode" class="w-4 h-4"></i>
           </div>
         </div>
@@ -197,19 +219,24 @@
         <div class="shadcn-card p-4 flex items-center justify-between gap-2">
           <div class="min-w-0">
             <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Target Location</p>
-            <p id="kpiLocationText" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">US &bull; NY 10001</p>
+            <p id="kpiLocationText" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">US &bull; NY
+              10001</p>
           </div>
-          <div class="h-9 w-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500 shrink-0">
+          <div
+            class="h-9 w-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-500 shrink-0">
             <i data-lucide="map-pin" class="w-4 h-4"></i>
           </div>
         </div>
 
         <div class="shadcn-card p-4 flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Auto Collect &amp; Drive</p>
-            <p id="kpiAutoCollectText" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">Checking...</p>
+            <p class="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">Auto Collect &amp; Drive
+            </p>
+            <p id="kpiAutoCollectText" class="text-xs sm:text-sm font-semibold text-foreground mt-1 truncate">
+              Checking...</p>
           </div>
-          <div class="h-9 w-9 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-500 shrink-0">
+          <div
+            class="h-9 w-9 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-500 shrink-0">
             <i data-lucide="clock" class="w-4 h-4"></i>
           </div>
         </div>
@@ -239,19 +266,27 @@
 
             <div class="space-y-2">
               <div class="flex items-center justify-end gap-1.5">
-                <button type="button" id="copyKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" title="Copy Keywords">
+                <button type="button" id="copyKwBtn"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                  title="Copy Keywords">
                   <i data-lucide="copy" class="w-3 h-3"></i>
                   <span>Copy</span>
                 </button>
-                <button type="button" id="pasteKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" title="Paste Keywords">
+                <button type="button" id="pasteKwBtn"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground"
+                  title="Paste Keywords">
                   <i data-lucide="clipboard-paste" class="w-3 h-3"></i>
                   <span>Paste</span>
                 </button>
-                <button type="button" id="cleanKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" title="Clean keywords: strip numbering/bullets, split comma/tab lists, dedupe">
+                <button type="button" id="cleanKwBtn"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground"
+                  title="Clean keywords: strip numbering/bullets, split comma/tab lists, dedupe">
                   <i data-lucide="wand-2" class="w-3 h-3"></i>
                   <span>Clean</span>
                 </button>
-                <button type="button" id="clearKwBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" title="Clear Keywords">
+                <button type="button" id="clearKwBtn"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                  title="Clear Keywords">
                   <i data-lucide="trash-2" class="w-3 h-3"></i>
                   <span>Clear</span>
                 </button>
@@ -290,7 +325,8 @@
                   <span class="text-[11px] text-muted-foreground">Requires activity/type match (e.g. "walking")</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="strictRelevance" data-checked="{{ 'true' if settings.strictRelevance else 'false' }}">
+                  <input type="checkbox" id="strictRelevance"
+                    data-checked="{{ 'true' if settings.strictRelevance else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -302,7 +338,8 @@
                   <span class="text-[11px] text-muted-foreground">Separates Men vs Women strictly</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="strictGender" data-checked="{{ 'true' if settings.strictGender else 'false' }}">
+                  <input type="checkbox" id="strictGender"
+                    data-checked="{{ 'true' if settings.strictGender else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -314,7 +351,8 @@
                   <span class="text-[11px] text-muted-foreground">Blocks insoles, laces, cases, parts</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="excludeAccessories" data-checked="{{ 'true' if settings.excludeAccessories else 'false' }}">
+                  <input type="checkbox" id="excludeAccessories"
+                    data-checked="{{ 'true' if settings.excludeAccessories else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -326,7 +364,8 @@
                   <span class="text-[11px] text-muted-foreground">Skip paid sponsored listings</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="excludeSponsored" data-checked="{{ 'true' if settings.excludeSponsored else 'false' }}">
+                  <input type="checkbox" id="excludeSponsored"
+                    data-checked="{{ 'true' if settings.excludeSponsored else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -338,7 +377,8 @@
                   <span class="text-[11px] text-muted-foreground">Material, type &amp; size matching</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="kitchenRelevance" data-checked="{{ 'true' if settings.kitchenRelevance else 'false' }}">
+                  <input type="checkbox" id="kitchenRelevance"
+                    data-checked="{{ 'true' if settings.kitchenRelevance else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -348,7 +388,8 @@
                   title="Opens a visible Chromium window so you can watch the Amazon pages load, scroll and switch pages while collecting and verifying.">
                   <span class="text-xs font-medium">Show Browser</span>
                   <label class="switch">
-                    <input type="checkbox" id="showBrowser" data-checked="{{ 'true' if settings.showBrowser else 'false' }}">
+                    <input type="checkbox" id="showBrowser"
+                      data-checked="{{ 'true' if settings.showBrowser else 'false' }}">
                     <span class="slider"></span>
                   </label>
                 </div>
@@ -357,7 +398,8 @@
                   title="Sets the Amazon delivery location to New York 10001 (US prices, stock and search results).">
                   <span class="text-xs font-medium">US (10001)</span>
                   <label class="switch">
-                    <input type="checkbox" id="usLocation" data-checked="{{ 'true' if settings.usLocation else 'false' }}">
+                    <input type="checkbox" id="usLocation"
+                      data-checked="{{ 'true' if settings.usLocation else 'false' }}">
                     <span class="slider"></span>
                   </label>
                 </div>
@@ -365,7 +407,8 @@
             </div>
 
             <div class="pt-1">
-              <label for="negativeKeywords" class="block text-[11px] font-medium text-muted-foreground mb-1.5">Custom Negative Words (comma-separated)</label>
+              <label for="negativeKeywords" class="block text-[11px] font-medium text-muted-foreground mb-1.5">Custom
+                Negative Words (comma-separated)</label>
               <input type="text" id="negativeKeywords" value="{{ settings.negativeKeywords }}"
                 class="shadcn-input h-9 px-3" placeholder="e.g. insole, lace, trekking, running">
             </div>
@@ -405,7 +448,8 @@
                   class="shadcn-input h-9 px-2.5 font-mono">
               </div>
               <div class="col-span-1 sm:col-span-2">
-                <label for="maxPrice" class="block text-[11px] text-muted-foreground mb-1">Max Price ($ — 0 for any)</label>
+                <label for="maxPrice" class="block text-[11px] text-muted-foreground mb-1">Max Price ($ — 0 for
+                  any)</label>
                 <input type="number" id="maxPrice" value="{{ settings.maxPrice }}" min="0" step="0.5"
                   class="shadcn-input h-9 px-2.5 font-mono">
               </div>
@@ -423,26 +467,33 @@
                 <i data-lucide="play" class="w-4 h-4 fill-current"></i>
                 <span>Start Collecting</span>
               </button>
-              <button id="stopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" style="display: none;">
+              <button id="stopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold"
+                style="display: none;">
                 <i data-lucide="square" class="w-4 h-4 fill-current"></i>
                 <span>Stop</span>
               </button>
             </div>
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border" id="resultsActions" style="display: none;">
-              <button type="button" id="verifyBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify" title="Open each ASIN's Amazon dp page and check the live title and stock">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border" id="resultsActions"
+              style="display: none;">
+              <button type="button" id="verifyBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify"
+                title="Open each ASIN's Amazon dp page and check the live title and stock">
                 <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
                 <span>Verify ASINs</span>
               </button>
-              <button type="button" id="copyAsinsBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-copy" title="Copy Keywords & ASINs (comma separated)">
+              <button type="button" id="copyAsinsBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-copy"
+                title="Copy Keywords & ASINs (comma separated)">
                 <i data-lucide="copy" class="w-3.5 h-3.5"></i>
                 <span>Copy ASINs</span>
               </button>
-              <button type="button" id="downloadCsvBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-download" title="Download CSV File">
+              <button type="button" id="downloadCsvBtn"
+                class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-download" title="Download CSV File">
                 <i data-lucide="download" class="w-3.5 h-3.5"></i>
                 <span>Download CSV</span>
               </button>
-              <button type="button" id="clearAllBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" title="Clear all collected ASINs">
+              <button type="button" id="clearAllBtn"
+                class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground"
+                title="Clear all collected ASINs">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 <span>Clear All</span>
               </button>
@@ -450,12 +501,17 @@
 
             <div class="flex flex-wrap items-center gap-2" id="verifyTools" style="display: none;">
               <span class="kw-count-badge" id="verifySummaryBadge">0 verified</span>
-              <button type="button" id="reverifyFailedBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" disabled title="dp-check only the ASINs whose verify verdict is not OK">Re-verify failed only</button>
-              <button type="button" id="removeFailedBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" disabled title="Remove ASINs whose verify verdict is not OK from the results">Remove failed</button>
+              <button type="button" id="reverifyFailedBtn"
+                class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" disabled
+                title="dp-check only the ASINs whose verify verdict is not OK">Re-verify failed only</button>
+              <button type="button" id="removeFailedBtn"
+                class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" disabled
+                title="Remove ASINs whose verify verdict is not OK from the results">Remove failed</button>
             </div>
 
             <!-- Live Status Bar -->
-            <div id="status" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
+            <div id="status"
+              class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
               <span class="pulse-dot"></span>
               <span>Ready to scan...</span>
             </div>
@@ -474,7 +530,8 @@
               <span id="resultsHeaderBadge" class="kw-count-badge">0 ASINs</span>
             </div>
             <div class="px-4 pt-3 flex flex-wrap items-center gap-1.5" id="resultsToolbar">
-              <input type="text" id="resultsSearch" class="shadcn-input h-7 px-2" style="min-width:130px;flex:1;" placeholder="Search title / ASIN / keyword…">
+              <input type="text" id="resultsSearch" class="shadcn-input h-7 px-2" style="min-width:130px;flex:1;"
+                placeholder="Search title / ASIN / keyword…">
               <div class="results-sort-wrap" title="Sort ASINs inside each keyword group">
                 <select id="resultsSort" class="shadcn-select" data-shadcn="true">
                   <option value="default">Sort: Default</option>
@@ -494,13 +551,16 @@
 
             <div class="p-4">
               <div id="resultsEmptyState" class="py-10 text-center space-y-2">
-                <div class="h-10 w-10 mx-auto rounded-lg bg-muted border border-border flex items-center justify-center text-muted-foreground">
+                <div
+                  class="h-10 w-10 mx-auto rounded-lg bg-muted border border-border flex items-center justify-center text-muted-foreground">
                   <i data-lucide="search" class="w-5 h-5"></i>
                 </div>
                 <p class="text-xs font-medium text-foreground">No harvested ASINs yet</p>
-                <p class="text-[11px] text-muted-foreground">Enter keywords on the left and click <strong>Start Collecting</strong> to harvest top-ranked ASINs.</p>
+                <p class="text-[11px] text-muted-foreground">Enter keywords on the left and click <strong>Start
+                    Collecting</strong> to harvest top-ranked ASINs.</p>
               </div>
-              <div id="results" class="results-container max-h-[560px] overflow-y-auto pr-1" style="display: none;"></div>
+              <div id="results" class="results-container max-h-[560px] overflow-y-auto pr-1" style="display: none;">
+              </div>
             </div>
           </div>
 
@@ -522,15 +582,18 @@
               </div>
               <div>
                 <h2 class="text-sm font-semibold tracking-tight">Keyword from Results</h2>
-                <p class="text-[11px] text-muted-foreground">Pick a scraped keyword — its ASINs come with it (first 5 ticked).</p>
+                <p class="text-[11px] text-muted-foreground">Pick a scraped keyword — its ASINs come with it (first 5
+                  ticked).</p>
               </div>
             </div>
             <div class="flex items-center gap-2">
               <div class="flex-1 min-w-0">
                 <select id="inputsKeywordSelect" class="shadcn-select" data-shadcn="true"></select>
               </div>
-              <button type="button" class="shadcn-btn shadcn-btn-outline btn-hover-add h-9 px-3 shrink-0" id="inputsAddKeywordBtn">Add</button>
-              <button type="button" class="shadcn-btn shadcn-btn-secondary h-9 px-3 shrink-0" id="inputsSelectAllBtn" title="Select every keyword and ASIN from results">Select All</button>
+              <button type="button" class="shadcn-btn shadcn-btn-outline btn-hover-add h-9 px-3 shrink-0"
+                id="inputsAddKeywordBtn">Add</button>
+              <button type="button" class="shadcn-btn shadcn-btn-secondary h-9 px-3 shrink-0" id="inputsSelectAllBtn"
+                title="Select every keyword and ASIN from results">Select All</button>
             </div>
           </div>
 
@@ -545,7 +608,9 @@
               </div>
               <div class="flex items-center gap-2">
                 <span class="kw-count-badge" id="inputsJobsCount">0 Keywords</span>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="inputsClearAllBtn" title="Remove every selected keyword with one click">Clear all</button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                  id="inputsClearAllBtn" title="Remove every selected keyword with one click">Clear all</button>
               </div>
             </div>
             <div id="inputsJobsDupWarn" class="duplicate-banner" style="display:none;"></div>
@@ -566,28 +631,51 @@
               <div class="flex items-center justify-between gap-2 mb-1">
                 <label class="text-xs font-semibold" for="manualKeyword">Keyword</label>
                 <span class="flex items-center gap-1.5">
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="manualKeywordCopyBtn" title="Copy keyword"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="manualKeywordClearBtn" title="Clear keyword"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                    id="manualKeywordCopyBtn" title="Copy keyword"><i data-lucide="copy"
+                      class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                    id="manualKeywordClearBtn" title="Clear keyword"><i data-lucide="trash-2"
+                      class="w-3 h-3"></i><span>Clear</span></button>
                 </span>
               </div>
-              <input type="text" id="manualKeyword" class="shadcn-input h-9 px-3" placeholder="Keyword, e.g. Air Fryer Paper Liners" value="{{ settings.manualKeyword }}">
+              <input type="text" id="manualKeyword" class="shadcn-input h-9 px-3"
+                placeholder="Keyword, e.g. Air Fryer Paper Liners" value="{{ settings.manualKeyword }}">
             </div>
             <div>
               <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
                 <label class="text-xs font-semibold" for="manualAsins">ASINs</label>
                 <span class="flex items-center gap-1.5 flex-wrap">
                   <span class="kw-count-badge" id="manualAsinCount">0 ASINs</span>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="manualAsinsCopyBtn" title="Copy ASINs"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" id="manualAsinsPasteBtn" title="Paste from clipboard (messy lists and Amazon URLs are cleaned automatically)"><i data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" id="manualAsinsCleanBtn" title="Extract ASINs from messy text, dedupe, one per line"><i data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="manualAsinsClearBtn" title="Clear ASINs"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                    id="manualAsinsCopyBtn" title="Copy ASINs"><i data-lucide="copy"
+                      class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground"
+                    id="manualAsinsPasteBtn"
+                    title="Paste from clipboard (messy lists and Amazon URLs are cleaned automatically)"><i
+                      data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground"
+                    id="manualAsinsCleanBtn" title="Extract ASINs from messy text, dedupe, one per line"><i
+                      data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                    id="manualAsinsClearBtn" title="Clear ASINs"><i data-lucide="trash-2"
+                      class="w-3 h-3"></i><span>Clear</span></button>
                 </span>
               </div>
-              <textarea id="manualAsins" rows="3" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated — or drop a .txt/.csv file">{{ settings.manualAsins }}</textarea>
+              <textarea id="manualAsins" rows="3" class="shadcn-textarea p-3 font-mono"
+                placeholder="ASINs, one per line or comma-separated — or drop a .txt/.csv file">{{ settings.manualAsins }}</textarea>
             </div>
             <div class="flex items-center gap-2">
-              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" id="inputsAddManualBtn">Add Manual</button>
-              <span class="text-[11px] text-muted-foreground">Shortcut: <span class="font-mono">Ctrl+Enter</span> adds. Draft auto-saves.</span>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add"
+                id="inputsAddManualBtn">Add Manual</button>
+              <span class="text-[11px] text-muted-foreground">Shortcut: <span class="font-mono">Ctrl+Enter</span> adds.
+                Draft auto-saves.</span>
             </div>
           </div>
         </div>
@@ -613,7 +701,8 @@
                   <span class="text-[11px] text-muted-foreground">Checks live title match &amp; stock</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="verifyGate" data-checked="{{ 'true' if settings.verifyGate else 'false' }}">
+                  <input type="checkbox" id="verifyGate"
+                    data-checked="{{ 'true' if settings.verifyGate else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -625,32 +714,38 @@
                   <span class="text-[11px] text-muted-foreground">Keep in zip with verdict noted</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="verifyGateOverride" data-checked="{{ 'true' if settings.verifyGateOverride else 'false' }}">
+                  <input type="checkbox" id="verifyGateOverride"
+                    data-checked="{{ 'true' if settings.verifyGateOverride else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
             </div>
 
-            <div id="inputsDownloadSummary" class="text-xs text-muted-foreground px-1">0 keywords · 0 ASINs selected · gate ON</div>
+            <div id="inputsDownloadSummary" class="text-xs text-muted-foreground px-1">0 keywords · 0 ASINs selected ·
+              gate ON</div>
             <div class="flex flex-col sm:flex-row gap-2.5 pt-2">
               <button id="inputsDownloadBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold">
                 <i data-lucide="download" class="w-4 h-4"></i>
                 <span>Download Video Inputs</span>
               </button>
-              <button id="inputsStopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" disabled style="display: none;">
+              <button id="inputsStopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold"
+                disabled style="display: none;">
                 <i data-lucide="square" class="w-4 h-4 fill-current"></i>
                 <span>Stop</span>
               </button>
             </div>
 
             <div id="inputsFilesActions" class="pt-1" style="display: none;">
-              <button type="button" id="clearInputsFilesBtn" class="w-full shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" title="Delete all Video Inputs files (zips and folders)">
+              <button type="button" id="clearInputsFilesBtn"
+                class="w-full shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground"
+                title="Delete all Video Inputs files (zips and folders)">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 <span>Clear All Files</span>
               </button>
             </div>
 
-            <div id="inputsStatus" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
+            <div id="inputsStatus"
+              class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
               <span class="pulse-dot"></span>
               <span>Pick keyword(s), then download.</span>
             </div>
@@ -658,18 +753,29 @@
 
           <!-- Download Log -->
           <div class="shadcn-card p-5 space-y-3 inputs-list-wrap" id="inputsLogWrap" style="display: none;">
-            <div class="flex items-center justify-between pb-3 border-b border-border">
-              <div class="flex items-center gap-2.5">
-                <div class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
-                  <i data-lucide="terminal" class="w-4 h-4 text-primary"></i>
+            <div class="pb-3 border-b border-border space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <div
+                    class="h-8 w-8 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0">
+                    <i data-lucide="terminal" class="w-4 h-4 text-primary"></i>
+                  </div>
+                  <h2 class="text-sm font-semibold tracking-tight">Download Log</h2>
                 </div>
-                <h2 class="text-sm font-semibold tracking-tight">Download Log</h2>
+                <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                  <span class="kw-count-badge" id="inputsLogCount">0 ASINs</span>
+                  <span class="kw-count-badge" id="inputsLogElapsed" style="display:none;">0:00</span>
+                </div>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap justify-end">
-                <span class="kw-count-badge" id="inputsLogCount">0 ASINs</span>
-                <span class="kw-count-badge" id="inputsLogElapsed" style="display:none;">0:00</span>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="inputsLogCopyBtn" title="Copy the whole log as text"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy Log</span></button>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="inputsLogClearBtn" title="Clear the download log (zips are kept)"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear Log</span></button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                  id="inputsLogCopyBtn" title="Copy the whole log as text"><i data-lucide="copy"
+                    class="w-3 h-3"></i><span>Copy Log</span></button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                  id="inputsLogClearBtn" title="Clear the download log (zips are kept)"><i data-lucide="trash-2"
+                    class="w-3 h-3"></i><span>Clear Log</span></button>
               </div>
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -697,7 +803,8 @@
               </div>
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
-              <input type="text" id="inputsZipsSearch" class="shadcn-input h-7 px-2 flex-1" style="min-width:120px;" placeholder="Search filename / keyword / channel…">
+              <input type="text" id="inputsZipsSearch" class="shadcn-input h-7 px-2 flex-1" style="min-width:120px;"
+                placeholder="Search filename / keyword / channel…">
               <button type="button" class="pd-chip active" data-inputs-zip-filter="all">All</button>
               <button type="button" class="pd-chip" data-inputs-zip-filter="uploaded">On Drive</button>
               <button type="button" class="pd-chip" data-inputs-zip-filter="not-uploaded">Not on Drive</button>
@@ -721,24 +828,26 @@
               </div>
               <div>
                 <h2 class="text-sm font-semibold tracking-tight">Post Data Collect</h2>
-                <p class="text-[11px] text-muted-foreground">Full dp data for a blog post — separate from Video Inputs.</p>
+                <p class="text-[11px] text-muted-foreground">Full dp data for a blog post — separate from Video Inputs.
+                </p>
               </div>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label class="text-xs font-semibold block mb-1" for="postDataSite">Site</label>
                 <select id="postDataSite" class="shadcn-select" data-shadcn="true">
-                  <option value="sweeppick"{{ ' selected' if settings.postDataSite == 'sweeppick' }}>SweepPick</option>
-                  <option value="burrpick"{{ ' selected' if settings.postDataSite == 'burrpick' }}>BurrPick</option>
+                  <option value="sweeppick" {{ ' selected' if settings.postDataSite=='sweeppick' }}>SweepPick</option>
+                  <option value="burrpick" {{ ' selected' if settings.postDataSite=='burrpick' }}>BurrPick</option>
                 </select>
               </div>
               <div>
                 <label class="text-xs font-semibold block mb-1" for="postDataType">Post type</label>
                 <select id="postDataType" class="shadcn-select" data-shadcn="true">
-                  <option value="roundup"{{ ' selected' if settings.postDataType == 'roundup' }}>Roundup</option>
-                  <option value="review"{{ ' selected' if settings.postDataType == 'review' }}>Review</option>
-                  <option value="comparison"{{ ' selected' if settings.postDataType == 'comparison' }}>Comparison</option>
-                  <option value="guide"{{ ' selected' if settings.postDataType == 'guide' }}>Guide</option>
+                  <option value="roundup" {{ ' selected' if settings.postDataType=='roundup' }}>Roundup</option>
+                  <option value="review" {{ ' selected' if settings.postDataType=='review' }}>Review</option>
+                  <option value="comparison" {{ ' selected' if settings.postDataType=='comparison' }}>Comparison
+                  </option>
+                  <option value="guide" {{ ' selected' if settings.postDataType=='guide' }}>Guide</option>
                 </select>
               </div>
             </div>
@@ -746,36 +855,68 @@
               <div class="flex items-center justify-between gap-2 mb-1">
                 <label class="text-xs font-semibold" for="postDataKeyword">Keyword</label>
                 <span class="flex items-center gap-1.5">
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postKeywordCopyBtn" title="Copy keyword"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postKeywordClearBtn" title="Clear keyword"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                    id="postKeywordCopyBtn" title="Copy keyword"><i data-lucide="copy"
+                      class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                    id="postKeywordClearBtn" title="Clear keyword"><i data-lucide="trash-2"
+                      class="w-3 h-3"></i><span>Clear</span></button>
                 </span>
               </div>
-              <input type="text" id="postDataKeyword" class="shadcn-input h-9 px-3" placeholder="e.g. best budget robot vacuum" value="{{ settings.postDataKeyword }}">
-              <p class="text-[11px] text-muted-foreground mt-1 font-mono truncate" id="postZipPreview" title="Zip filename this collect will produce">Zip: —</p>
+              <input type="text" id="postDataKeyword" class="shadcn-input h-9 px-3"
+                placeholder="e.g. best budget robot vacuum" value="{{ settings.postDataKeyword }}">
+              <p class="text-[11px] text-muted-foreground mt-1 font-mono truncate" id="postZipPreview"
+                title="Zip filename this collect will produce">Zip: —</p>
             </div>
             <div>
               <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
                 <label class="text-xs font-semibold" for="postDataAsins">ASINs</label>
                 <span class="flex items-center gap-1.5 flex-wrap">
                   <span class="kw-count-badge" id="postDataAsinCount">0 ASINs</span>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postAsinsCopyBtn" title="Copy ASINs"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" id="postAsinsPasteBtn" title="Paste from clipboard (messy lists and Amazon URLs are cleaned automatically)"><i data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" id="postAsinsCleanBtn" title="Extract ASINs from messy text, dedupe, one per line"><i data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postAsinsClearBtn" title="Clear ASINs"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                    id="postAsinsCopyBtn" title="Copy ASINs"><i data-lucide="copy"
+                      class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground"
+                    id="postAsinsPasteBtn"
+                    title="Paste from clipboard (messy lists and Amazon URLs are cleaned automatically)"><i
+                      data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground"
+                    id="postAsinsCleanBtn" title="Extract ASINs from messy text, dedupe, one per line"><i
+                      data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                    id="postAsinsClearBtn" title="Clear ASINs"><i data-lucide="trash-2"
+                      class="w-3 h-3"></i><span>Clear</span></button>
                 </span>
               </div>
-              <textarea id="postDataAsins" rows="4" class="shadcn-textarea p-3 font-mono" placeholder="ASINs, one per line or comma-separated — or paste a messy list / Amazon URLs and hit Clean">{{ settings.postDataAsins }}</textarea>
+              <textarea id="postDataAsins" rows="4" class="shadcn-textarea p-3 font-mono"
+                placeholder="ASINs, one per line or comma-separated — or paste a messy list / Amazon URLs and hit Clean">{{ settings.postDataAsins }}</textarea>
               <div class="flex items-center gap-2 mt-1.5">
                 <label class="text-[11px] text-muted-foreground" for="postDataTarget">Target ASINs (0 = off)</label>
-                <input type="number" id="postDataTarget" class="shadcn-input h-7 px-2" style="width:64px;" min="0" max="50" value="{{ settings.postDataTarget }}">
-                <span class="text-[11px] text-muted-foreground">Preset by post type: Roundup 9 · Review 1 · Comparison 2 · Guide off. Never blocks collect.</span>
+                <input type="number" id="postDataTarget" class="shadcn-input h-7 px-2" style="width:64px;" min="0"
+                  max="50" value="{{ settings.postDataTarget }}">
+                <span class="text-[11px] text-muted-foreground">Preset by post type: Roundup 9 · Review 1 · Comparison 2
+                  · Guide off. Never blocks collect.</span>
               </div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
-              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" id="postDataFromResultsBtn" title="Fill keyword + ASINs from the first Scraper result group">Use Scraper Results</button>
-              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify" id="postVerifyTheseBtn" title="Copy these ASINs to the Verify panel and start verifying (no download)">Verify these ASINs</button>
-              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" id="postClearFormBtn" title="Clear keyword + ASINs (site and post type stay)">Clear All</button>
-              <span class="text-[11px] text-muted-foreground">Price/rating/review data is internal only — never published.</span>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add"
+                id="postDataFromResultsBtn" title="Fill keyword + ASINs from the first Scraper result group">Use Scraper
+                Results</button>
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify"
+                id="postVerifyTheseBtn"
+                title="Copy these ASINs to the Verify panel and start verifying (no download)">Verify these
+                ASINs</button>
+              <button type="button"
+                class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground"
+                id="postClearFormBtn" title="Clear keyword + ASINs (site and post type stay)">Clear All</button>
+              <span class="text-[11px] text-muted-foreground">Price/rating/review data is internal only — never
+                published.</span>
             </div>
           </div>
         </div>
@@ -787,7 +928,8 @@
               </div>
               <div>
                 <h2 class="text-sm font-semibold tracking-tight">Collect &amp; Export</h2>
-                <p class="text-[11px] text-muted-foreground">Zip → outputs-post-data/ · Drive: SweepPick Post Data / BurrPick Post Data</p>
+                <p class="text-[11px] text-muted-foreground">Zip → outputs-post-data/ · Drive: SweepPick Post Data /
+                  BurrPick Post Data</p>
               </div>
             </div>
             <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20"
@@ -797,7 +939,8 @@
                 <span class="text-[11px] text-muted-foreground">Skip dp pages already in the last zip</span>
               </div>
               <label class="switch">
-                <input type="checkbox" id="postDataReuse" data-checked="{{ 'true' if settings.postDataReuse else 'false' }}">
+                <input type="checkbox" id="postDataReuse"
+                  data-checked="{{ 'true' if settings.postDataReuse else 'false' }}">
                 <span class="slider"></span>
               </label>
             </div>
@@ -805,10 +948,12 @@
               title="When a collect finishes, upload the new zip to the site's Drive folder automatically. If a zip with the same filename was already uploaded to Drive, auto-upload is skipped with a warning instead of overwriting.">
               <div>
                 <span class="text-xs font-semibold block">Auto-upload to Drive after collect</span>
-                <span class="text-[11px] text-muted-foreground">Skipped with a warning if that filename is already on Drive</span>
+                <span class="text-[11px] text-muted-foreground">Skipped with a warning if that filename is already on
+                  Drive</span>
               </div>
               <label class="switch">
-                <input type="checkbox" id="postDataAutoUpload" data-checked="{{ 'true' if settings.postDataAutoUpload else 'false' }}">
+                <input type="checkbox" id="postDataAutoUpload"
+                  data-checked="{{ 'true' if settings.postDataAutoUpload else 'false' }}">
                 <span class="slider"></span>
               </label>
             </div>
@@ -817,16 +962,19 @@
                 <i data-lucide="download" class="w-4 h-4"></i>
                 <span>Collect Post Data</span>
               </button>
-              <button id="postDataStopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" disabled style="display: none;">
+              <button id="postDataStopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold"
+                disabled style="display: none;">
                 <i data-lucide="square" class="w-4 h-4 fill-current"></i>
                 <span>Stop</span>
               </button>
             </div>
-            <div id="postDataStatus" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
+            <div id="postDataStatus"
+              class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
               <span class="pulse-dot"></span>
               <span>Pick a site, keyword and ASINs, then collect.</span>
             </div>
-            <p class="text-[11px] text-muted-foreground">Shortcut: <span class="font-mono">Ctrl+Enter</span> in the keyword/ASIN box starts Collect.</p>
+            <p class="text-[11px] text-muted-foreground">Shortcut: <span class="font-mono">Ctrl+Enter</span> in the
+              keyword/ASIN box starts Collect.</p>
           </div>
           <div class="shadcn-card p-5 space-y-3 inputs-list-wrap" id="postDataLogWrap" style="display: none;">
             <div class="flex items-center justify-between pb-3 border-b border-border">
@@ -839,8 +987,14 @@
               <span class="flex items-center gap-1.5 flex-wrap">
                 <span class="kw-count-badge" id="postDataLogCount">0/0 done</span>
                 <span class="kw-count-badge" id="postDataLogElapsed" style="display:none;">0:00</span>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postLogCopyBtn" title="Copy log as text"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy Log</span></button>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postLogClearBtn" title="Clear the collect log (zips are kept)"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear Log</span></button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                  id="postLogClearBtn" title="Clear the collect log (zips are kept)"><i data-lucide="trash-2"
+                    class="w-3 h-3"></i><span>Clear Log</span></button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                  id="postLogCopyBtn" title="Copy log as text"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy
+                    Log</span></button>
               </span>
             </div>
             <div class="max-h-60 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border">
@@ -858,11 +1012,15 @@
               <span class="flex items-center gap-1.5 flex-wrap">
                 <span class="kw-count-badge" id="postDataZipsCount">0 Files</span>
                 <span class="kw-count-badge" id="postDataZipsSize">0.0 MB</span>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postZipsClearBtn" title="Delete every zip in outputs-post-data/ (Drive copies are kept)"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear All Downloads</span></button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                  id="postZipsClearBtn" title="Delete every zip in outputs-post-data/ (Drive copies are kept)"><i
+                    data-lucide="trash-2" class="w-3 h-3"></i><span>Clear All Downloads</span></button>
               </span>
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
-              <input type="text" id="postZipsSearch" class="shadcn-input h-7 px-2 flex-1" style="min-width:120px;" placeholder="Search zip filename…">
+              <input type="text" id="postZipsSearch" class="shadcn-input h-7 px-2 flex-1" style="min-width:120px;"
+                placeholder="Search zip filename…">
               <button type="button" class="pd-chip active" data-zip-filter="all">All</button>
               <button type="button" class="pd-chip" data-zip-filter="uploaded">On Drive</button>
               <button type="button" class="pd-chip" data-zip-filter="not-uploaded">Not on Drive</button>
@@ -880,7 +1038,8 @@
               </div>
               <div>
                 <h2 class="text-sm font-semibold tracking-tight">Verify ASINs (no download)</h2>
-                <p class="text-[11px] text-muted-foreground">Live title, stock and price check on each dp page — nothing is collected or downloaded.</p>
+                <p class="text-[11px] text-muted-foreground">Live title, stock and price check on each dp page — nothing
+                  is collected or downloaded.</p>
               </div>
             </div>
             <div>
@@ -888,27 +1047,48 @@
                 <label class="text-xs font-semibold" for="postVerifyAsins">ASINs to verify</label>
                 <span class="flex items-center gap-1.5 flex-wrap">
                   <span class="kw-count-badge" id="postVerifyCount">0 ASINs</span>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyBtn" title="Copy verify ASINs"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground" id="postVerifyPasteBtn" title="Paste from clipboard ('Model — ASIN' lines become 'ASIN | Model')"><i data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground" id="postVerifyCleanBtn" title="Clean messy lines into 'ASIN | Model' form, dedupe"><i data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="postVerifyClearBtn" title="Clear verify ASINs"><i data-lucide="trash-2" class="w-3 h-3"></i><span>Clear</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                    id="postVerifyCopyBtn" title="Copy verify ASINs"><i data-lucide="copy"
+                      class="w-3 h-3"></i><span>Copy</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-add text-muted-foreground"
+                    id="postVerifyPasteBtn" title="Paste from clipboard ('Model — ASIN' lines become 'ASIN | Model')"><i
+                      data-lucide="clipboard-paste" class="w-3 h-3"></i><span>Paste</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-verify text-muted-foreground"
+                    id="postVerifyCleanBtn" title="Clean messy lines into 'ASIN | Model' form, dedupe"><i
+                      data-lucide="wand-2" class="w-3 h-3"></i><span>Clean</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                    id="postVerifyClearBtn" title="Clear verify ASINs"><i data-lucide="trash-2"
+                      class="w-3 h-3"></i><span>Clear</span></button>
                 </span>
               </div>
-              <textarea id="postVerifyAsins" rows="4" class="shadcn-textarea p-3 font-mono" placeholder="One ASIN per line, or comma-separated.&#10;Optional expected model: B0XXXXXXXX | Roborock Q7 M5+">{{ settings.postVerifyAsins }}</textarea>
-              <p class="text-[11px] text-muted-foreground mt-1">Add <span class="font-mono">| expected model</span> after an ASIN to check the live title really is that model — or paste <span class="font-mono">Model — ASIN</span> lines and hit Clean. Accessory and variant-duplicate listings are flagged. Shortcut: <span class="font-mono">Ctrl+Enter</span> here starts Verify.</p>
+              <textarea id="postVerifyAsins" rows="4" class="shadcn-textarea p-3 font-mono"
+                placeholder="One ASIN per line, or comma-separated.&#10;Optional expected model: B0XXXXXXXX | Roborock Q7 M5+">{{ settings.postVerifyAsins }}</textarea>
+              <p class="text-[11px] text-muted-foreground mt-1">Add <span class="font-mono">| expected model</span>
+                after an ASIN to check the live title really is that model — or paste <span class="font-mono">Model —
+                  ASIN</span> lines and hit Clean. Accessory and variant-duplicate listings are flagged. Shortcut: <span
+                  class="font-mono">Ctrl+Enter</span> here starts Verify.</p>
             </div>
             <div class="flex flex-col sm:flex-row gap-2.5">
               <button id="postVerifyBtn" class="flex-1 shadcn-btn shadcn-btn-primary h-10 text-xs font-semibold">
                 <i data-lucide="shield-check" class="w-4 h-4"></i>
                 <span>Verify ASINs</span>
               </button>
-              <button type="button" id="postVerifyFromCollectBtn" class="shadcn-btn shadcn-btn-outline h-10 text-xs font-semibold" title="Copy the ASINs from the Collect box above">Use Collect ASINs</button>
-              <button id="postVerifyStopBtn" class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" disabled style="display: none;">
+              <button type="button" id="postVerifyFromCollectBtn"
+                class="shadcn-btn shadcn-btn-outline h-10 text-xs font-semibold"
+                title="Copy the ASINs from the Collect box above">Use Collect ASINs</button>
+              <button id="postVerifyStopBtn"
+                class="sm:w-32 shadcn-btn shadcn-btn-destructive h-10 text-xs font-semibold" disabled
+                style="display: none;">
                 <i data-lucide="square" class="w-4 h-4 fill-current"></i>
                 <span>Stop</span>
               </button>
             </div>
-            <div id="postVerifyStatus" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
+            <div id="postVerifyStatus"
+              class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
               <span class="pulse-dot"></span>
               <span>Paste ASINs, then verify before collecting.</span>
             </div>
@@ -919,9 +1099,16 @@
                 <button type="button" class="pd-chip" data-verify-filter="ok">OK</button>
                 <button type="button" class="pd-chip" data-verify-filter="failed">Failed</button>
                 <span class="flex-1"></span>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyResultsBtn" title="Copy results table (TSV — pastes into Sheets/chat)">Copy results</button>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyOkBtn" title="Copy OK ASINs only">Copy OK</button>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="postVerifyCopyFailedBtn" title="Copy failed ASINs only">Copy failed</button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                  id="postVerifyCopyResultsBtn" title="Copy results table (TSV — pastes into Sheets/chat)">Copy
+                  results</button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                  id="postVerifyCopyOkBtn" title="Copy OK ASINs only">Copy OK</button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                  id="postVerifyCopyFailedBtn" title="Copy failed ASINs only">Copy failed</button>
               </div>
               <div class="overflow-x-auto rounded-lg border border-border">
                 <table class="w-full text-xs" style="min-width: 720px;">
@@ -938,10 +1125,16 @@
                 </table>
               </div>
               <div class="flex items-center gap-2 mt-3 flex-wrap">
-                <button type="button" id="postVerifyUseBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" disabled>Use verified ASINs</button>
-                <button type="button" id="postVerifyReverifyBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify" disabled title="Verify only the non-OK ASINs again (expected models kept)">Re-verify failed only</button>
-                <button type="button" id="postVerifyRemoveFailedBtn" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" disabled title="Remove the non-OK ASIN lines from the box above">Remove failed from box</button>
-                <span class="text-[11px] text-muted-foreground" id="postVerifyUseHint">Copies the OK ASINs into the Collect box above.</span>
+                <button type="button" id="postVerifyUseBtn"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-add" disabled>Use verified ASINs</button>
+                <button type="button" id="postVerifyReverifyBtn"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-verify" disabled
+                  title="Verify only the non-OK ASINs again (expected models kept)">Re-verify failed only</button>
+                <button type="button" id="postVerifyRemoveFailedBtn"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-danger text-muted-foreground" disabled
+                  title="Remove the non-OK ASIN lines from the box above">Remove failed from box</button>
+                <span class="text-[11px] text-muted-foreground" id="postVerifyUseHint">Copies the OK ASINs into the
+                  Collect box above.</span>
               </div>
             </div>
           </div>
@@ -962,7 +1155,10 @@
               </div>
               <div>
                 <h2 class="text-sm font-semibold tracking-tight">Auto Collect</h2>
-                <p class="text-[11px] text-muted-foreground leading-relaxed">Reads each channel's keyword queue from its Drive "Collect Queue" folder, collects 5 gate-verified ASINs per keyword (replacing failed ASINs automatically), downloads the Video Inputs zip and uploads it to that channel's Drive folder. A report JSON lands back in the queue folder after every run.</p>
+                <p class="text-[11px] text-muted-foreground leading-relaxed">Reads each channel's keyword queue from its
+                  Drive "Collect Queue" folder, collects 5 gate-verified ASINs per keyword (replacing failed ASINs
+                  automatically), downloads the Video Inputs zip and uploads it to that channel's Drive folder. A report
+                  JSON lands back in the queue folder after every run.</p>
               </div>
             </div>
 
@@ -974,11 +1170,15 @@
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-semibold">Last Run Report</span>
                 <span class="flex items-center gap-1.5">
-                  <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="autoReportCopyBtn" title="Copy the last-run summary as text"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy report</span></button>
+                  <button type="button"
+                    class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                    id="autoReportCopyBtn" title="Copy the last-run summary as text"><i data-lucide="copy"
+                      class="w-3 h-3"></i><span>Copy report</span></button>
                 </span>
               </div>
               <div id="autoLastReport" class="space-y-2">
-                <p class="text-[11px] text-muted-foreground">No Auto Collect report yet — it appears here after the first run.</p>
+                <p class="text-[11px] text-muted-foreground">No Auto Collect report yet — it appears here after the
+                  first run.</p>
               </div>
             </div>
 
@@ -991,29 +1191,35 @@
                   <span class="text-[11px] text-muted-foreground">PC local time schedule</span>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="autoCollectScheduleEnabled" data-checked="{{ 'true' if settings.autoCollectSchedule.enabled else 'false' }}">
+                  <input type="checkbox" id="autoCollectScheduleEnabled"
+                    data-checked="{{ 'true' if settings.autoCollectSchedule.enabled else 'false' }}">
                   <span class="slider"></span>
                 </label>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label for="autoCollectScheduleTime" class="block text-[11px] text-muted-foreground mb-1">Nightly run time (PC local time)</label>
+                  <label for="autoCollectScheduleTime" class="block text-[11px] text-muted-foreground mb-1">Nightly run
+                    time (PC local time)</label>
                   <input type="time" id="autoCollectScheduleTime" value="{{ settings.autoCollectSchedule.time }}"
                     class="shadcn-input h-9 px-3 font-mono">
                 </div>
                 <div>
-                  <label for="autoCollectMaxKeywords" class="block text-[11px] text-muted-foreground mb-1">Max keywords per run</label>
-                  <input type="number" id="autoCollectMaxKeywords" min="1" max="100" value="{{ settings.autoCollectMaxKeywords }}"
-                    class="shadcn-input h-9 px-3 font-mono">
+                  <label for="autoCollectMaxKeywords" class="block text-[11px] text-muted-foreground mb-1">Max keywords
+                    per run</label>
+                  <input type="number" id="autoCollectMaxKeywords" min="1" max="100"
+                    value="{{ settings.autoCollectMaxKeywords }}" class="shadcn-input h-9 px-3 font-mono">
                 </div>
               </div>
-              <span class="label-sub">The PC wake time is set separately by install-autostart.bat — if you change this run time, re-run it with a wake time 5 minutes earlier (e.g. run 21:30 &rarr; install-autostart.bat 21:25).</span>
+              <span class="label-sub">The PC wake time is set separately by install-autostart.bat — if you change this
+                run time, re-run it with a wake time 5 minutes earlier (e.g. run 21:30 &rarr; install-autostart.bat
+                21:25).</span>
 
               <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border bg-muted/20">
                 <div>
                   <span class="text-xs font-semibold block">Once a day only</span>
-                  <span class="text-[11px] text-muted-foreground">The run fires at the nightly time only. If the PC was off, leftover queue waits for your manual Run — starting the app later never auto-runs it.</span>
+                  <span class="text-[11px] text-muted-foreground">The run fires at the nightly time only. If the PC was
+                    off, leftover queue waits for your manual Run — starting the app later never auto-runs it.</span>
                 </div>
               </div>
 
@@ -1021,11 +1227,13 @@
             </div>
 
             <div class="flex flex-col sm:flex-row gap-2 pt-2">
-              <button type="button" class="flex-1 shadcn-btn shadcn-btn-primary h-9 font-semibold" id="autoCollectRunBtn">
+              <button type="button" class="flex-1 shadcn-btn shadcn-btn-primary h-9 font-semibold"
+                id="autoCollectRunBtn">
                 <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
                 <span>Run Auto Collect Now</span>
               </button>
-              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-refresh h-9" id="autoCollectRefreshBtn">
+              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-sm btn-hover-refresh h-9"
+                id="autoCollectRefreshBtn">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
                 <span>Refresh Queues</span>
               </button>
@@ -1035,10 +1243,15 @@
             <div class="pt-2 border-t border-border space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-semibold">Auto Collect Log</span>
-                <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground" id="autoLogCopyBtn" title="Copy the Auto Collect log"><i data-lucide="copy" class="w-3 h-3"></i><span>Copy log</span></button>
+                <button type="button"
+                  class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-copy text-muted-foreground"
+                  id="autoLogCopyBtn" title="Copy the Auto Collect log"><i data-lucide="copy"
+                    class="w-3 h-3"></i><span>Copy log</span></button>
               </div>
-              <div id="autoCollectLog" class="max-h-48 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border font-mono text-[11px] leading-relaxed">
-                <p class="text-muted-foreground">No Auto Collect activity yet this session. The same lines print in the terminal window.</p>
+              <div id="autoCollectLog"
+                class="max-h-48 overflow-y-auto p-2 rounded-lg bg-muted/30 border border-border font-mono text-[11px] leading-relaxed">
+                <p class="text-muted-foreground">No Auto Collect activity yet this session. The same lines print in the
+                  terminal window.</p>
               </div>
             </div>
           </div>
@@ -1059,8 +1272,10 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label for="driveFolderName" class="block text-[11px] text-muted-foreground mb-1">Drive folder name</label>
-                <input type="text" id="driveFolderName" value="{{ settings.driveFolderName }}" class="shadcn-input h-9 px-3">
+                <label for="driveFolderName" class="block text-[11px] text-muted-foreground mb-1">Drive folder
+                  name</label>
+                <input type="text" id="driveFolderName" value="{{ settings.driveFolderName }}"
+                  class="shadcn-input h-9 px-3">
               </div>
               <div>
                 <div class="flex items-center justify-between mb-1">
@@ -1078,7 +1293,8 @@
                 <span class="text-[11px] text-muted-foreground">Uploads complete zips immediately</span>
               </div>
               <label class="switch">
-                <input type="checkbox" id="driveAutoUpload" data-checked="{{ 'true' if settings.driveAutoUpload else 'false' }}">
+                <input type="checkbox" id="driveAutoUpload"
+                  data-checked="{{ 'true' if settings.driveAutoUpload else 'false' }}">
                 <span class="slider"></span>
               </label>
             </div>
@@ -1092,15 +1308,23 @@
 
             <div class="flex flex-wrap items-center gap-2">
               <span class="kw-count-badge" id="driveUploadSummary">Uploads: 0 uploading · 0 queued · 0 failed</span>
-              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-upload text-muted-foreground" id="driveRetryFailedBtn" disabled title="Re-queue every failed Drive upload">Retry all failed</button>
-              <button type="button" class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground" id="driveCancelAllBtn" disabled title="Cancel every queued/uploading Drive upload">Cancel all</button>
+              <button type="button"
+                class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-upload text-muted-foreground"
+                id="driveRetryFailedBtn" disabled title="Re-queue every failed Drive upload">Retry all failed</button>
+              <button type="button"
+                class="shadcn-btn shadcn-btn-outline shadcn-btn-xs btn-hover-danger text-muted-foreground"
+                id="driveCancelAllBtn" disabled title="Cancel every queued/uploading Drive upload">Cancel all</button>
             </div>
 
-            <button type="button" class="w-full shadcn-btn shadcn-btn-outline btn-hover-upload h-9" id="driveUploadAllBtn">
+            <button type="button" class="w-full shadcn-btn shadcn-btn-outline btn-hover-upload h-9"
+              id="driveUploadAllBtn">
               <i data-lucide="upload-cloud" class="w-4 h-4"></i>
               <span>Upload All to Drive</span>
             </button>
-            <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the <strong>drive-credentials</strong> folder next to the software, then Connect. The primary project uploads first; other connected projects stay on standby and upload only if the primary hits its quota or its sign-in fails.</span>
+            <span class="label-sub">Put each Google Cloud project's OAuth client JSON in the
+              <strong>drive-credentials</strong> folder next to the software, then Connect. The primary project uploads
+              first; other connected projects stay on standby and upload only if the primary hits its quota or its
+              sign-in fails.</span>
           </div>
         </div>
       </div><!-- /autoCollectPane -->
@@ -1120,7 +1344,8 @@
     <button type="button" class="toast-action-btn" id="toast-action" style="display:none;">Undo</button>
   </div>
 
-  <script id="boot-settings" type="application/json">{{ {'inputJobs': settings.inputJobs, 'channels': settings.channels} | tojson }}</script>
+  <script id="boot-settings"
+    type="application/json">{{ {'inputJobs': settings.inputJobs, 'channels': settings.channels} | tojson }}</script>
 
   <script>
     // Amazon ASIN Scraper Software v1.4 Pro — Standalone UI controller.
@@ -1246,12 +1471,12 @@
           <div class="shadcn-custom-select-content">
             <div class="shadcn-custom-select-items">
               ${Array.from(selectEl.options).map(opt => {
-                const isSel = opt.value === selectEl.value;
-                return `<div class="shadcn-custom-select-item ${isSel ? 'selected' : ''}" data-value="${escapeHtml(opt.value)}">
+          const isSel = opt.value === selectEl.value;
+          return `<div class="shadcn-custom-select-item ${isSel ? 'selected' : ''}" data-value="${escapeHtml(opt.value)}">
                   <span class="truncate flex-1">${escapeHtml(opt.text)}</span>
                   <svg class="check-icon w-3.5 h-3.5 shrink-0 ml-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
                 </div>`;
-              }).join('')}
+        }).join('')}
             </div>
           </div>`;
         const trigger = wrapper.querySelector('.shadcn-custom-select-trigger');
@@ -1703,7 +1928,7 @@
       if (resultsFilter === 'failed' && (!st || st === 'ok')) return false;
       if (resultsFilter === 'unverified' && st) return false;
       if (resultsFilter === 'duplicate'
-          && !(state.duplicateAsins || {})[it.asin]) return false;
+        && !(state.duplicateAsins || {})[it.asin]) return false;
       if (query) {
         const hay = `${group.keyword || ''} ${it.asin || ''} ${it.title || ''}`
           .toLowerCase();
@@ -1723,8 +1948,10 @@
       const existing = inputJobs.find(
         j => j.keyword.toLowerCase() === kw.toLowerCase());
       if (!existing) {
-        const job = { keyword: kw, asins: (asinList || []).map(
-          (a, i) => ({ asin: a, checked: tickAllNew ? true : i < 5 })) };
+        const job = {
+          keyword: kw, asins: (asinList || []).map(
+            (a, i) => ({ asin: a, checked: tickAllNew ? true : i < 5 }))
+        };
         inputJobs.push(job);
         return { job, added: job.asins.length, merged: false };
       }
@@ -1776,7 +2003,7 @@
         && draftAsins === asins.join('\n');
       const draftEmpty = !draftKw && !draftAsins;
       if (!draftEmpty && !sameDraft
-          && btn && btn.dataset.confirming !== 'true') {
+        && btn && btn.dataset.confirming !== 'true') {
         // Protect a non-empty Post Data draft: first click arms
         // the button, second click within 3s replaces it.
         btn.dataset.confirming = 'true';
@@ -2328,7 +2555,7 @@
       }
       const up = (state.postDataUploads || {})[zip.filename] || {};
       if (up.status === 'uploading' || up.status === 'queued'
-          || up.status === 'done') return;
+        || up.status === 'done') return;
       pdUploadZip(zip.filename);
     }
 
@@ -2367,8 +2594,8 @@
         pdCollectArmed = false;
         pdOnCollectFinished(state);
       } else if (pdCollectArmed
-          && /complete|cancelled|STOPPED|error/i.test(state.postDataStatus || '')
-          && (state.postDataStatus || '') !== pdArmedStatus) {
+        && /complete|cancelled|STOPPED|error/i.test(state.postDataStatus || '')
+        && (state.postDataStatus || '') !== pdArmedStatus) {
         // Very fast collect that finished between polls.
         pdCollectArmed = false;
         pdOnCollectFinished(state);
@@ -2405,7 +2632,7 @@
           elapsedBadge.textContent =
             pdFormatElapsed(Date.now() - pdCollectStartedAt);
         } else if (!state.isCollectingPostData && pdCollectStartedAt
-            && rows.length) {
+          && rows.length) {
           elapsedBadge.style.display = '';
           elapsedBadge.textContent =
             pdFormatElapsed(Date.now() - pdCollectStartedAt) + ' total';
@@ -2474,7 +2701,7 @@
             });
             const d = await res.json().catch(() => ({}));
             showToast(res.ok ? `Uploading ${filename} to '${d.folder}'...`
-                             : (d.error || `Could not start upload for ${filename}.`));
+              : (d.error || `Could not start upload for ${filename}.`));
             ensurePolling(); fetchState();
           };
         });
@@ -2754,7 +2981,7 @@
           inputsLogFilter === 'all'
           || (inputsLogFilter === 'failed' && inputsLogRowFailed(r))
           || (inputsLogFilter === 'incomplete'
-              && inputsLogRowIncomplete(r)));
+            && inputsLogRowIncomplete(r)));
         const logBox = $('inputsLogBox');
         const stickBottom = logBox &&
           (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40);
@@ -2799,9 +3026,9 @@
                 ${kwState}
               </div>
               ${asinShown.map(r => {
-                const st2 = r.steps || {};
-                return `<div class="inputs-progress-row${r.status === 'running' ? ' pd-current' : ''}"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
-              }).join('')}
+              const st2 = r.steps || {};
+              return `<div class="inputs-progress-row${r.status === 'running' ? ' pd-current' : ''}"><strong>${escapeHtml(r.asin)}</strong> — ${escapeHtml(r.status)} · title ${mark(st2.title)} · about ${mark(st2.about)} · info ${mark(st2.info)} · ${st2.images || 0} images · video ${mark(st2.video)}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>`;
+            }).join('')}
             </div>`;
           }).join('');
         }
@@ -3062,8 +3289,8 @@
         const testRes = channelTestResults[ch.id];
         const testLine = testRes
           ? `<div class="label-sub" style="margin-top:2px;color:${testRes.ok ? '#10b981' : '#f59e0b'};">${testRes.ok
-              ? `✓ Tested ${escapeHtml(testRes.checkedAt || '')} — queue ${testRes.queueFiles} file(s), zips ${testRes.zipFiles} (${escapeHtml(testRes.project || '')})`
-              : `✕ Test failed: ${escapeHtml(testRes.error || 'unknown error')}`}</div>`
+            ? `✓ Tested ${escapeHtml(testRes.checkedAt || '')} — queue ${testRes.queueFiles} file(s), zips ${testRes.zipFiles} (${escapeHtml(testRes.project || '')})`
+            : `✕ Test failed: ${escapeHtml(testRes.error || 'unknown error')}`}</div>`
           : '';
         const local = channelTogglePending
           ? currentChannels.find(c => c.id === ch.id) : null;
@@ -3084,18 +3311,20 @@
             const d = await res.json().catch(() => ({}));
             if (!res.ok) {
               channelTestResults[channelId] = {
-                ok: false, error: d.error || 'Test failed.' };
+                ok: false, error: d.error || 'Test failed.'
+              };
               showToast(d.error || 'Drive test failed.');
             } else {
               channelTestResults[channelId] = d;
               showToast(d.ok
                 ? `Drive test OK — queue ${d.queueFiles} file(s), `
-                  + `zip folder ${d.zipFiles} zip(s).`
+                + `zip folder ${d.zipFiles} zip(s).`
                 : `Drive test failed: ${d.error || 'unknown error'}`);
             }
           } catch (e) {
             channelTestResults[channelId] = {
-              ok: false, error: 'Could not reach the app server.' };
+              ok: false, error: 'Could not reach the app server.'
+            };
             showToast('Drive test failed.');
           }
           fetchState();
@@ -3137,8 +3366,8 @@
       // is typing in it), so field/scope/run always agree.
       const capEl = $('autoCollectMaxKeywords');
       if (capEl && auto.maxKeywords
-          && document.activeElement !== capEl
-          && parseInt(capEl.value, 10) !== auto.maxKeywords) {
+        && document.activeElement !== capEl
+        && parseInt(capEl.value, 10) !== auto.maxKeywords) {
         capEl.value = auto.maxKeywords;
       }
       updateAutoScope(channels);
@@ -3709,8 +3938,10 @@
           const res = await fetch('/api/verify', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...cfg(), onlyFailed: true,
-                                   onlyAsins: failed })
+            body: JSON.stringify({
+              ...cfg(), onlyFailed: true,
+              onlyAsins: failed
+            })
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || data.error) {
@@ -3807,10 +4038,10 @@
         const st = currentScrapeState || {};
         const auto = st.autoCollect || {};
         if (auto.running || st.isRunning || st.isDownloadingInputs
-            || isRefreshingQueues) return;
+          || isRefreshingQueues) return;
         lastQueueRefreshAt = now;
         fetch('/api/auto-collect/refresh-queues', { method: 'POST' })
-          .then(() => fetchState()).catch(() => {});
+          .then(() => fetchState()).catch(() => { });
       }
       function showTab(which) {
         if (which === 'autocollect') refreshQueuesOnTabOpen();
@@ -3874,7 +4105,7 @@
           showToast(d.error || 'Could not start Post Data collect.');
         } else {
           showToast(d.queued ? 'Post Data queued — it starts when the current job finishes.'
-                              : `Collecting post data for ${d.total} ASINs...`);
+            : `Collecting post data for ${d.total} ASINs...`);
         }
         ensurePolling(); fetchState();
       }
@@ -3900,7 +4131,7 @@
         const d = await res.json().catch(() => ({}));
         if (!res.ok) showToast(d.error || 'Could not start verify.');
         else showToast(d.queued ? 'Verify queued — it starts when the current job finishes.'
-                                : `Verifying ${d.total} ASINs (no download)...`);
+          : `Verifying ${d.total} ASINs (no download)...`);
         ensurePolling(); fetchState();
       }
       if (postVerifyBtn) postVerifyBtn.onclick = startPostVerify;
@@ -4020,13 +4251,13 @@
 
       // Live counts + zip preview + draft save on every edit.
       ['postDataKeyword', 'postDataAsins', 'postVerifyAsins',
-       'postDataTarget'].forEach(id => {
-        const el = $(id);
-        if (el) el.addEventListener('input', () => {
-          pdUpdateCounts();
-          saveSettingsSoon();
+        'postDataTarget'].forEach(id => {
+          const el = $(id);
+          if (el) el.addEventListener('input', () => {
+            pdUpdateCounts();
+            saveSettingsSoon();
+          });
         });
-      });
       const postSiteSel = $('postDataSite');
       if (postSiteSel) postSiteSel.addEventListener('change', () => {
         pdUpdateCounts();
@@ -4088,7 +4319,7 @@
           if (files && files.length) {
             const file = files[0];
             if (!/\.(txt|csv)$/i.test(file.name)
-                && !/^text\//.test(file.type || '')) {
+              && !/^text\//.test(file.type || '')) {
               showToast('Drop a .txt or .csv file with ASINs.');
               return;
             }
@@ -4121,8 +4352,8 @@
       // Ctrl+Enter: Collect from collect fields, Verify from the
       // verify box. Disabled (busy) buttons never fire.
       [['postDataKeyword', startPostCollect],
-       ['postDataAsins', startPostCollect],
-       ['postVerifyAsins', startPostVerify]].forEach(([id, fn]) => {
+      ['postDataAsins', startPostCollect],
+      ['postVerifyAsins', startPostVerify]].forEach(([id, fn]) => {
         const el = $(id);
         if (el) el.addEventListener('keydown', e => {
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -4146,7 +4377,7 @@
         const res = await fetch('/api/post-data/clear-log', { method: 'POST' });
         const d = await res.json().catch(() => ({}));
         showToast(res.ok ? 'Collect log cleared.'
-                         : (d.error || 'Could not clear the log.'));
+          : (d.error || 'Could not clear the log.'));
         fetchState();
       };
 
@@ -4267,8 +4498,8 @@
         saveInputJobsSoon();
         showToast(r.merged
           ? (r.added
-              ? `Merged ${r.added} new ASINs into "${r.job.keyword}".`
-              : `"${r.job.keyword}" already selected — no new ASINs.`)
+            ? `Merged ${r.added} new ASINs into "${r.job.keyword}".`
+            : `"${r.job.keyword}" already selected — no new ASINs.`)
           : `Added "${kw}" (first ${Math.min(5, r.added)} ticked).`);
       };
       const inputsClearAllBtn = $('inputsClearAllBtn');
@@ -4289,8 +4520,10 @@
           if (existing) {
             existing.asins.forEach(a => { a.checked = true; });
           } else {
-            inputJobs.push({ keyword: grp.keyword,
-              asins: (grp.items || []).map(it => ({ asin: it.asin, checked: true })) });
+            inputJobs.push({
+              keyword: grp.keyword,
+              asins: (grp.items || []).map(it => ({ asin: it.asin, checked: true }))
+            });
           }
         });
         renderInputJobs();
@@ -4432,7 +4665,7 @@
           if (files && files.length) {
             const file = files[0];
             if (!/\.(txt|csv)$/i.test(file.name)
-                && !/^text\//.test(file.type || '')) {
+              && !/^text\//.test(file.type || '')) {
               showToast('Drop a .txt or .csv file with ASINs.');
               return;
             }
@@ -4465,9 +4698,9 @@
         const r = mergeInputJob(kw, asins, true);
         showToast(r.merged
           ? (r.added
-              ? `Merged ${r.added} new ASINs into "${r.job.keyword}" `
-                + '(new ASINs ticked up to 5 selected).'
-              : `"${r.job.keyword}" already selected — no new ASINs.`)
+            ? `Merged ${r.added} new ASINs into "${r.job.keyword}" `
+            + '(new ASINs ticked up to 5 selected).'
+            : `"${r.job.keyword}" already selected — no new ASINs.`)
           : `Added "${kw}" (${asins.length} ASINs ticked).`);
         $('manualKeyword').value = ''; $('manualAsins').value = '';
         manualAfterChange();
@@ -4671,7 +4904,7 @@
         const d = await res.json().catch(() => ({}));
         if (res.ok) inputsDownloadElapsedFinal = null;
         showToast(res.ok ? 'Download log cleared.'
-                         : (d.error || 'Could not clear the log.'));
+          : (d.error || 'Could not clear the log.'));
         fetchState();
       };
 
